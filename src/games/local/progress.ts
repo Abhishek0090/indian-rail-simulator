@@ -23,8 +23,8 @@ export const xpPref = storedNumber("indian-train-yatra:yatra-xp");
 export const dutiesPref = storedNumber("indian-train-yatra:yatra-duties");
 /** Settings: station announcements read aloud (1 on), and the camera a duty starts in (0 cab, 1 chase). */
 export const voicePref = storedNumber("indian-train-yatra:yatra-voice", 1);
-// A new key: every device starts in the cab again (an older saved choice is not carried over).
-export const startViewPref = storedNumber("indian-train-yatra:yatra-start-view-2");
+// Chase by default (a new key, so an older saved choice is not carried over); Settings can pick the cab.
+export const startViewPref = storedNumber("indian-train-yatra:yatra-start-view-3", 1);
 /** Realistic mode (1 on): the start-up routine, main reservoir pressure and wheel slip. */
 export const realisticPref = storedNumber("indian-train-yatra:yatra-realistic");
 /** Graphics: 0 Auto (High), 1 Low, 2 Medium, 3 High (the default). Phones get full quality too. */

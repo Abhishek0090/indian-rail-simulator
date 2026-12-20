@@ -102,6 +102,9 @@ rolling wheels, rail joint, points, squeals, air, pass-by, platform crowd, platf
 list, with what to record and how to cut loops, is in `public/sounds/README.md`; the code is
 `src/games/shared/samples.ts` and `audio.ts`. Any slot without a file plays the game's synthesised sound.
 `npm run dev` / `npm run build` write `public/sounds/index.json` (`npm run sounds` does it by hand).
+Recorded so far: the loco horn (`horn-alco`, a WDM-3D at Pune, three blasts listed in `cuts.json` and played one
+at a time; it also stands in for the WAP-7 and EMD horns) and two platform announcements (`station-pa`,
+`station-pa-2`), one picked at random at each station. The EMU and Vande Bharat horns are still synthesised.
 
 - **Wheels over joints and points** are timed per axle: the engine reports each rail joint (every 39 m) and each
   set of points (loop turnouts, crossovers at big stations) the front reaches, and every wheelset of the rake
@@ -121,18 +124,18 @@ list, with what to record and how to cut loops, is in `public/sounds/README.md`;
 | ↑ / W | Power notch up, release brake |
 | ↓ / S | Brake notch (press more for emergency) |
 | ← → / C | Change camera |
-| + - / wheel | Zoom |
+| + - / wheel | Zoom (Free camera) |
 | Enter / Space | Depart after the guard's signal |
 | H | Horn |
 | U, B, N | Pantograph, VCB, sand |
-| Q E / mouse drag | Look around |
+| Q E / mouse drag | Look around (Free camera) |
 | P / Esc | Pause |
 
 **ENGINE START** (over the speedometer, U) does the whole start-up: the pantograph rises to the wire and the
 VCB closes behind it (a diesel cranks and fires); it reads ENGINE STOP while running. Beside the controller:
 WIPER, FLASHER (hazard flasher, amber, on the nose), HEAD (headlight, on from the start; a reminder if it is off
 after dark) and SAND, over HORN and VIEW. Both groups collapse to an icon (phones start collapsed). Every train
-carries a blinking red tail lamp. Dragging the view turns it the way you drag, in every camera.
+carries a blinking red tail lamp. Dragging and zooming work in the Free camera only.
 
 **Sky extras:** clouds drift overhead (gold at sunrise and sunset, grey by moonlight, a heavy deck in the
 monsoon); the moon shows today's real phase; monsoon storms bring lightning (a bolt in the distance, the sky and
@@ -142,8 +145,9 @@ The **controller** at the bottom right (every screen, finger or mouse) is drawn 
 with the notches engraved beside a gated slot and a big T-handle that slides along it. Drag the handle through
 P4 ... P1, the N gate and B1 ... B4; it clicks into each notch (a short buzz on phones). The **emergency brake** is
 its own red mushroom above it: push to apply, push again to release. On phones: HORN and VIEW buttons (with
-icons), drag anywhere on the view to look around (it eases after your finger), pinch to zoom. Every duty starts
-in the cab unless Settings > Starting camera says Chase.
+icons). Duties start in the chase view unless Settings > Starting camera says Cab. VIEW steps through the
+cameras; all are fixed except the last, **Free camera**: drag to look round the train (the scene follows your
+finger, like dragging a map) and pinch or use the wheel to zoom.
 
 **Day / night and weather** are picked with the duty (Play > Depart) or in Settings (one saved choice): Day
 starts the duty in daylight, Night after dark, Auto at the timetable hour; the clock, due times, lights and sky

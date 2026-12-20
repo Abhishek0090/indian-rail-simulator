@@ -787,7 +787,9 @@ export function GameShell({ def }: { def: GameDef }) {
       const dx = e.clientX - lk.x;
       const dy = e.clientY - lk.y;
       if (Math.abs(dx) + Math.abs(dy) > 2) lk.moved = true;
-      gameRef.current?.look?.(-dx * 0.006, -dy * 0.004);
+      // The view moves with the finger (or mouse), like dragging a map: drag right and the scene slides right,
+      // drag down and it slides down. The game turns its camera to match (scene3d.ts, each view).
+      gameRef.current?.look?.(dx * 0.006, dy * 0.004);
       lk.x = e.clientX;
       lk.y = e.clientY;
       return;
@@ -996,7 +998,7 @@ export function GameShell({ def }: { def: GameDef }) {
           {hint && (
             <div className="swipe-hint" aria-hidden>
               <div className="swipe-hand" />
-              <p>{def.hint ? def.hint : def.control === "tap" ? "Tap to play" : def.pad === "drive" ? "Steer with ◀ ▶, drive with the pedals" : def.look3d ? (stick ? "Left thumb: move • Right thumb: look • Use both at once" : def.lever ? "Drag the controller to power and brake • Drag the view to look around" : "Drag to look around") : stick ? "One thumb drags to move • Tap with the other" : "Swipe anywhere, with one or two thumbs"}</p>
+              <p>{def.hint ? def.hint : def.control === "tap" ? "Tap to play" : def.pad === "drive" ? "Steer with ◀ ▶, drive with the pedals" : def.look3d ? (stick ? "Left thumb: move • Right thumb: look • Use both at once" : def.lever ? "Drag the controller to power and brake • VIEW → Free camera to look around and zoom" : "Drag to look around") : stick ? "One thumb drags to move • Tap with the other" : "Swipe anywhere, with one or two thumbs"}</p>
               <ul>
                 {def.gestures.map(([g, t]) => (
                   <li key={g}>

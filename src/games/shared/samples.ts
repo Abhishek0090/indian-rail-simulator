@@ -4,6 +4,9 @@
  * optional: until its file is there, the game plays its own synthesised sound instead.
  *
  * Paths are relative to the game page, so they also work beside index.html in the games-platform bundles.
+ *
+ * A recording with several takes in one file (a horn sounded three times) can list them in public/sounds/cuts.json
+ * ({ "horn-alco": [[from, to], ...] } in seconds): each play then uses one take at random.
  */
 
 export type SlotId = keyof typeof SLOTS;
@@ -53,9 +56,29 @@ export class SampleBank {
   private listing: Promise<void> | null = null;
   private buffers = new Map<string, AudioBuffer>();
   private loading = new Set<string>();
+  private cuts: Record<string, [number, number][]> = {};
 
   constructor(private ctx: AudioContext) {
     this.list();
+    fetch("sounds/cuts.json")
+      .then((r) => (r.ok ? r.json() : {}))
+      .then((c: unknown) => {
+        if (c && typeof c === "object") this.cuts = c as Record<string, [number, number][]>;
+      })
+      .catch(() => {
+        // No cuts: whole files.
+      });
+  }
+
+  /** One take of a slot's recording, [from, to] seconds, at random; null to play the whole file. */
+  cut(id: string): [number, number] | null {
+    const list = this.cuts[id];
+    return Array.isArray(list) && list.length ? list[Math.floor(Math.random() * list.length)] : null;
+  }
+
+  /** The files whose slot name starts with `prefix` (all the station announcements, say). */
+  filesLike(prefix: string) {
+    return [...(this.files ?? new Map<string, string>()).entries()].filter(([id]) => id.startsWith(prefix)).map(([, f]) => f);
   }
 
   private list() {
@@ -66,8 +89,8 @@ export class SampleBank {
         const map = new Map<string, string>();
         if (Array.isArray(names)) for (const f of names) if (typeof f === "string") map.set(f.replace(/\.[a-z0-9]+$/i, ""), f);
         this.files = map;
-        // The loops and the short track sounds are wanted at once: fetch them now.
-        for (const [id] of map) if (id !== "station-pa") this.load(id);
+        // The loops and the short track sounds are wanted at once: fetch them now (not the long announcements).
+        for (const [id] of map) if (!id.startsWith("station-pa")) this.load(id);
       })
       .catch(() => {
         this.files = new Map();

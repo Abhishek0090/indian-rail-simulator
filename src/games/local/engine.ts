@@ -41,9 +41,20 @@ export interface Vehicle {
 export type Notch = -5 | -4 | -3 | -2 | -1 | 0 | 1 | 2 | 3 | 4;
 export type Aspect = "G" | "YY" | "Y" | "R";
 export type Phase = "select" | "dwell" | "run" | "done";
-export type View = "cab" | "chase" | "side" | "top" | "front" | "track" | "window" | "rear";
-export const VIEWS: View[] = ["cab", "chase", "side", "top", "front", "track", "window", "rear"];
-export const VIEW_NAMES: Record<View, string> = { cab: "CAB", chase: "CHASE", side: "SIDE", top: "DRONE", front: "FRONT", track: "TRACKSIDE", window: "WINDOW SEAT", rear: "LAST COACH" };
+export type View = "cab" | "chase" | "side" | "top" | "front" | "track" | "window" | "rear" | "free";
+/** The cameras, in the order VIEW steps through them. Only "free" can be dragged and zoomed; the rest are fixed. */
+export const VIEWS: View[] = ["cab", "chase", "side", "top", "front", "track", "window", "rear", "free"];
+export const VIEW_NAMES: Record<View, string> = {
+  cab: "CAB",
+  chase: "CHASE",
+  side: "SIDE",
+  top: "DRONE",
+  front: "FRONT",
+  track: "TRACKSIDE",
+  window: "WINDOW SEAT",
+  rear: "LAST COACH",
+  free: "FREE CAMERA • DRAG TO LOOK, PINCH TO ZOOM",
+};
 
 /** Metres before a level crossing where the W/L (whistle) board stands. */
 export const WHISTLE = 480;
@@ -720,13 +731,16 @@ export class LocalGame implements ArcadeGame {
     }
   }
 
+  /** Drag (or Q / E): turns the free camera; the other views are fixed and ignore it. */
   look(yaw: number, pitch: number) {
+    if (this.view !== "free") return;
     this.camYaw += yaw;
-    this.camPitch = Math.max(-0.4, Math.min(0.5, this.camPitch + pitch));
+    this.camPitch = Math.max(-0.26, Math.min(1.05, this.camPitch + pitch));
   }
 
-  /** Multiplies the zoom (wheel, pinch, + / - keys). */
+  /** Multiplies the zoom (wheel, pinch, + / - keys): the free camera only. */
   zoomBy(factor: number) {
+    if (this.view !== "free") return;
     this.zoom = Math.max(0.45, Math.min(3, this.zoom * factor));
   }
 

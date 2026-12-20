@@ -21,7 +21,7 @@ optional: if a file is missing, the game uses its own synthesised sound for it.
 | File name | One-shot or loop | What to record |
 | --- | --- | --- |
 | `horn-wap7` | one-shot | WAP-7 / WAG-9 / WAP-5 / WAG-12B air horn, one blast (also used for trains passing you) |
-| `horn-alco` | one-shot | WDM-3A (Alco) diesel horn, one blast |
+| `horn-alco` | one-shot | WDM-3A (Alco) diesel horn, one blast. **Present:** a WDM-3D recorded at Pune, three blasts (see cuts.json); it also stands in for the WAP-7 and EMD horns until they have their own |
 | `horn-emd` | one-shot | WDP-4D / WDG-4 (EMD) three-chime horn, one blast |
 | `horn-emu` | one-shot | Mumbai local (EMU) horn, one blast |
 | `horn-vb` | one-shot | Vande Bharat electronic horn, one blast |
@@ -48,6 +48,10 @@ optional: if a file is missing, the game uses its own synthesised sound for it.
 | `thunder` | one-shot | Monsoon thunder: a crack and a long rolling rumble, 4-8 s |
 | `station-crowd` | loop | Platform crowd murmur with vendors (chai, samosa), no announcements |
 | `station-pa` | one-shot | A platform announcement as heard on the platform (present: the arriving-train announcement by arunangshubanerjee that was in the project root) |
+| `station-pa-2`, `station-pa-3` ... | one-shot | More platform announcements: each station plays one of them at random. **Present:** `station-pa-2`, a 19.5 s announcement |
+
+**Several takes in one file:** list them in `cuts.json` as `{ "slot": [[from, to], ...] }` (seconds), and each
+play uses one take at random, faded out at its end. The horn recording has three blasts listed there.
 
 `joint` and `points` are single wheel hits on purpose: the game plays one for every axle of the train, one
 after another at the train's speed, so a 24-coach rake sounds like a 24-coach rake.

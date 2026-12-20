@@ -14,8 +14,10 @@ export class Sfx {
   private chimeBuf: AudioBuffer | null = null;
   private chimeLoading = false;
   /** The background station PA: its recording, and the one playing now. */
-  private paBuf: AudioBuffer | null = null;
+  private paBufs = new Map<string, AudioBuffer>();
   private paLoading = false;
+  /** The announcement recording chosen for the next play (one of sounds/station-pa*.mp3). */
+  private paPick: string | null = null;
   private paNode: { src: AudioBufferSourceNode; gain: GainNode } | null = null;
   private siren: { osc: OscillatorNode; gain: GainNode } | null = null;
   private bank: SampleBank | null = null;
@@ -61,28 +63,37 @@ export class Sfx {
    */
   private playPa() {
     if (!this.ctx || !this.master || this.muted || this.paNode) return;
-    if (!this.paBuf) {
+    if (!this.paPick) {
+      const list = this.bank?.filesLike("station-pa") ?? [];
+      this.paPick = list.length ? list[Math.floor(Math.random() * list.length)] : "station-pa.mp3";
+    }
+    const file = this.paPick;
+    const paBuf = this.paBufs.get(file);
+    if (!paBuf) {
       if (this.paLoading) return;
       this.paLoading = true;
       const ctx = this.ctx;
-      fetch("sounds/station-pa.mp3")
+      fetch(`sounds/${file}`)
         .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(String(r.status)))))
         .then((b) => ctx.decodeAudioData(b))
         .then((buf) => {
-          this.paBuf = buf;
+          this.paBufs.set(file, buf);
           this.playPa();
         })
         .catch(() => {
           // No file (or no decoder): the station is just quieter.
+          this.paPick = null;
         })
         .finally(() => {
           this.paLoading = false;
         });
       return;
     }
+    // The next announcement may be a different recording.
+    this.paPick = null;
     const ctx = this.ctx;
     const src = ctx.createBufferSource();
-    src.buffer = this.paBuf;
+    src.buffer = paBuf;
     // A small, distant horn speaker: no deep bass or crisp treble, a short echo off the platform roof.
     const hp = ctx.createBiquadFilter();
     hp.type = "highpass";
@@ -160,17 +171,28 @@ export class Sfx {
     if (this.muted) return true;
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
-    src.playbackRate.value = o.rate ?? 1;
+    const rate = o.rate ?? 1;
+    src.playbackRate.value = rate;
     const g = this.ctx.createGain();
-    g.gain.value = o.vol ?? 0.5;
+    const vol = o.vol ?? 0.5;
+    g.gain.value = vol;
     src.connect(g).connect(o.out ?? this.master);
-    src.start(Math.max(this.ctx.currentTime, o.at ?? 0));
+    const at = Math.max(this.ctx.currentTime, o.at ?? 0);
+    const take = this.bank.cut(id);
+    if (take) {
+      const len = (take[1] - take[0]) / rate;
+      g.gain.setValueAtTime(vol, at + Math.max(0, len - 0.18));
+      g.gain.linearRampToValueAtTime(0, at + len);
+      src.start(at, take[0], take[1] - take[0]);
+    } else src.start(at);
     return true;
   }
 
   /** A horn: the recording if there is one, else the synthesised one. Other trains' horns shift with their speed. */
   private hornOf(id: SlotId, synth: (pitch: number, vol: number) => void, pitch = 1, vol = 1) {
     if (this.sample(id, { vol: 0.7 * vol, rate: pitch })) return;
+    // No recording for this loco's horn: the recorded diesel horn (horn-alco) stands in for the loco horns.
+    if ((id === "horn-wap7" || id === "horn-emd") && this.sample("horn-alco", { vol: 0.7 * vol, rate: pitch })) return;
     synth(pitch, vol);
   }
 

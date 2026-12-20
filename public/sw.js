@@ -1,5 +1,5 @@
 // Indian Rail Simulator service worker: caches the game so it installs and plays offline.
-const CACHE = "indian-train-yatra-v18";
+const CACHE = "indian-train-yatra-v20";
 const CORE = ["/", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png", "/previews/local.jpg"];
 /** The 3D models: cached at install so the trains look right offline. */
 const MODELS = ["wag9", "lhb", "dd", "building1", "building2", "building3", "building4", "person"].map((m) => `/models/${m}.glb`);
@@ -8,7 +8,7 @@ const MODELS = ["wag9", "lhb", "dd", "building1", "building2", "building3", "bui
 async function soundUrls() {
   try {
     const list = await (await fetch("/sounds/index.json", { cache: "no-store" })).json();
-    return ["/sounds/index.json", ...list.map((f) => `/sounds/${f}`)];
+    return ["/sounds/index.json", "/sounds/cuts.json", ...list.map((f) => `/sounds/${f}`)];
   } catch {
     return [];
   }
@@ -46,8 +46,8 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (request.method !== "GET" || url.origin !== self.location.origin) return;
 
-  // Pages: network first so updates show up, cached copy when offline.
-  if (request.mode === "navigate") {
+  // Pages, and the lists of recordings (sounds/*.json): network first so updates show up, cached copy when offline.
+  if (request.mode === "navigate" || (url.pathname.startsWith("/sounds/") && url.pathname.endsWith(".json"))) {
     event.respondWith(
       fetch(request)
         .then((res) => {

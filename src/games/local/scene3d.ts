@@ -3815,7 +3815,7 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
         want.set(-Math.sin(a) * D, 1.2 + lookPitch * 10, Math.cos(a) * D).add(look);
         fov = portrait ? 72 : 55;
       } else if (mode === "top") {
-        // Drone: high above, looking down the line. (Every view follows the drag: right swings it right.)
+        // Drone: high above, looking down the line. (In every view the scene follows the drag.)
         const a = -lookYaw;
         const H = (portrait ? 70 : 55) / z;
         look.set(-Math.sin(a) * 30, 0, -Math.cos(a) * 30 + 10);
@@ -3849,6 +3849,14 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
         want.set(-7, 2.2, zOf(trackCam));
         look.set(0, 2.2 + lookPitch * 12, Math.min(zOf(trackCam) + 30, Math.max(zOf(trackCam) - 40, 20)) - lookYaw * 30);
         fov = (portrait ? 70 : 50) / z;
+      } else if (mode === "free") {
+        // Free camera: round the train at any angle and from any height; drag to turn it, pinch or wheel to zoom.
+        const a = lookYaw;
+        const e = Math.max(0.04, Math.min(1.35, 0.3 + lookPitch));
+        const D = (portrait ? 34 : 26) / z;
+        look.set(0, 2.4, 8);
+        want.set(-Math.sin(a) * Math.cos(e) * D, Math.sin(e) * D + 1.5, Math.cos(a) * Math.cos(e) * D).add(look);
+        fov = portrait ? 70 : 55;
       } else if (g.ghost && menuCamera.showroom) {
         // Showroom (the menu's train picker): close in on the engine and walk slowly round its front.
         const a = Math.PI * 0.82 + Math.sin(clock * 0.22) * 0.45;
@@ -3872,7 +3880,7 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
       // In the showroom (full-screen Garage), frame it in the see-through space on the right.
       if (g.ghost && !portrait && view.w > 820) camera.setViewOffset(view.w, view.h, menuCamera.showroom ? -view.w * 0.3 : -view.w * 0.2, 0, view.w, view.h);
       else if (camera.view) camera.clearViewOffset();
-      const k = snap || mode === "cab" || mode === "track" || mode === "window" || mode === "rear" ? 1 : Math.min(1, dt * 4);
+      const k = snap || mode === "cab" || mode === "track" || mode === "window" || mode === "rear" || mode === "free" ? 1 : Math.min(1, dt * 4);
       camPos.lerp(want, k);
       camLook.lerp(look, k);
       camera.updateProjectionMatrix();
