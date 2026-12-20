@@ -23,13 +23,29 @@ export const xpPref = storedNumber("indian-train-yatra:yatra-xp");
 export const dutiesPref = storedNumber("indian-train-yatra:yatra-duties");
 /** Settings: station announcements read aloud (1 on), and the camera a duty starts in (0 cab, 1 chase). */
 export const voicePref = storedNumber("indian-train-yatra:yatra-voice", 1);
-export const startViewPref = storedNumber("indian-train-yatra:yatra-start-view");
+// A new key: every device starts in the cab again (an older saved choice is not carried over).
+export const startViewPref = storedNumber("indian-train-yatra:yatra-start-view-2");
 /** Realistic mode (1 on): the start-up routine, main reservoir pressure and wheel slip. */
 export const realisticPref = storedNumber("indian-train-yatra:yatra-realistic");
 /** Graphics: 0 Auto (High), 1 Low, 2 Medium, 3 High (the default). Phones get full quality too. */
 /** Weather: 0 Auto (by the line and the hour), 1 Clear, 2 Monsoon rain, 3 Fog. */
 export const weatherPref = storedNumber("indian-train-yatra:yatra-weather");
 export const WEATHERS = ["Auto", "Clear", "Rain", "Fog"] as const;
+/** Time of day: 0 Auto (the timetable's hour), 1 Day, 2 Night. */
+export const timePref = storedNumber("indian-train-yatra:yatra-time");
+export const TIMES = ["Auto", "Day", "Night"] as const;
+
+/**
+ * A duty's start (seconds of the day) for the chosen time of day: Day moves a start outside daylight to 10:00,
+ * Night moves a daytime start to 21:00 (same minutes past the hour); Auto keeps the timetable's hour.
+ */
+export function startForTime(start: number, tod = Math.round(timePref.get())) {
+  const hour = (start / 3600) % 24;
+  const past = start % 3600;
+  if (tod === 1 && (hour < 7 || hour >= 16.5)) return 10 * 3600 + past;
+  if (tod === 2 && hour >= 5.5 && hour < 19.5) return 21 * 3600 + past;
+  return start;
+}
 /** Kavach train protection in the cab (1 on, the default). */
 export const kavachPref = storedNumber("indian-train-yatra:yatra-kavach", 1);
 export const graphicsPref = storedNumber("indian-train-yatra:yatra-graphics", 3);

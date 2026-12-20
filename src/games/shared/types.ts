@@ -217,6 +217,9 @@ export interface Meter {
  * Everything the shell needs to run one game: how to create and draw it, and the texts around it.
  * Methods (not arrow properties) so a GameDef<RunnerGame> is assignable to GameDef<ArcadeGame>.
  */
+/** A picture on an on-screen button (drawn by the shell). */
+export type ButtonIcon = "horn" | "camera";
+
 /** One notch of an on-screen controller lever (GameDef.lever). */
 export interface LeverStop {
   value: number;
@@ -228,6 +231,8 @@ export interface LeverStop {
 export interface LeverDef<G extends ArcadeGame = ArcadeGame> {
   label: string;
   stops: LeverStop[];
+  /** A separate emergency button: `value` when pushed, `release` when pushed again. */
+  emergency?: { value: number; release: number; label: string };
   get(g: G): number;
   set(g: G, value: number): void;
 }
@@ -291,7 +296,7 @@ export interface GameDef<G extends ArcadeGame = ArcadeGame> {
   hint?: string;
   /** On-screen action buttons (touch screens) and their keyboard keys (KeyboardEvent.code). */
   /** touch: false makes a keyboard-only binding with no on-screen button. */
-  buttons?: { action: Action; label: string; keys: string[]; touch?: boolean }[];
+  buttons?: { action: Action; label: string; keys: string[]; touch?: boolean; icon?: ButtonIcon }[];
   /** Dashboard switches (indicators, lights...): a row of small toggle buttons while playing, plus their keys. */
   dash?: DashSwitch[];
   /** A controller lever beside the play view (touch and mouse); its buttons can then be keyboard-only. */

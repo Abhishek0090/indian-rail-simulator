@@ -2,7 +2,7 @@ import { FREE_LIFELINES } from "../shared/constants";
 import { hash, pick, rand } from "../shared/random";
 import type { Action, ArcadeEvents, ArcadeGame, Speech, TrackHit } from "../shared/types";
 
-import { coinsPref, dutiesPref, kavachPref, pickService, realisticPref, selectedRake, selectedRoute, servicePref, startViewPref, voicePref, weatherPref, xpPref } from "./progress";
+import { coinsPref, dutiesPref, kavachPref, pickService, realisticPref, selectedRake, selectedRoute, servicePref, startForTime, startViewPref, timePref, voicePref, weatherPref, xpPref } from "./progress";
 import { type End, LineMap, rangeAt, routeById, type RouteDef, type Service, type Station } from "./routes";
 import { brakeCurve, type KavachInfo, mainSpan, otherAt, type OtherTrain, scheduleRun, type SignalKind, stepTrain, type TrafficTrain, type Weather } from "./traffic";
 import { coachById, coachLabels, coachLen, isFreight, LOCOS, type Rake, rakeLen, rakeMass, rakeMaxKmh } from "./trains";
@@ -286,7 +286,7 @@ export class LocalGame implements ArcadeGame {
   /** The title-screen picks, so the demo behind the menu follows them. */
   private pickKey() {
     const r = selectedRoute();
-    return `${r.id}|${JSON.stringify(selectedRake(r))}|${servicePref.get()}`;
+    return `${r.id}|${JSON.stringify(selectedRake(r))}|${servicePref.get()}|${timePref.get()}`;
   }
 
   private setTrain() {
@@ -561,7 +561,7 @@ export class LocalGame implements ArcadeGame {
       if (this.diesel) {
         if (this.panto) {
           this.panto = false;
-          this.say("ENGINE SHUT DOWN", "Press U to start it again", "info");
+          this.say("ENGINE SHUT DOWN", "PANTO starts it again", "info");
         } else {
           this.panto = true;
           this.cranking = 4;
@@ -584,7 +584,7 @@ export class LocalGame implements ArcadeGame {
         return;
       }
       if (!this.vcb && !this.panto) {
-        this.say("RAISE THE PANTOGRAPH FIRST", "Press U, then close the VCB", "bad");
+        this.say("RAISE THE PANTOGRAPH FIRST", "PANTO up, then VCB", "bad");
         return;
       }
       this.vcb = !this.vcb;
@@ -658,7 +658,11 @@ export class LocalGame implements ArcadeGame {
 
   /** The on-screen controller lever: straight to a notch (-5 emergency ... 4 full power). */
   notchTo(n: number) {
-    if (this.status !== "running" || this.phase === "done" || this.ghost) return;
+    if (this.status !== "running" || this.ghost) return;
+    if (this.phase === "done") {
+      if (n > 0) this.input("up");
+      return;
+    }
     this.setNotch(n);
   }
 
@@ -712,6 +716,8 @@ export class LocalGame implements ArcadeGame {
     this.rating = 0;
     this.warnedLimit = -1;
     this.start = up ? this.routeDef.start + Math.floor(this.duty / 2) * 3600 : 17 * 3600 + 52 * 60;
+    // Day / night (picked with the duty): the clock, the timetable, the lights and the sky all follow from it.
+    this.start = startForTime(this.start);
     const r = this.route;
     this.halts = [];
     let due = 0;

@@ -65,17 +65,18 @@ export const localDef: GameDef<LocalGame> = {
       { value: -2, label: "B2", tone: "brake" },
       { value: -3, label: "B3", tone: "brake" },
       { value: -4, label: "B4", tone: "brake" },
-      { value: -5, label: "EB", tone: "emergency" },
     ],
+    // The emergency brake is its own red button in the cab, not a notch you pass through.
+    emergency: { value: -5, release: -4, label: "EMERGENCY" },
     get: (g) => g.notch,
     set: (g, v) => g.notchTo(v),
   },
   buttons: [
     // Arrow keys and W / S also step the controller (the lever on screen does it by touch and mouse).
     { action: "up", label: "POWER ▲", keys: [], touch: false },
-    { action: "kick", label: "HORN", keys: ["KeyH"] },
+    { action: "kick", label: "HORN", keys: ["KeyH"], icon: "horn" },
     { action: "down", label: "BRAKE ▼", keys: [], touch: false },
-    { action: "grab", label: "VIEW", keys: ["KeyC", "KeyV"] },
+    { action: "grab", label: "VIEW", keys: ["KeyC", "KeyV"], icon: "camera" },
     // Space / Enter: start the duty, depart after the bell, next duty. Keyboard only.
     { action: "punch", label: "GO", keys: ["Space", "Enter", "NumpadEnter"], touch: false },
   ],

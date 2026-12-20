@@ -8,6 +8,8 @@ const nextConfig: NextConfig = {
   images: {
     unoptimized: true,
   },
+  // No Next.js badge in the corner of the game while running `npm run dev`.
+  devIndicators: false,
 };
 
 export default nextConfig;

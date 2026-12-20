@@ -1,7 +1,7 @@
 import { FONT } from "../shared/constants";
 import type { View } from "../shared/scene";
 
-import { type Aspect, fmtClock, type LocalGame, VIEW_NAMES, VIEWS } from "./engine";
+import { type Aspect, fmtClock, type LocalGame, VIEW_NAMES } from "./engine";
 
 type Ctx = CanvasRenderingContext2D;
 
@@ -280,7 +280,7 @@ function report(ctx: Ctx, v: View, g: LocalGame) {
   txt(ctx, r.grade, x + w - 46, y + 47, 26, gradeColor, "center", 900);
   r.lines.forEach((l, i) => txt(ctx, l, x + 20, y + 84 + i * 30, 13, i === 3 ? "#ffd447" : "#ffffff", "left", 700, w - 40));
   const back = g.routeDef.stations[g.up ? 0 : g.routeDef.stations.length - 1].en;
-  if (g.phaseT > 1.5) txt(ctx, `Press ENTER or SPACE (or POWER) for the return duty to ${back}`, v.w / 2, y + h - 22, 12, "#7ee0d2", "center", 800, w - 24);
+  if (g.phaseT > 1.5) txt(ctx, `Controller up or Enter: return duty to ${back}`, v.w / 2, y + h - 22, 12, "#7ee0d2", "center", 800, w - 24);
 }
 
 /** HUD over the 3D view: next halt, route, clock, speedometer, notches, signal and stop assist. */
@@ -395,8 +395,8 @@ function drawHud(ctx: Ctx, v: View, g: LocalGame, clock: number) {
   const h = g.nextHalt;
   const nw = small ? 168 : 214;
   const nh = small ? 82 : 92;
-  // Caution orders still ahead, as written on the order given to the driver.
-  const orders = g.cautions.filter((c) => c.to + g.trainLen > g.pos).slice(0, 2);
+  // The caution order in force, or the next one within 2 km: one line (the speed board shows the limit too).
+  const orders = g.cautions.filter((c) => c.to + g.trainLen > g.pos && c.from - g.pos < 2000).slice(0, 1);
   const showOrders = orders.length > 0 && g.phase !== "done";
   const ordersH = showOrders ? 22 + orders.length * 16 : 0;
   card(ctx, pad, pad, nw, nh + ordersH, 16);
@@ -406,7 +406,7 @@ function drawHud(ctx: Ctx, v: View, g: LocalGame, clock: number) {
     ctx.beginPath();
     ctx.roundRect(pad + 6, oy, nw - 12, ordersH - 6, 10);
     ctx.fill();
-    sectionLabel(ctx, "CAUTION ORDER", pad + 14, oy + 11, "#ffd447");
+    sectionLabel(ctx, "CAUTION", pad + 14, oy + 11, "#ffd447");
     orders.forEach((c, i) => {
       const on = g.pos >= c.from;
       txt(ctx, `${on ? "▶ " : ""}${c.lim} km/h • km ${c.kmFrom.toFixed(1)}-${c.kmTo.toFixed(1)}`, pad + 14, oy + 27 + i * 16, small ? 10 : 11, on ? "#ffd447" : "#ffffff", "left", 800, nw - 28);
@@ -430,7 +430,7 @@ function drawHud(ctx: Ctx, v: View, g: LocalGame, clock: number) {
     txt(ctx, show.mr, pad + 12, pad + 58, small ? 11 : 12, "#ffffff", "left", 700, nw - 24);
     if (g.phase !== "dwell") txt(ctx, fmtDist(g.stopAt(h) - g.pos), pad + nw - 12, pad + 14, 11, "#ffffff", "right", 900);
     const [lt, lc] = lateText(g.lateness);
-    txt(ctx, `next due ${fmtClock(g.start + h.due).slice(0, 5)}`, pad + 12, pad + nh - 12, 10, DIM, "left", 700);
+    txt(ctx, `due ${fmtClock(g.start + h.due).slice(0, 5)}`, pad + 12, pad + nh - 12, 10, DIM, "left", 700);
     txt(ctx, lt, pad + nw - 12, pad + nh - 12, 10, lc, "right", 900);
   } else {
     txt(ctx, "END OF LINE", pad + 12, pad + 36, 18, "#ffd447");
@@ -446,20 +446,16 @@ function drawHud(ctx: Ctx, v: View, g: LocalGame, clock: number) {
   ctx.roundRect(cx + 8, pad + 8, cw - 16, 28, 6);
   ctx.fill();
   mono(ctx, fmtClock(g.clock), cx + cw / 2, pad + 23, small ? 15 : 18, LED, "center");
-  txt(ctx, `PAX ${g.passengers.toLocaleString()}`, cx + 10, pad + 52, small ? 11 : 13, "#ffffff", "left", 800, cw - 20);
-  txt(ctx, `★ ${g.score.toLocaleString()}`, cx + 10, pad + 72, small ? 11 : 13, "#ffd447", "left", 900, cw - 20);
-  if (!small) txt(ctx, g.emu ? (g.fast ? "FAST" : "SLOW") : g.vehicles[0].label, cx + cw - 10, pad + 72, 10, g.fast ? "#ff9f1c" : "#2ec4b6", "right", 900);
+  txt(ctx, `★ ${g.score.toLocaleString()}`, cx + cw / 2, pad + 58, small ? 13 : 15, "#ffd447", "center", 900, cw - 20);
 
   // The weather; for locomotive trains also the gradient under the train, the bankers, and the tonnage.
   if (g.phase !== "done") {
     const gr = g.grade;
     const items: [string, string][] = [];
-    if (g.weather === "rain") items.push(["RAIN • WET RAIL", "#8fc3ff"]);
-    if (g.weather === "fog") items.push(["FOG • 75 MAX", "#d8dde2"]);
+    if (g.weather === "fog") items.push(["FOG 75", "#d8dde2"]);
     if (!g.emu && Math.abs(gr) > 0.0015) items.push([`${gr > 0 ? "▲" : "▼"} 1 in ${Math.round(1 / Math.abs(gr))}`, gr > 0 ? "#ffb870" : "#7ee0d2"]);
     if (g.banker) items.push(["BANKERS PUSHING", "#4cd964"]);
-    if (g.inTunnel()) items.push(["TUNNEL", "#cfd6dc"]);
-    if (!g.emu) items.push([`${Math.round(g.mass)} t`, DIM]);
+
     ctx.font = `900 11px ${FONT}`;
     let ix = cx + cw;
     const iy = small ? v.h * 0.34 : pad + nh + 8;
@@ -486,20 +482,21 @@ function drawHud(ctx: Ctx, v: View, g: LocalGame, clock: number) {
     ctx.globalAlpha = Math.min(1, b.t * 3);
     const bw = Math.min(520, v.w - 24);
     const bx = (v.w - bw) / 2;
-    const bh = b.sub ? 54 : 34;
+    const sub = b.tone === "bad" ? b.sub : "";
+    const bh = sub ? 54 : 34;
     const color = b.tone === "good" ? "#4cd964" : b.tone === "bad" ? "#ff5d73" : "#ffd447";
     card(ctx, bx, below, bw, bh, 12);
     ctx.fillStyle = color;
     ctx.fillRect(bx, below + 8, 4, bh - 16);
     txt(ctx, b.text, v.w / 2, below + 17, small ? 14 : 16, color, "center", 900, bw - 24);
-    if (b.sub) txt(ctx, b.sub, v.w / 2, below + 39, small ? 10 : 12, "#ffffff", "center", 700, bw - 24);
+    if (sub) txt(ctx, sub, v.w / 2, below + 39, small ? 10 : 12, "#ffffff", "center", 700, bw - 24);
     ctx.globalAlpha = 1;
   }
 
   // Camera: the view name after switching, and the zoom level.
-  if (g.viewT > 0 || Math.abs(g.zoom - 1) > 0.02) {
-    const label = `${VIEW_NAMES[g.view]} ${VIEWS.indexOf(g.view) + 1}/${VIEWS.length}${Math.abs(g.zoom - 1) > 0.02 ? `  •  ${g.zoom.toFixed(1)}×` : ""}`;
-    ctx.globalAlpha = g.viewT > 0 ? Math.min(1, g.viewT * 2) : 0.75;
+  if (g.viewT > 0) {
+    const label = VIEW_NAMES[g.view];
+    ctx.globalAlpha = Math.min(1, g.viewT * 2);
     ctx.font = `900 13px ${FONT}`;
     const lw = ctx.measureText(label).width + 28;
     const ly = small ? v.h * 0.6 : v.h * 0.62;
@@ -513,18 +510,17 @@ function drawHud(ctx: Ctx, v: View, g: LocalGame, clock: number) {
     const dw = small ? 230 : 270;
     const dx = (v.w - dw) / 2;
     const dy = v.h * (small ? 0.44 : 0.4);
-    card(ctx, dx, dy, dw, 52, 16);
+    card(ctx, dx, dy, dw, 36, 14);
     if (g.guardReady) {
-      txt(ctx, "GUARD: READY ✓", v.w / 2, dy + 17, 15, "#4cd964", "center", 900);
-      txt(ctx, small ? "Tap POWER ▲ to depart" : "Press ENTER or SPACE (or ↑) to depart", v.w / 2, dy + 36, 11, "#ffffff", "center", 700);
+      txt(ctx, "READY ✓  POWER UP", v.w / 2, dy + 18, 14, "#4cd964", "center", 900);
     } else {
-      txt(ctx, g.freight ? "BRAKE CHECK • CREW" : g.doors ? "BOARDING • चढा / उतरा" : g.emu ? "WAIT FOR THE BELL" : "WAIT FOR THE GUARD", v.w / 2, dy + 17, 14, "#ffd447", "center", 900);
-      txt(ctx, `${Math.max(0, Math.ceil(g.dwellT))} s • keep the brakes on`, v.w / 2, dy + 36, 11, "#ffffff", "center", 700);
+      const what = g.freight ? "BRAKE CHECK" : g.doors ? "BOARDING" : g.emu ? "WAIT FOR THE BELL" : "WAIT FOR THE GUARD";
+      txt(ctx, `${what}  ${Math.max(0, Math.ceil(g.dwellT))} s`, v.w / 2, dy + 16, 14, "#ffd447", "center", 900);
       const frac = Math.max(0, Math.min(1, g.phaseT / Math.max(1, g.phaseT + g.dwellT)));
       ctx.fillStyle = "rgba(255,255,255,0.1)";
-      ctx.fillRect(dx + 14, dy + 45, dw - 28, 3);
+      ctx.fillRect(dx + 14, dy + 28, dw - 28, 3);
       ctx.fillStyle = "#ffd447";
-      ctx.fillRect(dx + 14, dy + 45, (dw - 28) * frac, 3);
+      ctx.fillRect(dx + 14, dy + 28, (dw - 28) * frac, 3);
     }
   }
 

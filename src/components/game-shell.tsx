@@ -5,7 +5,7 @@ import { type PointerEvent, useCallback, useEffect, useRef, useState } from "rea
 import { Sfx } from "@/games/shared/audio";
 import { MAX_LIFELINES } from "@/games/shared/constants";
 import type { View } from "@/games/shared/scene";
-import type { Action, ArcadeGame, GameDef, GameMenu, HomeUiProps, Meter, Scene3D, SetupGroup, Speech } from "@/games/shared/types";
+import type { Action, ArcadeGame, ButtonIcon, GameDef, GameMenu, HomeUiProps, Meter, Scene3D, SetupGroup, Speech } from "@/games/shared/types";
 import { mutedPref } from "@/lib/stored";
 import {
   firstFrameReady,
@@ -480,7 +480,8 @@ export function GameShell({ def }: { def: GameDef }) {
       ctx.setTransform(hs, 0, 0, hs, 0, 0);
       const camX = viewRef.current?.camX ?? 0;
       viewRef.current = { ...def.makeView(w, h), camX };
-      scene3d?.resize(w, h, scale);
+      // A 3D scene gets the screen's full density (phones are 3x): it sets its own resolution (scene3d.ts).
+      scene3d?.resize(w, h, Math.min(window.devicePixelRatio || 1, 3));
     };
     resize();
     const observer = new ResizeObserver(resize);
@@ -931,7 +932,14 @@ export function GameShell({ def }: { def: GameDef }) {
                   onPointerCancel={() => holdAction(b.action, false)}
                   onPointerLeave={() => holdAction(b.action, false)}
                 >
-                  {b.label}
+                  {b.icon ? (
+                    <>
+                      <ButtonGlyph icon={b.icon} />
+                      <span className="act-label">{b.label}</span>
+                    </>
+                  ) : (
+                    b.label
+                  )}
                 </button>
               ))}
             </div>
@@ -1110,6 +1118,25 @@ function MeterBar({ meter }: { meter: Meter }) {
         ))}
       </span>
     </div>
+  );
+}
+
+/** The pictures on the touch buttons: an air horn, a camera. */
+function ButtonGlyph({ icon }: { icon: ButtonIcon }) {
+  return (
+    <svg className="act-icon" viewBox="0 0 24 24" aria-hidden="true">
+      {icon === "horn" ? (
+        <>
+          <path d="M3 10h3l9-5v14l-9-5H3z" fill="currentColor" />
+          <path d="M18 8.5a5 5 0 0 1 0 7M20.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+        </>
+      ) : (
+        <>
+          <path d="M4 8h3l1.6-2.4h6.8L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+          <circle cx="12" cy="13.2" r="3.4" fill="none" stroke="currentColor" strokeWidth="1.8" />
+        </>
+      )}
+    </svg>
   );
 }
 

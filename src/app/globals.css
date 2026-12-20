@@ -4133,10 +4133,18 @@ kbd {
 /* Phones on their side (and other short landscape screens): a compact menu and smaller cab switches, so
    everything fits in about 360-430 px of height. The in-game HUD scales itself (src/games/local/hud.ts). */
 @media (max-height: 560px) and (orientation: landscape) {
+  /* Smaller by size, not by a scale transform, so the text is drawn sharp at its final size. */
   .dash-row.top {
     top: calc(var(--safe-top) + 44px);
-    transform: translateX(-50%) scale(0.78);
-    transform-origin: top center;
+    gap: 6px;
+    padding: 5px;
+  }
+
+  .dash-row.top .dash-btn {
+    min-width: 56px;
+    height: 32px;
+    padding: 0 9px 0 21px;
+    font-size: 9.5px;
   }
 
   .ym {
@@ -4500,172 +4508,154 @@ button.dp-veh:hover i {
   line-height: 1.2;
 }
 
-/* The driver's controller lever (GameDef.lever): bottom right, on every screen; dragged by finger or mouse. */
+/* The driver's controller (GameDef.lever): the emergency mushroom over a steel quadrant, bottom right on every
+   screen; the knob is dragged by finger or mouse. */
 .lever {
   position: absolute;
-  right: calc(var(--safe-right) + 14px);
-  bottom: calc(var(--safe-bottom) + 16px);
-  width: 86px;
-  height: min(54vh, 320px);
-  min-height: 190px;
-  padding: 8px 8px 10px;
+  right: calc(var(--safe-right) + 12px);
+  bottom: calc(var(--safe-bottom) + 12px);
   display: flex;
   flex-direction: column;
-  border-radius: 16px;
-  background: linear-gradient(180deg, rgba(28, 31, 38, 0.86), rgba(12, 14, 18, 0.9));
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  align-items: center;
+  gap: 8px;
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
-  cursor: ns-resize;
   z-index: 3;
 }
 
-.lever-title {
-  font-size: 8px;
+.lever-quadrant {
+  width: 128px;
+  height: auto;
+  display: block;
+  cursor: grab;
+  touch-action: none;
+  filter: drop-shadow(0 8px 18px rgba(0, 0, 0, 0.5));
+}
+
+.lever-quadrant:active {
+  cursor: grabbing;
+}
+
+.lever-plate-title {
+  font: 900 8px/1 system-ui, sans-serif;
+  letter-spacing: 0.12em;
+  fill: rgba(255, 255, 255, 0.55);
+}
+
+.lever-mark {
+  font: 800 10px/1 system-ui, sans-serif;
+  letter-spacing: 0.02em;
+}
+
+.lever-mark.on {
+  font-size: 11.5px;
   font-weight: 900;
-  letter-spacing: 0.04em;
-  white-space: nowrap;
-  overflow: hidden;
-  color: rgba(255, 255, 255, 0.6);
-  text-align: center;
-  margin-bottom: 6px;
 }
 
-.lever-body {
+/* Emergency brake: a red mushroom on a yellow collar, lit while applied. */
+.lever-eb {
   position: relative;
-  flex: 1;
+  width: 64px;
+  height: 64px;
+  border: 0;
+  padding: 0;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 50%, #f6c61d 0 58%, #a07d06 59% 64%, #2a2d31 65% 100%);
+  box-shadow: 0 6px 14px rgba(0, 0, 0, 0.5);
+  touch-action: none;
+  cursor: pointer;
 }
 
-.lever-track {
+.lever-eb-cap {
   position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
+  inset: 12px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #ff8a80, #e0201b 45%, #8e0e0b 100%);
+  box-shadow: 0 4px 0 #5e0907, inset 0 -3px 6px rgba(0, 0, 0, 0.35);
+  transition: transform 0.08s, box-shadow 0.08s;
 }
 
-/* The gate: a dark slot down the right half, the notch labels beside it. */
-.lever-track::before {
-  content: "";
+.lever-eb:active .lever-eb-cap,
+.lever-eb.on .lever-eb-cap {
+  transform: translateY(3px);
+  box-shadow: 0 1px 0 #5e0907, inset 0 -2px 4px rgba(0, 0, 0, 0.45), 0 0 18px rgba(255, 60, 60, 0.9);
+}
+
+.lever-eb-text {
   position: absolute;
-  top: 2px;
-  bottom: 2px;
-  right: 18px;
-  width: 8px;
+  left: 50%;
+  bottom: -2px;
+  transform: translateX(-50%);
+  padding: 1px 5px;
   border-radius: 4px;
-  background: #050607;
-  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.9), 0 0 0 1px rgba(255, 255, 255, 0.07);
-}
-
-.lever-stop {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 0.04em;
-  color: rgba(255, 255, 255, 0.45);
-  border-bottom: 1px dashed rgba(255, 255, 255, 0.06);
-}
-
-.lever-stop span {
-  width: 28px;
-  text-align: center;
-}
-
-.lever-stop.tone-power {
-  color: rgba(110, 231, 160, 0.75);
-}
-
-.lever-stop.tone-neutral {
-  color: #fff;
-  border-top: 2px solid rgba(255, 255, 255, 0.3);
-  border-bottom: 2px solid rgba(255, 255, 255, 0.3);
-}
-
-.lever-stop.tone-brake {
-  color: rgba(253, 200, 90, 0.8);
-}
-
-.lever-stop.tone-emergency {
-  color: #ff6b6b;
-}
-
-.lever-stop.on {
-  color: #fff;
-  text-shadow: 0 0 8px currentColor;
-}
-
-.lever-stop.on.tone-power span {
-  color: #6ee7a0;
-}
-
-.lever-stop.on.tone-brake span {
-  color: #fdc85a;
-}
-
-.lever-stop.on.tone-emergency span {
-  color: #ff6b6b;
-}
-
-/* The handle: a T-grip across the slot, steel with a coloured cap for the zone it is in. */
-.lever-handle {
-  position: absolute;
-  right: 4px;
-  width: 36px;
-  height: 18px;
-  margin-top: -9px;
-  border-radius: 6px;
-  background: linear-gradient(180deg, #d9dde2, #8a9098 55%, #5d636b);
-  box-shadow: 0 3px 6px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.7);
-  transition: top 0.08s ease-out;
-  pointer-events: none;
-}
-
-.lever-handle i {
-  position: absolute;
-  left: 4px;
-  right: 4px;
-  top: 5px;
-  height: 8px;
-  border-radius: 4px;
-  background: #e5e7eb;
-}
-
-.lever-handle.tone-power i {
-  background: #22c55e;
-}
-
-.lever-handle.tone-brake i {
-  background: #f59e0b;
-}
-
-.lever-handle.tone-emergency i {
-  background: #ef4444;
+  background: #111;
+  color: #ffd447;
+  font: 900 7.5px/1.3 system-ui, sans-serif;
+  letter-spacing: 0.08em;
 }
 
 /* Touch buttons sit beside the lever, not under it. */
 .action-pad.with-lever {
-  right: calc(var(--safe-right) + 14px + 86px + 12px);
+  right: calc(var(--safe-right) + 12px + 128px + 12px);
   grid-template-rows: 68px;
 }
 
-/* Short landscape phones: a slimmer lever. */
+/* Short landscape phones: a smaller quadrant and emergency button. */
 @media (max-height: 430px) {
   .lever {
-    width: 74px;
-    padding: 6px 6px 8px;
-    height: min(58vh, 240px);
+    gap: 5px;
   }
 
-  .lever-stop {
-    font-size: 10px;
+  .lever-quadrant {
+    width: 104px;
+  }
+
+  .lever-eb {
+    width: 52px;
+    height: 52px;
+  }
+
+  .lever-eb-cap {
+    inset: 10px;
   }
 
   .action-pad.with-lever {
-    right: calc(var(--safe-right) + 14px + 74px + 10px);
+    right: calc(var(--safe-right) + 12px + 104px + 10px);
     grid-template-columns: repeat(2, 58px);
     grid-template-rows: 58px;
   }
+}
+
+/* Settings: what the 3D view did on this device last time. */
+.gx-stats {
+  display: block;
+  margin-top: 4px;
+  color: #7ee0d2;
+}
+
+/* Touch buttons with a picture: the icon over a small label. */
+.act-btn .act-icon {
+  display: block;
+  width: 24px;
+  height: 24px;
+  margin: 0 auto 1px;
+}
+
+.act-btn .act-label {
+  display: block;
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+}
+
+/* Play > Depart: the time of day and the weather, picked with the duty. */
+.ym-conditions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ym-conditions .ym-sub {
+  margin: 0;
 }

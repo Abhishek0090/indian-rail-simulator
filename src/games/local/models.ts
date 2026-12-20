@@ -41,6 +41,10 @@ export function loadModels(ids: ModelId[] = ALL_MODELS) {
           const mesh = o as THREE.Mesh;
           if (!mesh.isMesh) return;
           mesh.geometry.userData.shared = true;
+          // Coach window glass (the LHB's "glass", the double-decker's dark "Sea_Green"): lit after dark.
+          for (const mm of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+            if ((id === "lhb" && mm.name === "glass") || (id === "dd" && mm.name === "Sea_Green")) mm.userData.window = true;
+          }
           for (const mm of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
             for (const v of Object.values(mm)) if ((v as THREE.Texture | null)?.isTexture) (v as THREE.Texture).userData.shared = true;
           }

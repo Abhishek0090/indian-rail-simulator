@@ -30,7 +30,7 @@ import {
 import { loadModels, model, modelsSettled, modelsVersion, paint } from "./models";
 import { graphicsLevel, menuCamera } from "./progress";
 import { rangeAt, type Theme } from "./routes";
-import { buildFreight, buildRake, mergeStatic } from "./stock3d";
+import { buildFreight, buildRake, mergeStatic, pantograph } from "./stock3d";
 import { mainSpan, otherAt, type TrafficTrain } from "./traffic";
 import { coachLen, LOCOS, PRESETS } from "./trains";
 
@@ -297,6 +297,85 @@ const glowTex = () =>
     c.fillStyle = g;
     c.fillRect(0, 0, 64, 64);
   });
+
+// Platform lamps after dark: the lamp heads light up, glow, and throw a pool of light on the platform. Shared by
+// every station, so one switch (setStationLamps) turns them all on or off.
+const lampHeadMat = new THREE.MeshBasicMaterial({ color: 0xbfc2c4 });
+let lampGlowMat: THREE.SpriteMaterial | null = null;
+let lampPoolMat: THREE.MeshBasicMaterial | null = null;
+function lampMats() {
+  if (!lampGlowMat) {
+    lampGlowMat = new THREE.SpriteMaterial({ map: glowTex(), color: 0xffd9a0, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, fog: false });
+    lampGlowMat.visible = false;
+  }
+  if (!lampPoolMat) {
+    const pool = cachedTexture("lamp-pool", 128, 128, (c) => {
+      const g = c.createRadialGradient(64, 64, 0, 64, 64, 64);
+      g.addColorStop(0, "rgba(255,214,150,0.55)");
+      g.addColorStop(0.5, "rgba(255,200,130,0.22)");
+      g.addColorStop(1, "rgba(255,190,120,0)");
+      c.fillStyle = g;
+      c.fillRect(0, 0, 128, 128);
+    });
+    lampPoolMat = new THREE.MeshBasicMaterial({ map: pool, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -2 });
+    lampPoolMat.visible = false;
+  }
+  return { glowMat: lampGlowMat, poolMat: lampPoolMat };
+}
+
+function setStationLamps(on: boolean) {
+  const { glowMat, poolMat } = lampMats();
+  lampHeadMat.color.set(on ? 0xfff2cf : 0xbfc2c4);
+  glowMat.visible = on;
+  poolMat.visible = on;
+}
+
+/** Lit windows: every coach material tagged userData.window glows warm after dark. */
+function lightWindows(root: THREE.Object3D, on: boolean) {
+  root.traverse((o) => {
+    const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | THREE.MeshStandardMaterial[] | undefined;
+    if (!m) return;
+    for (const mm of Array.isArray(m) ? m : [m]) {
+      if (!mm.userData?.window || !mm.emissive) continue;
+      mm.emissive.set(on ? 0xffd49a : 0x000000);
+      mm.emissiveIntensity = on ? (mm.emissiveMap ? 1.5 : 0.85) : 1;
+    }
+  });
+}
+
+/**
+ * Platform lighting every 24 m: tube lamps hung under the canopy, and lamp posts with an arm over the platform
+ * beyond it. Each lamp head lights up after dark, with its glow and a pool of light on the platform.
+ */
+function platformLamps(g: THREE.Object3D, side: number, len: number, roofLen: number) {
+  const { glowMat, poolMat } = lampMats();
+  const pole = mat("#4f555c", 0.5, 0.6);
+  const headX = side * (PLAT_EDGE + 3.2);
+  const poleX = side * (PLAT_EDGE + 6.8);
+  const H = 4.6;
+  for (let z = -len / 2 + 12; z <= len / 2 - 8; z += 24) {
+    const covered = Math.abs(z) < roofLen / 2 - 1;
+    const y = covered ? PLAT_Y + 4.38 : PLAT_Y + H - 0.08;
+    if (covered) {
+      mesh(new THREE.BoxGeometry(0.03, 0.12, 0.03), pole, g, headX, PLAT_Y + 4.47, z);
+    } else {
+      mesh(new THREE.CylinderGeometry(0.06, 0.09, H, 8), pole, g, poleX, PLAT_Y + H / 2, z);
+      mesh(new THREE.BoxGeometry(Math.abs(poleX - headX) + 0.1, 0.06, 0.06), pole, g, (poleX + headX) / 2, PLAT_Y + H, z);
+    }
+    const head = mesh(new THREE.BoxGeometry(covered ? 0.16 : 0.5, 0.08, covered ? 1.2 : 0.22), lampHeadMat, g, headX, y, z);
+    head.castShadow = false;
+    const gl = new THREE.Sprite(glowMat);
+    gl.scale.set(1.8, 1.8, 1);
+    gl.position.set(headX, y - 0.1, z);
+    g.add(gl);
+    const pool = new THREE.Mesh(new THREE.PlaneGeometry(7, 7), poolMat);
+    pool.rotation.x = -Math.PI / 2;
+    pool.position.set(headX, PLAT_Y + 0.03, z);
+    pool.receiveShadow = false;
+    pool.castShadow = false;
+    g.add(pool);
+  }
+}
 
 function glow(color: number, size: number) {
   const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex(), color, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, fog: false }));
@@ -600,7 +679,6 @@ const RAKE: CarKind[] = ["motor", "ladies", "general", "general", "first", "moto
  */
 function buildModelEmu(dest: string, fast: boolean) {
   const g = new THREE.Group();
-  const steel = mat("#5a5f66", 0.4, 0.8);
   const purple = mat("#6e2a6a", 0.45, 0.2);
   const maroon = mat("#5a1f2a", 0.5, 0.2);
   const doorway = mat("#16181c", 0.9, 0);
@@ -638,18 +716,8 @@ function buildModelEmu(dest: string, fast: boolean) {
         mesh(new THREE.BoxGeometry(0.05, 1.9, 0.05), rail, car, side * (width / 2 + 0.05), BODY_Y0 + 1.1, z);
       }
     }
-    if (kind === "motor") {
-      const panto = new THREE.Group();
-      mesh(new THREE.BoxGeometry(1.6, 0.18, 1.4), steel, panto, 0, 0.1, 0);
-      const armA = mesh(new THREE.BoxGeometry(0.06, 0.06, 1.3), steel, panto, 0, 0.55, -0.3);
-      armA.rotation.x = -0.75;
-      const armB = mesh(new THREE.BoxGeometry(0.06, 0.06, 1.1), steel, panto, 0, 0.95, 0.05);
-      armB.rotation.x = 0.85;
-      const top = height + 0.05;
-      mesh(new THREE.BoxGeometry(1.7, 0.06, 0.12), steel, panto, 0, WIRE_Y - top - 0.04, 0.25);
-      panto.position.set(0, top, 5);
-      car.add(panto);
-    }
+    // Motor coaches carry the pantograph (animated, as on the locomotives).
+    if (kind === "motor") pantograph(car, 5, height + 0.05, true);
     if (i === 0) {
       car.name = "nose";
       car.userData.keep = true;
@@ -1342,6 +1410,7 @@ function buildStation(st: Station, left: boolean, terminus: boolean, PLATFORM_LE
     // Canopy on green pillars over the middle of the platform.
     const roofLen = PLATFORM_LEN * (st.big ? 0.8 : 0.55);
     mesh(new THREE.BoxGeometry(7, 0.22, roofLen), roof, g, s * (PLAT_EDGE + 5.2), PLAT_Y + 4.6, 0);
+    platformLamps(g, s, PLATFORM_LEN, roofLen);
     for (let z = -roofLen / 2 + 6; z < roofLen / 2; z += 12) mesh(new THREE.CylinderGeometry(0.15, 0.17, 4.6, 10), green, g, s * (PLAT_EDGE + 5.6), PLAT_Y + 2.3, z);
     // Name boards hanging under the canopy, facing the track.
     for (let z = -roofLen / 2 + 15; z < roofLen / 2; z += 38) {
@@ -2194,6 +2263,10 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
   // Your train, its cab, and the passengers hanging out of the doors.
   let trainKey = "";
   let train = new THREE.Group();
+  /** Platform lamps and coach windows are lit (dusk to dawn). */
+  let lampsOn = false;
+  /** Your train's pantographs and where each is between folded (0) and raised (1). */
+  let pantos: { pose: (t: number) => void; active: boolean; t: number }[] = [];
   // Trains stay hidden until the 3D models have arrived (or 6 s pass), so the built-in stand-ins never flash up first.
   const modelsAsked = performance.now();
   const modelsWait = () => !modelsSettled() && performance.now() - modelsAsked < 6000;
@@ -2425,6 +2498,7 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
       trainPool.clear();
     }
     const o = trainPool.get(key)?.pop() ?? build();
+    lightWindows(o, lampsOn);
     o.userData.poolKey = key;
     o.userData.poolVersion = poolVersion;
     o.rotation.y = 0;
@@ -2510,19 +2584,38 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
   let lookYaw = 0;
   let lookPitch = 0;
   let qualityCheck = -9;
-  // Dynamic resolution: when frames run slow for a while, draw fewer pixels, and go back up once it runs
-  // smoothly. Never below the screen's own pixels, and on phones and tablets (2x-3x screens) never below 1.5x,
-  // so text and edges stay sharp. Models, shadows and scenery stay as Settings has them. Not judged in the
-  // first seconds, while the models load and the shaders compile.
+  // Sharpness first. On High the 3D view is drawn at the screen's full density up to a pixel budget (a phone's
+  // 3x screen in full; a big monitor at up to 2x). When frames run slow for a while, the shadows lighten first
+  // (lite 1: no tree shadows, a smaller shadow map; lite 2: shadows redrawn every other frame), and only then
+  // the resolution, never below 2x on phones and tablets nor below the screen's own pixels elsewhere. It all
+  // comes back as frames recover. Not judged in the first seconds, while the models load and shaders compile.
   let resScale = 1;
+  let lite = 0;
   let frameAvg = 16;
   let lastFrame = 0;
+  let frameNo = 0;
+  let statsT = 0;
   let resCheck = performance.now() + 8000;
-  const floorRatio = (top: number) => Math.min(top, devicePixels >= 2 ? 1.5 : 1);
+  const topRatio = () => {
+    if (quality !== 3) return Math.min(devicePixels, q.ratio);
+    const budget = Math.sqrt(3.8e6 / Math.max(1, view.w * view.h));
+    return Math.min(devicePixels, Math.max(q.ratio, budget));
+  };
+  const floorRatio = (top: number) => Math.min(top, devicePixels >= 2 ? 2 : 1);
   const applyRatio = () => {
-    const top = Math.min(devicePixels, q.ratio);
+    const top = topRatio();
     renderer.setPixelRatio(Math.max(floorRatio(top), top * resScale));
     renderer.setSize(view.w, view.h, false);
+  };
+  const applyLite = () => {
+    const map = lite >= 1 ? Math.min(1024, q.shadowMap) : q.shadowMap;
+    if (sun.shadow.mapSize.x !== map) {
+      sun.shadow.map?.dispose();
+      sun.shadow.map = null;
+      sun.shadow.mapSize.set(map, map);
+    }
+    for (const s of [trees, palmTrunks, palmCrowns]) s.mesh.castShadow = q.treeShadows && lite < 1;
+    renderer.shadowMap.autoUpdate = lite < 2;
   };
   const pace = () => {
     const now = performance.now();
@@ -2533,26 +2626,49 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
     frameAvg += (Math.min(ft, 80) - frameAvg) * 0.05;
     if (now - resCheck < 1500) return;
     resCheck = now;
-    const top = Math.min(devicePixels, q.ratio);
-    if (frameAvg > 24 && top * resScale > floorRatio(top) + 0.01) resScale = Math.max(floorRatio(top) / top, resScale * 0.85);
-    else if (frameAvg < 15 && resScale < 1) resScale = Math.min(1, resScale * 1.1);
-    else return;
-    applyRatio();
+    const top = topRatio();
+    if (frameAvg > 24) {
+      if (q.shadows && lite < 2) {
+        lite++;
+        applyLite();
+      } else if (top * resScale > floorRatio(top) + 0.01) {
+        resScale = Math.max(floorRatio(top) / top, resScale * 0.85);
+        applyRatio();
+      }
+    } else if (frameAvg < 15) {
+      // Recover in reverse: the pixels first, then the shadows.
+      if (resScale < 1) {
+        resScale = Math.min(1, resScale * 1.1);
+        applyRatio();
+      } else if (lite > 0) {
+        lite--;
+        applyLite();
+      }
+    }
+  };
+  /** What the renderer is doing, for Settings ("This device: ..."): written every few seconds. */
+  const saveStats = (now: number) => {
+    if (now - statsT < 4000) return;
+    statsT = now;
+    try {
+      localStorage.setItem(
+        "indian-train-yatra:render-stats",
+        JSON.stringify({ dpr: devicePixels, ratio: Math.round(renderer.getPixelRatio() * 100) / 100, fps: Math.round(1000 / Math.max(1, frameAvg)), lite, at: Date.now() }),
+      );
+    } catch {
+      // Storage full or blocked: no readout.
+    }
   };
   /** Applies a graphics level: resolution, shadows, how much forest, how fine the terrain. */
   const setQuality = (level: 1 | 2 | 3) => {
     quality = level;
     q = QUALITY[level];
     resScale = 1;
+    lite = 0;
     resCheck = performance.now() + 4000;
     applyRatio();
     sun.castShadow = q.shadows;
-    if (sun.shadow.mapSize.x !== q.shadowMap) {
-      sun.shadow.map?.dispose();
-      sun.shadow.map = null;
-      sun.shadow.mapSize.set(q.shadowMap, q.shadowMap);
-    }
-    for (const s of [trees, palmTrunks, palmCrowns]) s.mesh.castShadow = q.treeShadows;
+    applyLite();
     land.setDetail(q.fineLand);
     // Rebuild the land and the trees with the new detail.
     cityKey = "";
@@ -3043,6 +3159,10 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
     },
     render(g, clock, dt) {
       pace();
+      saveStats(performance.now());
+      // Lightened shadows (lite 2): the shadow map is redrawn every other frame.
+      frameNo++;
+      if (lite >= 2) renderer.shadowMap.needsUpdate = frameNo % 2 === 0;
       // Graphics (Settings) changed: apply it now.
       if (clock - qualityCheck > 0.5 || clock < qualityCheck) {
         qualityCheck = clock;
@@ -3050,7 +3170,7 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
         if (level !== quality) setQuality(level);
       }
       // Screenshot scripts (#showroom in the address) reach the game to set up a shot.
-      if (showroom) Object.assign(window, { localGame: g, localScene: scene, localRes: { resScale, frameAvg: Math.round(frameAvg), ratio: renderer.getPixelRatio() } });
+      if (showroom) Object.assign(window, { localGame: g, localScene: scene, localRes: { resScale, lite, frameAvg: Math.round(frameAvg), ratio: renderer.getPixelRatio() } });
       const portrait = view.w < view.h;
       origin = g.pos;
       const theme = rangeAt(g.routeDef.themes, g.kmAt(g.pos), "plains");
@@ -3059,15 +3179,35 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
       setWeather(g);
       setSky(hour >= 17.2 || hour < 6, theme !== "suburban", theme === "plains" || (theme === "town" && g.routeDef.id === "agra"));
       applyWeatherSky(g);
+      // Dusk to dawn: the platform lamps and the coach windows come on.
+      const lit = !!evening;
+      if (lit !== lampsOn) {
+        lampsOn = lit;
+        setStationLamps(lit);
+        lightWindows(scene, lit);
+        for (const list of trainPool.values()) for (const o of list) lightWindows(o, lit);
+      }
 
       const dest = g.route[g.route.length - 1].en.toUpperCase();
-      const tk = `${dest}|${g.fast}|${JSON.stringify(g.rake)}|${g.panto}|${modelsVersion()}`;
+      const tk = `${dest}|${g.fast}|${JSON.stringify(g.rake)}|${modelsVersion()}`;
       if (tk !== trainKey) {
         trainKey = tk;
         release(train);
-        train = g.emu ? buildTrain(dest, g.fast) : buildRake(g.rake, `${g.route[0].en.toUpperCase()} - ${dest}`, g.panto);
+        train = g.emu ? buildTrain(dest, g.fast) : buildRake(g.rake, `${g.route[0].en.toUpperCase()} - ${dest}`, true);
         followPoints(train);
+        lightWindows(train, lampsOn);
         scene.add(train);
+        pantos = [];
+        train.traverse((o) => {
+          if (o.userData.pantoPose) pantos.push({ pose: o.userData.pantoPose, active: !!o.userData.pantoActive, t: -1 });
+        });
+      }
+      // Pantographs: the raised one climbs to the wire over about 2.5 s and folds down in about 1.5 s.
+      for (const p of pantos) {
+        const target = p.active && g.panto && !g.diesel ? 1 : 0;
+        const t = p.t < 0 ? target : target > p.t ? Math.min(target, p.t + dt / 2.5) : Math.max(target, p.t - dt / 1.5);
+        if (t !== p.t) p.pose(t);
+        p.t = t;
       }
       const waiting = modelsWait();
       train.visible = !waiting;

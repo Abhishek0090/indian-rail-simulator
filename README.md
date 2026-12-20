@@ -128,10 +128,20 @@ list, with what to record and how to cut loops, is in `public/sounds/README.md`;
 | Q E / mouse drag | Look around |
 | P / Esc | Pause |
 
-The **controller lever** at the bottom right (every screen, finger or mouse) is the master controller: drag the
-handle through P4 ... P1, the N gate, B1 ... B4 and EB; it clicks into each notch (a short buzz on phones). On
-phones: HORN and VIEW buttons, drag anywhere on the view to look around (it eases after your finger), pinch to
-zoom.
+The **controller** at the bottom right (every screen, finger or mouse) is drawn like the cab fitting: a steel
+quadrant with the notches engraved round an arc and a pivoted arm with a black ball knob. Drag the knob through
+P4 ... P1, the N gate and B1 ... B4; it clicks into each notch (a short buzz on phones). The **emergency brake** is
+its own red mushroom above it: push to apply, push again to release. On phones: HORN and VIEW buttons (with
+icons), drag anywhere on the view to look around (it eases after your finger), pinch to zoom. Every duty starts
+in the cab unless Settings > Starting camera says Chase.
+
+**Day / night and weather** are picked with the duty (Play > Depart) or in Settings (one saved choice): Day
+starts the duty in daylight, Night after dark, Auto at the timetable hour; the clock, due times, lights and sky
+follow. From dusk to dawn the platforms light up (lamp posts on the open platform, tube lamps under the canopy,
+each with a glow and a pool of light) and every coach's windows glow warm. **Pantographs** rise to the
+contact wire and fold down with the PANTO switch (both of them, on every electric loco, EMU and Vande Bharat).
+The HUD keeps to what a driver needs: next halt and punctuality, the clock and score, the caution order in force,
+the speed, signal and brakes.
 
 ## Checks and release
 
@@ -173,8 +183,11 @@ The game loads them in the background; trains stay hidden until every model has 
 6 s), so a built-in stand-in never flashes up first. Painted copies share one material per colour, and each
 train and station is merged into a few draws (`mergeStatic`), which keeps a long rake cheap to draw.
 
-**Sharp on phones and tablets:** the 3D view renders at the screen's density up to 2x and only steps down
-while frames run slow, never below 1.5x on 2x-3x screens (1x elsewhere), and steps back up when they recover.
+**Sharp on phones and tablets:** on High the 3D view is drawn at the screen's full density (a phone's 3x screen in
+full) up to a pixel budget of about 3.8 million pixels. If frames run slow the shadows lighten first (no tree
+shadows and a smaller shadow map, then shadows redrawn every other frame); only after that does the resolution
+step down, never below 2x on phones and tablets. Settings > Graphics shows what the device did last time
+("This device: 3x screen, drawn at 3x (full sharpness), 52 fps").
 
 **Smooth running:** passing trains are kept in a pool and reused, parts left behind free only their own GPU
 buffers (`releaseTree`; the shared texture caches stay), and if frames run slow for a while the 3D view draws

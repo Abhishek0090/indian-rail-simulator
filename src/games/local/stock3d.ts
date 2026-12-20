@@ -132,20 +132,65 @@ function bufferBeam(parent: THREE.Object3D, z: number, dir: number, y: number, w
   mesh(new THREE.BoxGeometry(0.34, 0.3, 0.55), mat("#2b2e33", 0.5, 0.6), parent, 0, y - 0.05, z + dir * 0.35);
 }
 
-/** Pantograph on the roof at height y; raised to the contact wire or folded down. */
-function pantograph(parent: THREE.Object3D, z: number, y: number, up: boolean) {
+/**
+ * Pantograph on the roof at height y: a single-arm unit (as on the WAP-7) on its insulated base frame. The lower
+ * arm rises from its hinge to the knee, the upper arm runs from the knee to the collector head, held level under
+ * the wire. Both arms keep their length, so the knee swings back as the head comes down: folded flat on the roof
+ * at 0, pressing on the contact wire at 1. userData.pantoPose(t) sets the pose (scene3d.ts animates the train's
+ * own pantographs); userData.pantoActive marks those raised with the PANTO switch.
+ */
+export function pantograph(parent: THREE.Object3D, z: number, y: number, active: boolean) {
   const steel = STEEL();
   const p = new THREE.Group();
-  mesh(new THREE.BoxGeometry(1.4, 0.12, 1.2), mat("#d9d9d4", 0.5), p, 0, 0.06, 0);
-  for (const x of [-0.45, 0.45]) mesh(new THREE.CylinderGeometry(0.07, 0.09, 0.3, 8), mat("#e9e3d0", 0.4), p, x, 0.2, 0.4);
-  const h = up ? WIRE_Y - y - 0.1 : 0.35;
-  const lower = mesh(new THREE.BoxGeometry(0.06, 0.06, Math.hypot(h * 0.5, 0.9)), steel, p, 0, h * 0.25 + 0.15, -0.2);
-  lower.rotation.x = -Math.atan2(h * 0.5, 0.9);
-  const upper = mesh(new THREE.BoxGeometry(0.06, 0.06, Math.hypot(h * 0.5, 0.9)), steel, p, 0, h * 0.75 + 0.15, -0.2);
-  upper.rotation.x = Math.atan2(h * 0.5, 0.9);
-  mesh(new THREE.BoxGeometry(1.75, 0.06, 0.14), mat("#3a3a3a", 0.4, 0.7), p, 0, h + 0.15, -0.2);
+  // Kept whole by mergeStatic: the arms move.
+  p.userData.keep = true;
+  mesh(new THREE.BoxGeometry(1.4, 0.1, 1.2), mat("#3b3f45", 0.6, 0.5), p, 0, 0.05, 0);
+  for (const x of [-0.5, 0.5]) for (const zz of [-0.45, 0.45]) mesh(new THREE.CylinderGeometry(0.06, 0.08, 0.22, 10), mat("#e9e3d0", 0.4), p, x, -0.06, zz);
+  const L = 0.95;
+  // The head rides straight above the hinge, so the arms fold flat along the base.
+  const hinge = { y: 0.14, z: 0.4 };
+  const headZ = hinge.z;
+  const lower = mesh(new THREE.BoxGeometry(0.08, 0.08, L), steel, p, 0, 0, 0);
+  const upper = mesh(new THREE.BoxGeometry(0.05, 0.05, L), steel, p, 0, 0, 0);
+  // The thin guide rod alongside the upper arm, and the spring box at the hinge.
+  const guide = mesh(new THREE.BoxGeometry(0.025, 0.025, L), steel, p, 0.12, 0, 0);
+  mesh(new THREE.BoxGeometry(0.3, 0.16, 0.3), mat("#2b2e33", 0.5, 0.6), p, 0, 0.14, hinge.z + 0.12);
+  const head = new THREE.Group();
+  mesh(new THREE.BoxGeometry(1.5, 0.05, 0.12), mat("#3a3a3a", 0.4, 0.7), head, 0, 0.04, 0);
+  for (const x of [-0.85, 0.85]) {
+    const horn = mesh(new THREE.BoxGeometry(0.28, 0.04, 0.1), mat("#3a3a3a", 0.4, 0.7), head, x, -0.01, 0);
+    horn.rotation.z = x > 0 ? -0.45 : 0.45;
+  }
+  mesh(new THREE.BoxGeometry(0.08, 0.06, 0.08), steel, head, 0, -0.01, 0);
+  p.add(head);
+  // Head height over the base: just under the wire when up, a little over the hinge when folded.
+  const top = WIRE_Y - y - 0.08;
+  const low = hinge.y + 0.12;
+  const seg = (m: THREE.Object3D, ay: number, az: number, by: number, bz: number) => {
+    m.position.set(m.position.x, (ay + by) / 2, (az + bz) / 2);
+    m.rotation.x = Math.atan2(-(by - ay), bz - az);
+  };
+  const pose = (t: number) => {
+    const e = t * t * (3 - 2 * t);
+    const hy = low + (top - low) * e;
+    const dy = hy - hinge.y;
+    const dz = headZ - hinge.z;
+    const d = Math.hypot(dy, dz);
+    const a = Math.sqrt(Math.max(0, L * L - (d / 2) ** 2));
+    // The knee: level between hinge and head, swung back along the base (arms of fixed length).
+    const ky = (hinge.y + hy) / 2 + (dz / d) * a;
+    const kz = (hinge.z + headZ) / 2 - (dy / d) * a;
+    seg(lower, hinge.y, hinge.z, ky, kz);
+    seg(upper, ky, kz, hy, headZ);
+    seg(guide, ky + 0.05, kz, hy - 0.02, headZ);
+    head.position.set(0, hy, headZ);
+  };
+  pose(active ? 1 : 0);
+  p.userData.pantoPose = pose;
+  p.userData.pantoActive = active;
   p.position.set(0, y, z);
   parent.add(p);
+  return p;
 }
 
 /** A flat plate with a canvas picture on it, facing +x (side 1) or -x (side -1). */
@@ -385,7 +430,8 @@ export function buildWap7(livery0: string, panto: boolean, kind: Electric = "wap
   }
   // Roof: curved edges, equipment, two pantographs (the rear one up), the roof bus bar.
   // A shallow curve over the roof: a cylinder along the body, squashed flat, its lower half inside the body.
-  pantograph(g, zA + 3.2, S.roof + 0.15, false);
+  // Both pantographs rise to the wire together and fold down together.
+  pantograph(g, zA + 3.2, S.roof + 0.15, panto);
   pantograph(g, zB - 3.0, S.roof + 0.15, panto);
   mesh(new THREE.CylinderGeometry(0.05, 0.05, bodyLen - 7, 8), mat("#c9ccd1", 0.3, 0.8), g, 0.3, S.roof + 0.45, (zA + zB) / 2).rotation.x = Math.PI / 2;
   const k = S.len / 20.6;
@@ -702,6 +748,37 @@ const WINDOWS: Record<CoachId, { n: number; ac: boolean }> = {
 };
 
 /**
+ * The coach side's lights after dark: the same windows as coachSideTex (and the door windows) in warm light on
+ * black, used as the side's emissive map; scene3d.ts turns the emissive on at dusk (userData.window).
+ */
+function coachLightsTex(id: CoachId) {
+  return cachedTexture(`coach-lights|${id}`, 1024, 160, (c) => {
+    c.fillStyle = "#000";
+    c.fillRect(0, 0, 1024, 160);
+    const lamp = c.createLinearGradient(0, 36, 0, 88);
+    lamp.addColorStop(0, "#fff3d6");
+    lamp.addColorStop(1, "#ffc978");
+    c.fillStyle = lamp;
+    for (const x of [22, 962]) c.fillRect(x + 8, 34, 24, 34);
+    const w = WINDOWS[id];
+    if (id === "eog") {
+      c.fillRect(700, 40, 34, 30);
+      c.fillRect(760, 40, 34, 30);
+      return;
+    }
+    const x0 = 90;
+    const x1 = 934;
+    const gap = (x1 - x0) / Math.max(1, w.n);
+    const ww = w.ac ? gap * 0.82 : gap * 0.7;
+    for (let i = 0; i < w.n; i++) {
+      c.beginPath();
+      c.roundRect(x0 + i * gap + (gap - ww) / 2, 36, ww, 52, w.ac ? 6 : 2);
+      c.fill();
+    }
+  });
+}
+
+/**
  * One coach side: the livery, doors at both ends, the windows of its type (tinted and sealed on AC coaches,
  * barred on sleeper and general), the power car's louvres.
  */
@@ -839,7 +916,9 @@ export function buildCoach(id: CoachId, livery: CoachLivery, label: string, dest
   const w = 3.24;
   const y0 = icf ? 1.05 : 0.98;
   const y1 = 3.78;
-  const side = new THREE.MeshStandardMaterial({ map: coachSideTex(id, livery), roughness: icf ? 0.55 : 0.3, metalness: icf ? 0.1 : 0.45 });
+  const side = new THREE.MeshStandardMaterial({ map: coachSideTex(id, livery), roughness: icf ? 0.55 : 0.3, metalness: icf ? 0.1 : 0.45, emissiveMap: coachLightsTex(id), emissive: 0x000000 });
+  // Lit windows after dark (scene3d.ts lightWindows).
+  side.userData.window = true;
   const roofMat = mat(icf ? "#5a5f66" : "#b7bcc2", 0.45, icf ? 0.2 : 0.6);
   const end = mat(icf ? "#203a7c" : "#a9afb5", 0.5, 0.3);
   const under = DARK();
@@ -1055,10 +1134,65 @@ export function lampMeshes(o: THREE.Object3D) {
  * A locomotive-hauled train from a rake: the engine at the front (local z = 0), the coaches behind it.
  * dest is written on the coach boards.
  */
+// The WAP-7 model's own pantographs are part of its roof geometry and cannot move: everything above ROOF_CUT is
+// cut off (once per model geometry, shared by every copy) and two animated pantographs go where they were.
+const ROOF_CUT = 4.3;
+const cutGeos = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();
+let modelPantoZ: [number, number] | null = null;
+
+function cutRoof(geo: THREE.BufferGeometry, toModel: THREE.Matrix4, zs: number[]) {
+  const pos = geo.attributes.position;
+  const index = geo.index ? Array.from(geo.index.array as ArrayLike<number>) : Array.from({ length: pos.count }, (_, i) => i);
+  const v = new THREE.Vector3();
+  const ys = new Float32Array(pos.count);
+  const zz = new Float32Array(pos.count);
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i).applyMatrix4(toModel);
+    ys[i] = v.y;
+    zz[i] = v.z;
+  }
+  const kept: number[] = [];
+  for (let t = 0; t < index.length; t += 3) {
+    const tri = [index[t], index[t + 1], index[t + 2]];
+    if (tri.some((i) => ys[i] > ROOF_CUT)) {
+      for (const i of tri) if (ys[i] > ROOF_CUT) zs.push(zz[i]);
+    } else kept.push(...tri);
+  }
+  const out = new THREE.BufferGeometry();
+  for (const [name, attr] of Object.entries(geo.attributes)) out.setAttribute(name, attr);
+  out.setIndex(kept);
+  out.userData.shared = true;
+  return out;
+}
+
+function swapPantographs(m: THREE.Object3D, len: number) {
+  m.updateMatrixWorld(true);
+  const inv = m.matrixWorld.clone().invert();
+  const zs: number[] = [];
+  m.traverse((o) => {
+    const me = o as THREE.Mesh;
+    if (!me.isMesh) return;
+    let cut = cutGeos.get(me.geometry);
+    if (!cut) {
+      cut = cutRoof(me.geometry, new THREE.Matrix4().multiplyMatrices(inv, me.matrixWorld), zs);
+      cutGeos.set(me.geometry, cut);
+    }
+    me.geometry = cut;
+  });
+  if (!modelPantoZ) {
+    const mean = (list: number[], fallback: number) => (list.length ? list.reduce((a, b) => a + b, 0) / list.length : fallback);
+    modelPantoZ = [mean(zs.filter((z) => z < len / 2), 3.6), mean(zs.filter((z) => z >= len / 2), len - 3.6)];
+  }
+  // Both rise to the wire together and fold down together.
+  pantograph(m, modelPantoZ[0], WAP7.roof + 0.06, true);
+  pantograph(m, modelPantoZ[1], WAP7.roof + 0.06, true);
+}
+
 /** The WAP-7 / WAG-9 from its 3D model (3models/), in the rake's livery; null until the model has loaded. */
 function modelElectric(livery0: string, kind: Electric) {
   const m = model("wag9");
   if (!m) return null;
+  swapPantographs(m, LOCOS[kind].len);
   const livery = kind === "wag9" && livery0 === "blue" ? "blue-wag" : livery0;
   const col = wap7Colors(livery);
   paint(m, "body", col.main);

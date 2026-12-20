@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { Controls, Icon, Panel, TopBar, Toggle, useBrowser, useMenuDialogs } from "@/components/menu-parts";
 
@@ -22,6 +22,9 @@ import {
   GRAPHICS,
   graphicsPref,
   kavachPref,
+  startForTime,
+  TIMES,
+  timePref,
   WEATHERS,
   weatherPref,
   realisticPref,
@@ -93,6 +96,7 @@ const STEPS = ["Route", "Train", "Depart"] as const;
 
 /** Play: a route on the map, then the train (with the showroom beside the panel), then a summary to depart. */
 function PlayWizard({ step, setStep, start, busy, toGarage }: { step: number; setStep: (n: number) => void; start: () => void; busy: boolean; toGarage: () => void }) {
+  const timeOfDay = Math.round(timePref.useValue());
   const ri = Math.max(0, Math.min(ROUTES.length - 1, Math.round(routePref.useValue())));
   const route = ROUTES[ri];
   const pick = Math.round(servicePref.useValue());
@@ -206,14 +210,17 @@ function PlayWizard({ step, setStep, start, busy, toGarage }: { step: number; se
                 {km} km • {route.stations.length} stations
               </dd>
               <dt>Departs</dt>
-              <dd>{fmtTime(route.start)}</dd>
+              <dd>{fmtTime(startForTime(route.start, timeOfDay))}</dd>
               <dt>Train</dt>
               <dd>
                 {sel.what} • {sel.preset}
               </dd>
             </dl>
           </div>
-          <p className="ym-desc">Wait for the guard&apos;s signal, release the brake and power up. Watch the signals and speed boards, and stop on the marker.</p>
+          <div className="ym-conditions">
+            <h3 className="ym-sub">Time and weather</h3>
+            <Conditions />
+          </div>
         </div>
       )}
 
@@ -236,6 +243,42 @@ function PlayWizard({ step, setStep, start, busy, toGarage }: { step: number; se
         )}
       </div>
     </div>
+  );
+}
+
+/** Day / night and weather: on the Play screen with the duty, and in Settings (the same saved choice). */
+function Conditions() {
+  const timeOfDay = Math.round(timePref.useValue());
+  const weather = Math.round(weatherPref.useValue());
+  return (
+    <>
+      <div className="ym-setting">
+        <span>
+          <b>Day / night</b>
+          <small>Auto: the timetable hour</small>
+        </span>
+        <div className="gx-seg" role="radiogroup" aria-label="Day or night">
+          {TIMES.map((c, i) => (
+            <button key={c} type="button" role="radio" aria-checked={timeOfDay === i} className={timeOfDay === i ? "on" : ""} onClick={() => timePref.set(i)}>
+              {c}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="ym-setting">
+        <span>
+          <b>Weather</b>
+          <small>Auto: by the line and the season</small>
+        </span>
+        <div className="gx-seg" role="radiogroup" aria-label="Weather">
+          {WEATHERS.map((c, i) => (
+            <button key={c} type="button" role="radio" aria-checked={weather === i} className={weather === i ? "on" : ""} onClick={() => weatherPref.set(i)}>
+              {c}
+            </button>
+          ))}
+        </div>
+      </div>
+    </>
   );
 }
 
@@ -265,7 +308,6 @@ function Menu(props: HomeUiProps) {
   const realistic = realisticPref.useValue() === 1;
   const startView = Math.round(startViewPref.useValue());
   const graphics = Math.round(graphicsPref.useValue());
-  const weather = Math.round(weatherPref.useValue());
   const kavach = kavachPref.useValue() !== 0;
   const go = (t: Tab) => setTab((cur) => (cur === t ? "home" : t));
   const nav: { id: Exclude<Tab, "home">; label: string; hint: string }[] = [
@@ -434,23 +476,12 @@ function Menu(props: HomeUiProps) {
               </div>
             </div>
             <Toggle label="Kavach (train protection)" sub="Shows the speed allowed and brakes the train itself before a red signal or a limit" on={kavach} set={(v) => kavachPref.set(v ? 1 : 0)} />
-            <div className="ym-setting">
-              <span>
-                <b>Weather</b>
-                <small>Auto: monsoon rain on the coast and ghats, morning fog up north, sometimes clear</small>
-              </span>
-              <div className="gx-seg" role="radiogroup" aria-label="Weather">
-                {WEATHERS.map((c, i) => (
-                  <button key={c} type="button" role="radio" aria-checked={weather === i} className={weather === i ? "on" : ""} onClick={() => weatherPref.set(i)}>
-                    {c}
-                  </button>
-                ))}
-              </div>
-            </div>
+            <Conditions />
             <div className="ym-setting">
               <span>
                 <b>Graphics</b>
                 <small>High is full detail on every device. Lower it only if the game stutters</small>
+                <RenderStats />
               </span>
               <div className="gx-seg" role="radiogroup" aria-label="Graphics">
                 {GRAPHICS.map((c, i) => (
@@ -490,3 +521,26 @@ function Menu(props: HomeUiProps) {
   );
 }
 
+
+/** What the 3D view did on this device last time it ran (written by scene3d.ts), so a blurry screen can be explained. */
+const STATS_KEY = "indian-train-yatra:render-stats";
+const noSubscribe = () => () => {};
+
+/** The readout text from the stored stats, or null when there are none (or they cannot be read). */
+function statsText(raw: string | null) {
+  if (!raw) return null;
+  try {
+    const st = JSON.parse(raw) as { dpr: number; ratio: number; fps: number; lite: number };
+    const sharp = st.ratio >= st.dpr - 0.01 ? "full sharpness" : `${Math.round((st.ratio / st.dpr) * 100)}% sharpness`;
+    const shadows = st.lite >= 2 ? ", shadows lightened more" : st.lite === 1 ? ", shadows lightened" : "";
+    return `This device: ${st.dpr}x screen, drawn at ${st.ratio}x (${sharp}), ${st.fps} fps${shadows}`;
+  } catch {
+    return null;
+  }
+}
+
+function RenderStats() {
+  // Read from storage on the client; nothing on the server.
+  const text = statsText(useSyncExternalStore(noSubscribe, () => localStorage.getItem(STATS_KEY), () => null));
+  return text ? <small className="gx-stats">{text}</small> : null;
+}
