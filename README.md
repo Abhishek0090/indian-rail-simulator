@@ -128,8 +128,18 @@ list, with what to record and how to cut loops, is in `public/sounds/README.md`;
 | Q E / mouse drag | Look around |
 | P / Esc | Pause |
 
-The **controller** at the bottom right (every screen, finger or mouse) is drawn like the cab fitting: a steel
-quadrant with the notches engraved round an arc and a pivoted arm with a black ball knob. Drag the knob through
+**ENGINE START** (over the speedometer, U) does the whole start-up: the pantograph rises to the wire and the
+VCB closes behind it (a diesel cranks and fires); it reads ENGINE STOP while running. Beside the controller:
+WIPER, FLASHER (hazard flasher, amber, on the nose), HEAD (headlight, on from the start; a reminder if it is off
+after dark) and SAND, over HORN and VIEW. Both groups collapse to an icon (phones start collapsed). Every train
+carries a blinking red tail lamp. Dragging the view turns it the way you drag, in every camera.
+
+**Sky extras:** clouds drift overhead (gold at sunrise and sunset, grey by moonlight, a heavy deck in the
+monsoon); the moon shows today's real phase; monsoon storms bring lightning (a bolt in the distance, the sky and
+land flashing) and thunder a few seconds later. Scenery keeps off the tracks, loops, sidings, stations and roads.
+
+The **controller** at the bottom right (every screen, finger or mouse) is drawn like the cab fitting: a steel plate
+with the notches engraved beside a gated slot and a big T-handle that slides along it. Drag the handle through
 P4 ... P1, the N gate and B1 ... B4; it clicks into each notch (a short buzz on phones). The **emergency brake** is
 its own red mushroom above it: push to apply, push again to release. On phones: HORN and VIEW buttons (with
 icons), drag anywhere on the view to look around (it eases after your finger), pinch to zoom. Every duty starts
@@ -138,7 +148,14 @@ in the cab unless Settings > Starting camera says Chase.
 **Day / night and weather** are picked with the duty (Play > Depart) or in Settings (one saved choice): Day
 starts the duty in daylight, Night after dark, Auto at the timetable hour; the clock, due times, lights and sky
 follow. From dusk to dawn the platforms light up (lamp posts on the open platform, tube lamps under the canopy,
-each with a glow and a pool of light) and every coach's windows glow warm. **Pantographs** rise to the
+each with a glow and a pool of light), every coach's windows glow warm, the signal cabins at the platform ends
+are lit, street lamps shine at the level crossings, and about a third of the flats in town have their lights on.
+
+**The sky follows the clock** (`SKY_KEYS`, `bodyDir`, `paintSky` in scene3d.ts): a dome behind the far skyline
+runs from night navy through a pink dawn, sunrise, blue day, golden hour, an orange sunset and purple dusk. The
+sun rises in the east, crosses ahead of the line and sets in the west, and the light and shadows come from it
+(warm when it is low); at night the moon crosses the sky with its glow, the stars come out and the light is
+pale moonlight. The distant haze and the fog over the land take the sky's horizon colour; rain greys it all. **Pantographs** rise to the
 contact wire and fold down with the PANTO switch (both of them, on every electric loco, EMU and Vande Bharat).
 The HUD keeps to what a driver needs: next halt and punctuality, the clock and score, the caution order in force,
 the speed, signal and brakes.

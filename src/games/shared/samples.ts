@@ -41,6 +41,7 @@ export const SLOTS = {
   panto: { loop: false, what: "Pantograph rising and touching the wire" },
   vcb: { loop: false, what: "Vacuum circuit breaker closing: a heavy clunk" },
   "pass-by": { loop: true, what: "Another train passing close on the next line (a steady middle part, no fade)" },
+  thunder: { loop: false, what: "Monsoon thunder: a crack and a long rolling rumble, 4-8 s" },
   // Station.
   "station-crowd": { loop: true, what: "Platform crowd murmur with vendors (chai, samosa), no announcements" },
   "station-pa": { loop: false, what: "A platform announcement as heard on the platform (yatri kripya dhyan dein ...)" },

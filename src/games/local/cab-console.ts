@@ -25,6 +25,8 @@ export interface DeskState {
   sand: boolean;
   slip: boolean;
   head: boolean;
+  /** The hazard flasher is on (its lamp blinks). */
+  flash: boolean;
   sigAspect: "G" | "Y" | "YY" | "R" | null;
   sigName: string;
   sigDist: number;
@@ -483,7 +485,7 @@ export function drawDesk(h: DeskHandles | null, s: DeskState, clock: number) {
   set("panto", s.panto);
   set("vcb", s.vcb || s.diesel);
   set("head", s.head);
-  set("flash", false);
+  set("flash", s.flash && Math.floor(clock * 2.4) % 2 === 0);
   set("sand", s.sand);
   set("horn", false);
   // The vigilance (VCD) lamp blinks now and then, as it asks the driver to acknowledge.

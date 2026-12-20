@@ -46,11 +46,14 @@ export const localDef: GameDef<LocalGame> = {
   look3d: true,
   zoomable: true,
   // Cab switches. In Realistic mode (Settings) a duty starts with them off.
-  dashAt: "top",
   dash: [
-    { id: "panto", label: "PANTO", title: "Pantograph up/down (diesel: engine start)", keys: ["KeyU"] },
-    { id: "vcb", label: "VCB", title: "Main circuit breaker (VCB)", keys: ["KeyB"] },
-    { id: "sand", label: "SAND", title: "Sand the rails", keys: ["KeyN"] },
+    // One ENGINE START over the speedometer (pantograph and VCB, or the diesel, behind the scenes); sand, the
+    // lights and the wipers beside the controller.
+    { id: "engine", label: "ENGINE START", labelOn: "ENGINE STOP", title: "Start or stop the loco (pantograph and VCB, or the diesel)", keys: ["KeyU"], group: "left" },
+    { id: "sand", label: "SAND", title: "Sand the rails", keys: ["KeyN"], group: "right" },
+    { id: "head", label: "HEAD", title: "Headlight on/off", keys: ["KeyL"], group: "right" },
+    { id: "flasher", label: "FLASHER", title: "Hazard flasher on/off", keys: ["KeyF"], blink: true, group: "right" },
+    { id: "wiper", label: "WIPER", title: "Windscreen wipers on/off", keys: ["KeyR"], group: "right" },
   ],
   // The master controller: traction notches above the neutral gate, brake steps and emergency below it.
   lever: {

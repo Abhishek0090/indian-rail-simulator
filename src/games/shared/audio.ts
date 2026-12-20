@@ -522,6 +522,7 @@ export class Sfx {
       this.shaped("sawtooth", 180, 240, 0.05, 0.35, 0.02, 1200);
     },
     onboard: () => this.onboardChime(),
+    thunder: () => this.sample("thunder", { vol: 0.7, rate: 0.9 + Math.random() * 0.2 }) || this.thunder(),
     lcbell: () => {
       for (let i = 0; i < 4; i++) this.tone("triangle", 1250, 1240, 0.06, 0.07, i * 0.07);
     },
@@ -971,6 +972,39 @@ export class Sfx {
       this.shaped("square", f, f, start, 0.34, 0.05, 2500);
       this.shaped("sine", f * 2, f * 2, start, 0.34, 0.03);
     }
+  }
+
+  /** Synthesised thunder: a sharp crack, then a low rumble that rolls and swells and dies away over seconds. */
+  private thunder() {
+    if (!this.ctx || !this.master || this.muted) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const dur = 4 + Math.random() * 3;
+    const len = Math.floor(ctx.sampleRate * dur);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    // Brown noise, its loudness rolling in uneven waves: the rumble bouncing off clouds and hills.
+    let last = 0;
+    const waves = [0.9 + Math.random() * 0.6, 2.1 + Math.random(), 4.3 + Math.random() * 2];
+    for (let i = 0; i < len; i++) {
+      const s = i / ctx.sampleRate;
+      last = last * 0.985 + (Math.random() * 2 - 1) * 0.015;
+      const roll = 0.55 + 0.25 * Math.sin(s * waves[0] * 6.28) + 0.2 * Math.sin(s * waves[1] * 6.28 + 1) * Math.sin(s * waves[2]);
+      const env = Math.min(1, s * 8) * Math.pow(1 - s / dur, 1.6);
+      d[i] = last * 9 * roll * env;
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const lp = ctx.createBiquadFilter();
+    lp.type = "lowpass";
+    lp.frequency.setValueAtTime(900, t);
+    lp.frequency.exponentialRampToValueAtTime(160, t + dur);
+    const g = ctx.createGain();
+    g.gain.value = 0.55;
+    src.connect(lp).connect(g).connect(this.master);
+    src.start(t);
+    // The crack at the start.
+    this.hiss(0.35, 0.09, 2600, 500);
   }
 
   /** On-board chime before an announcement: two soft notes, high then low. */

@@ -324,6 +324,13 @@ function drawWindow(ctx: Ctx, v: View, g: LocalGame) {
 
 /** How much the HUD is scaled down (short landscape screens); the pause button is not, so room is kept for it. */
 let hudScale = 1;
+let consoleTop = -1;
+/** Tells the page (CSS --hud-console) how far up from the bottom the console panels reach, in CSS pixels. */
+function publishConsoleTop(px: number) {
+  if (Math.abs(px - consoleTop) < 1 || typeof document === "undefined") return;
+  consoleTop = px;
+  document.documentElement.style.setProperty("--hud-console", `${Math.round(px)}px`);
+}
 
 export function drawLocalHud(ctx: Ctx, v: View, g: LocalGame, clock: number) {
   // Short landscape screens (a phone on its side): the laptop layout, scaled down evenly so it takes the same
@@ -356,13 +363,15 @@ function windscreenRain(ctx: Ctx, v: View, g: LocalGame, clock: number) {
   dropClock = clock;
   const spawn = dt * (30 + g.kmh * 1.2);
   for (let i = 0; i < spawn || (i === 0 && Math.random() < spawn); i++) {
-    if (glassDrops.length > 260) glassDrops.shift();
+    if (glassDrops.length > (g.wipers ? 260 : 520)) glassDrops.shift();
     // On the windscreen only (about the middle of the view from the driver's seat).
     glassDrops.push({ x: v.w * (0.3 + Math.random() * 0.66), y: v.h * (0.26 + Math.random() * 0.4), r: 1.4 + Math.random() * 3.2 });
   }
-  // The wiper blade sweeps across and back, as the 3D wipers do.
-  const xs = v.w * (0.3 + 0.66 * Math.abs(Math.sin(clock * 1.6)));
-  for (let i = glassDrops.length - 1; i >= 0; i--) if (Math.abs(glassDrops[i].x - xs) < v.w * 0.035) glassDrops.splice(i, 1);
+  // The wiper blade sweeps across and back, as the 3D wipers do (only with WIPER on).
+  if (g.wipers) {
+    const xs = v.w * (0.3 + 0.66 * Math.abs(Math.sin(clock * 1.6)));
+    for (let i = glassDrops.length - 1; i >= 0; i--) if (Math.abs(glassDrops[i].x - xs) < v.w * 0.035) glassDrops.splice(i, 1);
+  }
   for (const d of glassDrops) {
     ctx.fillStyle = "rgba(190,210,225,0.32)";
     ctx.beginPath();
@@ -574,6 +583,8 @@ function drawHud(ctx: Ctx, v: View, g: LocalGame, clock: number) {
     divider(ctx, sigX + sigW + colGap / 2, conY + 12, conH - 24);
     brakeBox(ctx, sigX + sigW + colGap, conY + (conH - 120) / 2, 120, g);
   }
+  // The switches over the console (game-shell .dash-left) sit above everything drawn here, chips included.
+  publishConsoleTop((v.h - ((small ? sigY - 3 - 8 : conY) - 34 - 6)) * hudScale);
   // The next speed restriction, as a chip over the console.
   const la = g.limitAhead;
   if (la) {

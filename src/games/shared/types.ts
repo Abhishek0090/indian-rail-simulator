@@ -35,6 +35,8 @@ export type Sound =
   /** The station's PA recording, quiet in the background (Station Chaiwala). */
   | "pa"
   | "passhorn"
+  /** Thunder after a lightning strike: a crack, then the long rumble. */
+  | "thunder"
   /** WDM-3A (Alco) diesel horn. */
   | "alcohorn"
   /** Air brakes releasing as a train stops. */
@@ -350,4 +352,11 @@ export interface DashSwitch {
   keys: string[];
   /** Blinks while on (indicators, hazard). */
   blink?: boolean;
+  /** The label while on, when it differs (ENGINE START / ENGINE STOP). */
+  labelOn?: string;
+  /**
+   * Where the switch sits: "left" over the HUD's console (bottom left), "right" beside the controller lever. Each
+   * group can be collapsed to an icon. Without groups, all switches sit in one row (dashAt).
+   */
+  group?: "left" | "right";
 }

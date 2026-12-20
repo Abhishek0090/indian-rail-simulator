@@ -3,31 +3,30 @@
 import { useEffect, useRef, useState } from "react";
 import type { LeverDef } from "../games/shared/types";
 
-// The quadrant, in SVG units: the arm pivots at (PX, PY) and its knob runs along an arc of radius R, from the
-// top notch (full power) round to the bottom one (full service brake).
-const W = 140;
-const H = 212;
-const PX = 114;
-const PY = 112;
-const R = 70;
-const SPAN = 55;
+// The plate, in SVG units: a straight gated slot down the right, the notches engraved to its left, and a T-handle
+// that slides along the slot. The whole plate is the grip area: drag anywhere on it, up for power, down to brake.
+const W = 120;
+const H = 236;
+const SLOT_X = 82;
+const TOP = 36;
+// The handle (24 high, with its shadow) stays inside the plate at both ends.
+const BOTTOM = 206;
 
-const angleOf = (i: number, n: number) => ((-SPAN + (2 * SPAN * i) / Math.max(1, n - 1)) * Math.PI) / 180;
-const pointAt = (a: number, r: number) => ({ x: PX - r * Math.cos(a), y: PY + r * Math.sin(a) });
+const yOf = (i: number, n: number) => TOP + ((BOTTOM - TOP) * i) / Math.max(1, n - 1);
 
 const TONE: Record<string, string> = { power: "#3ddc84", neutral: "#ffffff", brake: "#ffb020", emergency: "#ff4d4d" };
 
 /**
- * The driver's controller on screen, drawn like the real one: a steel quadrant plate with the notches engraved
- * round an arc, and a pivoted arm with a black ball knob. Drag the knob (finger or mouse) from full power at the
- * top through the N gate to the brake steps; it clicks into each notch, with a short buzz on phones. The
- * emergency brake is its own red mushroom button above, as in a cab: push to apply, push again to release.
+ * The driver's controller on screen, drawn like the real one: a steel plate with the notches engraved beside a
+ * gated slot and a big T-handle that slides along it, from full power at the top through the N gate to the brake
+ * steps. Drag it (finger or mouse, anywhere on the plate); it clicks into each notch, with a short buzz on phones.
+ * The emergency brake is its own red mushroom above, as in a cab: push to apply, push again to release.
  */
 export function Lever({ def, value, onSet }: { def: LeverDef; value: number; onSet: (v: number) => void }) {
   const svg = useRef<SVGSVGElement | null>(null);
   const drag = useRef<number | null>(null);
   const [shown, setShown] = useState(value);
-  // While not dragging, the arm follows the train (keys, Kavach, the end of a duty).
+  // While not dragging, the handle follows the train (keys, Kavach, the end of a duty).
   useEffect(() => {
     if (drag.current === null) setShown(value);
   }, [value]);
@@ -36,11 +35,11 @@ export function Lever({ def, value, onSet }: { def: LeverDef; value: number; onS
   const n = stops.length;
   const emergency = def.emergency;
   const inEmergency = !!emergency && shown === emergency.value;
-  // In emergency the arm rests at the last brake notch.
+  // In emergency the handle rests at the last brake notch.
   const found = stops.findIndex((s) => s.value === shown);
   const index = found >= 0 ? found : inEmergency ? n - 1 : 0;
-  const arm = angleOf(index, n);
-  const knob = pointAt(arm, R);
+  const hy = yOf(index, n);
+  const tone = inEmergency ? "emergency" : (stops[index]?.tone ?? "neutral");
 
   const set = (v: number, strong = false) => {
     if (v === shown) return;
@@ -48,14 +47,11 @@ export function Lever({ def, value, onSet }: { def: LeverDef; value: number; onS
     onSet(v);
     navigator.vibrate?.(strong ? 40 : 8);
   };
-  const pick = (clientX: number, clientY: number) => {
+  const pick = (clientY: number) => {
     const box = svg.current?.getBoundingClientRect();
     if (!box) return;
-    const x = ((clientX - box.left) / box.width) * W;
     const y = ((clientY - box.top) / box.height) * H;
-    const a = Math.atan2(y - PY, PX - x);
-    const u = (a * 180) / Math.PI;
-    const i = Math.round(((u + SPAN) / (2 * SPAN)) * (n - 1));
+    const i = Math.round(((y - TOP) / (BOTTOM - TOP)) * (n - 1));
     set(stops[Math.max(0, Math.min(n - 1, i))].value);
   };
 
@@ -92,11 +88,11 @@ export function Lever({ def, value, onSet }: { def: LeverDef; value: number; onS
           e.preventDefault();
           e.currentTarget.setPointerCapture(e.pointerId);
           drag.current = e.pointerId;
-          pick(e.clientX, e.clientY);
+          pick(e.clientY);
         }}
         onPointerMove={(e) => {
           if (drag.current !== e.pointerId) return;
-          pick(e.clientX, e.clientY);
+          pick(e.clientY);
         }}
         onPointerUp={(e) => {
           if (drag.current === e.pointerId) drag.current = null;
@@ -111,20 +107,16 @@ export function Lever({ def, value, onSet }: { def: LeverDef; value: number; onS
             <stop offset="0.45" stopColor="#3b4148" />
             <stop offset="1" stopColor="#24292f" />
           </linearGradient>
-          <linearGradient id="lv-arm" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stopColor="#f2f4f6" />
-            <stop offset="0.5" stopColor="#9aa2ab" />
-            <stop offset="1" stopColor="#5f666e" />
-          </linearGradient>
-          <radialGradient id="lv-knob" cx="0.35" cy="0.3" r="0.75">
-            <stop offset="0" stopColor="#6b6f75" />
-            <stop offset="0.35" stopColor="#1d1f22" />
+          <linearGradient id="lv-grip" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stopColor="#3a3d42" />
+            <stop offset="0.5" stopColor="#121315" />
             <stop offset="1" stopColor="#050506" />
-          </radialGradient>
-          <radialGradient id="lv-hub" cx="0.4" cy="0.35" r="0.7">
-            <stop offset="0" stopColor="#c9ced4" />
-            <stop offset="1" stopColor="#3b4047" />
-          </radialGradient>
+          </linearGradient>
+          <linearGradient id="lv-chrome" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0" stopColor="#6a7078" />
+            <stop offset="0.5" stopColor="#eef1f4" />
+            <stop offset="1" stopColor="#6a7078" />
+          </linearGradient>
         </defs>
         {/* The plate, with its four screws. */}
         <rect x="2" y="2" width={W - 4} height={H - 4} rx="12" fill="url(#lv-plate)" stroke="rgba(255,255,255,0.18)" />
@@ -139,58 +131,48 @@ export function Lever({ def, value, onSet }: { def: LeverDef; value: number; onS
             <line x1={x - 2.4} y1={y} x2={x + 2.4} y2={y} stroke="#2a2f35" strokeWidth="1" />
           </g>
         ))}
-        <text x={W / 2} y="17" textAnchor="middle" className="lever-plate-title">
+        <text x={W / 2} y="19" textAnchor="middle" className="lever-plate-title">
           {def.label}
         </text>
-        {/* The gate: a dark slot along the arc, the power and brake sectors coloured beside it. */}
-        <path d={arcPath(R, -SPAN, SPAN)} stroke="#0b0d0f" strokeWidth="9" fill="none" strokeLinecap="round" />
-        {sector(stops, "power", R + 8, TONE.power)}
-        {sector(stops, "brake", R + 8, TONE.brake)}
+        {/* The slot, the power and brake sectors coloured beside it, the notch marks and labels. */}
+        <rect x={SLOT_X - 5} y={TOP - 8} width="10" height={BOTTOM - TOP + 16} rx="5" fill="#0b0d0f" />
+        {sector(stops, "power", TONE.power)}
+        {sector(stops, "brake", TONE.brake)}
         {stops.map((s, i) => {
-          const a = angleOf(i, n);
-          const p1 = pointAt(a, R + 4);
-          const p2 = pointAt(a, R + (s.tone === "neutral" ? 14 : 10));
-          const lp = pointAt(a, R + 21);
+          const y = yOf(i, n);
           const on = i === index && !inEmergency;
+          const neutral = s.tone === "neutral";
           return (
             <g key={s.value}>
-              <line x1={p1.x} y1={p1.y} x2={p2.x} y2={p2.y} stroke={s.tone === "neutral" ? "#fff" : "rgba(255,255,255,0.55)"} strokeWidth={s.tone === "neutral" ? 2.2 : 1.2} />
-              <text x={lp.x} y={lp.y + 3.5} textAnchor="middle" className={`lever-mark${on ? " on" : ""}`} fill={on ? TONE[s.tone] : "rgba(255,255,255,0.72)"}>
+              <line x1={SLOT_X - 22} y1={y} x2={SLOT_X - 9} y2={y} stroke={neutral ? "#fff" : "rgba(255,255,255,0.5)"} strokeWidth={neutral ? 2.2 : 1.2} />
+              <text x={SLOT_X - 40} y={y + 4} textAnchor="middle" className={`lever-mark${on ? " on" : ""}`} fill={on ? TONE[s.tone] : "rgba(255,255,255,0.75)"}>
                 {s.label}
               </text>
             </g>
           );
         })}
-        {/* The arm: a steel bar from the hub to the knob, its shadow under it. */}
-        <line x1={PX + 2} y1={PY + 3} x2={knob.x + 2} y2={knob.y + 3} stroke="rgba(0,0,0,0.45)" strokeWidth="8" strokeLinecap="round" />
-        <g transform={`rotate(${(-arm * 180) / Math.PI} ${PX} ${PY})`} className="lever-arm">
-          <rect x={PX - R} y={PY - 3.5} width={R} height="7" rx="3.5" fill="url(#lv-arm)" />
-        </g>
-        <circle cx={PX} cy={PY} r="11" fill="url(#lv-hub)" stroke="#16191d" strokeWidth="1.2" />
-        <circle cx={PX} cy={PY} r="3" fill="#1d2126" />
-        <g className="lever-knob">
-          <circle cx={knob.x + 1.5} cy={knob.y + 2.5} r="13" fill="rgba(0,0,0,0.4)" />
-          <circle cx={knob.x} cy={knob.y} r="13" fill="url(#lv-knob)" stroke={inEmergency ? TONE.emergency : TONE[stops[index]?.tone ?? "neutral"]} strokeWidth="2" />
-          <ellipse cx={knob.x - 4} cy={knob.y - 5} rx="4.5" ry="2.6" fill="rgba(255,255,255,0.35)" />
+        {/* The handle: a chrome stem in the slot and a wide black T-grip across it, its zone colour on the end. */}
+        <g className="lever-handle-g" transform={`translate(0 ${hy})`}>
+          <rect x={SLOT_X - 4} y="-12" width="8" height="24" rx="3" fill="url(#lv-chrome)" />
+          <rect x={SLOT_X - 33} y="-12" width="62" height="24" rx="11" fill="rgba(0,0,0,0.45)" transform="translate(2 3)" />
+          <rect x={SLOT_X - 33} y="-12" width="62" height="24" rx="11" fill="url(#lv-grip)" stroke={TONE[tone]} strokeWidth="2" />
+          {[-14, -7, 0, 7, 14].map((dx) => (
+            <line key={dx} x1={SLOT_X - 2 + dx} y1="-7" x2={SLOT_X - 2 + dx} y2="7" stroke="rgba(255,255,255,0.12)" strokeWidth="2" strokeLinecap="round" />
+          ))}
+          <rect x={SLOT_X - 31} y="-9" width="6" height="18" rx="3" fill={TONE[tone]} opacity="0.9" />
+          <rect x={SLOT_X - 30} y="-9" width="56" height="5" rx="2.5" fill="rgba(255,255,255,0.14)" />
         </g>
       </svg>
     </div>
   );
 }
 
-/** An arc round the pivot between two angles (degrees). */
-function arcPath(r: number, from: number, to: number) {
-  const a = pointAt((from * Math.PI) / 180, r);
-  const b = pointAt((to * Math.PI) / 180, r);
-  return `M ${a.x} ${a.y} A ${r} ${r} 0 0 0 ${b.x} ${b.y}`;
-}
-
 /** The coloured band beside the notches of one kind (power or brake). */
-function sector(stops: LeverDef["stops"], tone: string, r: number, color: string) {
+function sector(stops: LeverDef["stops"], tone: string, color: string) {
   const n = stops.length;
   const idx = stops.map((s, i) => (s.tone === tone ? i : -1)).filter((i) => i >= 0);
   if (!idx.length) return null;
-  const from = (-SPAN + (2 * SPAN * idx[0]) / (n - 1)) - 3;
-  const to = (-SPAN + (2 * SPAN * idx[idx.length - 1]) / (n - 1)) + 3;
-  return <path d={arcPath(r, from, to)} stroke={color} strokeOpacity="0.55" strokeWidth="2.5" fill="none" strokeLinecap="round" />;
+  const y0 = yOf(idx[0], n) - 6;
+  const y1 = yOf(idx[idx.length - 1], n) + 6;
+  return <rect x={SLOT_X + 9} y={y0} width="3" height={y1 - y0} rx="1.5" fill={color} opacity="0.6" />;
 }

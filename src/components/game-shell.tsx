@@ -1,6 +1,6 @@
 "use client";
 
-import { type PointerEvent, useCallback, useEffect, useRef, useState } from "react";
+import { type PointerEvent, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { Sfx } from "@/games/shared/audio";
 import { MAX_LIFELINES } from "@/games/shared/constants";
@@ -167,6 +167,7 @@ export function GameShell({ def }: { def: GameDef }) {
   const glRef = useRef<HTMLCanvasElement>(null);
   /** Touch points for pinch zoom, and the last pinch distance. */
   const touchesRef = useRef(new Map<number, { x: number; y: number }>());
+  const dashOpen = useDashOpen();
   const pinchRef = useRef<number | null>(null);
   const stickRef = useRef<HTMLDivElement>(null);
   const heldRef = useRef(new Set<string>());
@@ -258,6 +259,17 @@ export function GameShell({ def }: { def: GameDef }) {
       lever: def.lever?.get(g) ?? 0,
     }),
     [def],
+  );
+
+  /** A cab switch pressed (tap or click): the game toggles it, the HUD shows it at once. */
+  const pressDash = useCallback(
+    (id: string) => {
+      const g = gameRef.current;
+      if (!g) return;
+      g.dash?.(id);
+      setHud(readHud(g));
+    },
+    [readHud],
   );
 
   const finish = useCallback(() => {
@@ -944,7 +956,7 @@ export function GameShell({ def }: { def: GameDef }) {
               ))}
             </div>
           )}
-          {def.dash && (
+          {def.dash && !def.dash.some((d) => d.group) && (
             <div className={def.dashAt === "top" ? "dash-row top" : "dash-row"} role="group" aria-label="Dashboard">
               {def.dash.map((d, i) => {
                 const on = !!hud.dash[i];
@@ -971,6 +983,10 @@ export function GameShell({ def }: { def: GameDef }) {
               })}
             </div>
           )}
+          {def.dash?.some((d) => d.group) &&
+            (["left", "right"] as const).map((grp) => (
+              <DashPanel key={grp} grp={grp} dash={def.dash!} on={hud.dash} open={dashOpen[grp === "left" ? 0 : 1] === "1"} onPress={pressDash} />
+            ))}
           {hud.meter && <MeterBar meter={hud.meter} />}
           {def.pointerLock && !locked && !hud.menu && <div className="aim-hint">Click to aim</div>}
           {hud.menu && <GameMenuPanel menu={hud.menu} onClose={lockPointer} />}
@@ -1118,6 +1134,98 @@ function MeterBar({ meter }: { meter: Meter }) {
         ))}
       </span>
     </div>
+  );
+}
+
+const DASH_KEY = "indian-train-yatra:dash-open";
+const dashListeners = new Set<() => void>();
+/** Which switch groups are open ("1") or collapsed ("0"): left, right. Phones (short screens) start collapsed. */
+function dashOpenNow() {
+  try {
+    return localStorage.getItem(DASH_KEY) ?? (window.matchMedia("(max-height: 520px)").matches ? "00" : "11");
+  } catch {
+    return "11";
+  }
+}
+function setDashOpen(grp: "left" | "right", open: boolean) {
+  const now = dashOpenNow();
+  const next = grp === "left" ? `${open ? 1 : 0}${now[1]}` : `${now[0]}${open ? 1 : 0}`;
+  try {
+    localStorage.setItem(DASH_KEY, next);
+  } catch {
+    // Not saved: still changes for now.
+  }
+  dashListeners.forEach((l) => l());
+}
+function useDashOpen() {
+  return useSyncExternalStore(
+    (l) => {
+      dashListeners.add(l);
+      return () => dashListeners.delete(l);
+    },
+    dashOpenNow,
+    () => "11",
+  );
+}
+
+/** One group of cab switches (DashSwitch.group), with its collapse button. */
+function DashPanel({ grp, dash, on, open, onPress }: { grp: "left" | "right"; dash: NonNullable<GameDef["dash"]>; on: boolean[]; open: boolean; onPress: (id: string) => void }) {
+  const items = dash.map((d, i) => ({ d, i })).filter((x) => (x.d.group ?? "left") === grp);
+  if (!items.length) return null;
+  return (
+    <div className={`dash-panel dash-${grp}${open ? " open" : ""}`} role="group" aria-label={grp === "left" ? "Traction switches" : "Lights and wipers"}>
+      <button
+        type="button"
+        className="dash-toggle"
+        aria-expanded={open}
+        title={open ? "Hide these switches" : "Show the switches"}
+        onPointerDown={(e) => {
+          e.stopPropagation();
+          e.preventDefault();
+          setDashOpen(grp, !open);
+        }}
+      >
+        <DashGlyph kind={grp} open={open} />
+      </button>
+      {open &&
+        items.map(({ d, i }) => (
+          <button
+            key={d.id}
+            type="button"
+            title={`${d.title} (${d.keys.map((k) => k.replace("Key", "")).join(" / ")})`}
+            aria-label={d.title}
+            aria-pressed={!!on[i]}
+            className={`dash-btn dash-${d.id}${on[i] ? " on" : ""}${on[i] && d.blink ? " blink" : ""}`}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              e.preventDefault();
+              onPress(d.id);
+            }}
+          >
+            {on[i] && d.labelOn ? d.labelOn : d.label}
+          </button>
+        ))}
+    </div>
+  );
+}
+
+/** The collapse icons: a pantograph for the traction switches, a lamp for lights and wipers; a chevron when open. */
+function DashGlyph({ kind, open }: { kind: "left" | "right"; open: boolean }) {
+  return (
+    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+      {open ? (
+        <path d={kind === "left" ? "M15 6l-6 6 6 6" : "M9 6l6 6-6 6"} fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+      ) : kind === "left" ? (
+        <>
+          <path d="M4 20h16M7 20l5-7-4-5h8" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M13 3l-3 5h4l-3 5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+        </>
+      ) : (
+        <>
+          <path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+        </>
+      )}
+    </svg>
   );
 }
 

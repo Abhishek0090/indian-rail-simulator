@@ -30,7 +30,7 @@ import {
 import { loadModels, model, modelsSettled, modelsVersion, paint } from "./models";
 import { graphicsLevel, menuCamera } from "./progress";
 import { rangeAt, type Theme } from "./routes";
-import { buildFreight, buildRake, mergeStatic, pantograph } from "./stock3d";
+import { buildFreight, buildRake, mergeStatic, pantograph, TAIL_GLOW, TAIL_LENS } from "./stock3d";
 import { mainSpan, otherAt, type TrafficTrain } from "./traffic";
 import { coachLen, LOCOS, PRESETS } from "./trains";
 
@@ -161,6 +161,10 @@ class Scatter {
   private tmp = new THREE.Object3D();
   private col = new THREE.Color();
   private n = 0;
+  /** Places nothing may stand (tracks, stations, roads): checked for each part added; see updateCity. */
+  keepOut: ((x: number, z: number, half: number) => boolean) | null = null;
+  /** Half-width for that check: 0 uses the part's own width; set for parts that must stay together (palms, huts). */
+  footprint = 0;
 
   constructor(
     geo: THREE.BufferGeometry,
@@ -183,7 +187,8 @@ class Scatter {
 
   /** rx tips the part forward or back about its own side-to-side axis (after turning by ry): swinging limbs. */
   add(x: number, y: number, z: number, sx: number, sy: number, sz: number, color: string, ry = 0, rx = 0) {
-    if (this.n >= this.max) return;
+    if (this.n >= this.max) return false;
+    if (this.keepOut?.(x, z, this.footprint || sx / 2)) return false;
     const t = this.tmp;
     t.position.set(x, y, z);
     t.rotation.set(rx, ry, 0, "YXZ");
@@ -192,6 +197,7 @@ class Scatter {
     this.mesh.setMatrixAt(this.n, t.matrix);
     this.mesh.setColorAt(this.n, this.col.set(color));
     this.n++;
+    return true;
   }
 
   end() {
@@ -305,7 +311,8 @@ let lampGlowMat: THREE.SpriteMaterial | null = null;
 let lampPoolMat: THREE.MeshBasicMaterial | null = null;
 function lampMats() {
   if (!lampGlowMat) {
-    lampGlowMat = new THREE.SpriteMaterial({ map: glowTex(), color: 0xffd9a0, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, fog: false });
+    // A soft warm halo, not a white ball: lamps seen close up stay pleasant.
+    lampGlowMat = new THREE.SpriteMaterial({ map: glowTex(), color: 0xffc27a, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, fog: false });
     lampGlowMat.visible = false;
   }
   if (!lampPoolMat) {
@@ -328,6 +335,54 @@ function setStationLamps(on: boolean) {
   lampHeadMat.color.set(on ? 0xfff2cf : 0xbfc2c4);
   glowMat.visible = on;
   poolMat.visible = on;
+}
+
+/** Glass of signal cabins and gate huts: dark by day, lit warm at night (userData.window). */
+const cabinGlass = new THREE.MeshStandardMaterial({ color: 0x24303a, roughness: 0.15, metalness: 0.3, emissive: 0x000000 });
+cabinGlass.userData.window = true;
+
+/**
+ * The station's signal cabin at the end of the platform: a brick ground floor and the glazed operating room
+ * above (the levers and the panel inside, lit at night), a sloping roof, the outside stair and its name board.
+ */
+function signalCabin(g: THREE.Object3D, st: Station, x: number, z: number, side: number) {
+  const c = new THREE.Group();
+  mesh(new THREE.BoxGeometry(4.2, 3.0, 3.6), mat("#9c4a3a", 0.85), c, 0, 1.5, 0);
+  mesh(new THREE.BoxGeometry(4.6, 0.18, 4.0), mat("#d8d2c4", 0.7), c, 0, 3.08, 0);
+  // The operating room: cream posts and a band of glass all round.
+  mesh(new THREE.BoxGeometry(4.4, 2.3, 3.8), mat("#efe6cf", 0.75), c, 0, 4.3, 0);
+  const glass = mesh(new THREE.BoxGeometry(4.46, 1.1, 3.86), cabinGlass, c, 0, 4.45, 0);
+  glass.castShadow = false;
+  mesh(new THREE.BoxGeometry(5.0, 0.22, 4.5), mat("#8e2b25", 0.7), c, 0, 5.55, 0).rotation.z = side * 0.06;
+  // Outside stair up the end wall.
+  const stair = mesh(new THREE.BoxGeometry(0.9, 0.12, 4.2), mat("#5f646b", 0.6, 0.5), c, -2.6, 1.6, 0);
+  stair.rotation.x = -0.72;
+  signBoard(c, `cabin|${st.en}`, `${st.en.toUpperCase()} CABIN`, "केबिन", "#ffd60a", "#111111", 2.6, 0.7, side * -2.23, 2.4, 0, side < 0 ? Math.PI / 2 : -Math.PI / 2);
+  c.position.set(x, 0, z);
+  g.add(c);
+}
+
+/** A street lamp at a road: a tall pole, an arm out over the road, the lamp head, its glow and pool of light. */
+function streetLamp(g: THREE.Object3D, x: number, z: number, armDx: number, armDz: number) {
+  const { glowMat, poolMat } = lampMats();
+  const pole = mat("#4f555c", 0.5, 0.6);
+  const H = 6.2;
+  mesh(new THREE.CylinderGeometry(0.08, 0.12, H, 8), pole, g, x, H / 2, z);
+  const hx = x + armDx;
+  const hz = z + armDz;
+  const arm = mesh(new THREE.BoxGeometry(Math.max(0.08, Math.abs(armDx)) + 0.1, 0.07, Math.max(0.08, Math.abs(armDz)) + 0.1), pole, g, (x + hx) / 2, H, (z + hz) / 2);
+  arm.castShadow = false;
+  const head = mesh(new THREE.BoxGeometry(0.6, 0.12, 0.3), lampHeadMat, g, hx, H - 0.1, hz);
+  head.castShadow = false;
+  const gl = new THREE.Sprite(glowMat);
+  gl.scale.set(2.2, 2.2, 1);
+  gl.position.set(hx, H - 0.25, hz);
+  g.add(gl);
+  const pool = new THREE.Mesh(new THREE.PlaneGeometry(10, 10), poolMat);
+  pool.rotation.x = -Math.PI / 2;
+  pool.position.set(hx, 0.06, hz);
+  pool.castShadow = false;
+  g.add(pool);
 }
 
 /** Lit windows: every coach material tagged userData.window glows warm after dark. */
@@ -584,28 +639,15 @@ function kmPostTex(km: number) {
   });
 }
 
-/** Sky and a far skyline, wrapped round a cylinder. The horizon is 3/4 of the way down. */
+/**
+ * The far skyline (hills or towns), wrapped round a cylinder; the horizon is 3/4 of the way down. Above it the
+ * texture is clear: the sky dome behind (sun, moon, stars, colours by the hour) shows through. The haze at the
+ * foot is white, tinted with the sky's horizon colour by the material, so it always matches the sky.
+ */
 function skylineTex(evening: boolean, hills = false, flat = false) {
-  return cachedTexture(`local-skyline|${evening}|${hills}|${flat}`, 2048, 512, (c) => {
+  return cachedTexture(`local-skyline2|${evening}|${hills}|${flat}`, 2048, 512, (c) => {
     const H = 384;
-    const sky = c.createLinearGradient(0, 0, 0, H);
-    if (evening) {
-      sky.addColorStop(0, "#141d45");
-      sky.addColorStop(0.55, "#6d4a7c");
-      sky.addColorStop(1, "#ff9a5a");
-    } else {
-      sky.addColorStop(0, "#6fa8dc");
-      sky.addColorStop(0.6, "#bcd5ea");
-      sky.addColorStop(1, "#e2e6e6");
-    }
-    c.fillStyle = sky;
-    c.fillRect(0, 0, 2048, H);
-    const sx = 1400;
-    const sun = c.createRadialGradient(sx, H - 70, 0, sx, H - 70, 160);
-    sun.addColorStop(0, evening ? "rgba(255,190,120,0.95)" : "rgba(255,250,230,0.9)");
-    sun.addColorStop(1, "rgba(255,240,200,0)");
-    c.fillStyle = sun;
-    c.fillRect(sx - 160, H - 230, 320, 320);
+    c.clearRect(0, 0, 2048, 512);
     if (hills) {
       // Ranges of hills, far and pale to near and green (the Sahyadri, or a low horizon over the plains).
       const ranges: [number, number, string, string][] = [
@@ -623,7 +665,7 @@ function skylineTex(evening: boolean, hills = false, flat = false) {
         c.lineTo(2048, H);
         c.fill();
       });
-      haze(c, H, evening ? FOG_EVE : FOG_HILLS);
+      haze(c, H, "#ffffff");
       return;
     }
     c.fillStyle = evening ? "#3a3352" : "#9eabb9";
@@ -648,7 +690,195 @@ function skylineTex(evening: boolean, hills = false, flat = false) {
         }
       }
     }
-    haze(c, H, evening ? FOG_EVE : FOG_CITY);
+    haze(c, H, "#ffffff");
+  });
+}
+
+// ---- the sky by the hour ------------------------------------------------------------------
+
+/** Sky colours through the day: [hour, zenith, horizon]. Night, dawn, sunrise, day, golden hour, sunset, dusk. */
+const SKY_KEYS: [number, string, string][] = [
+  [0, "#040817", "#0e1830"],
+  [4.6, "#040817", "#0e1830"],
+  [5.4, "#18204a", "#a2587a"],
+  [6.0, "#33508f", "#f08a5d"],
+  [6.6, "#4a78b8", "#ffc790"],
+  [7.6, "#3f86d6", "#cfe2f1"],
+  [16.6, "#3f86d6", "#cfe2f1"],
+  [17.6, "#3d66aa", "#ffc382"],
+  [18.3, "#2d3374", "#ff8a52"],
+  [18.9, "#1c1f55", "#c45a5e"],
+  [19.6, "#0d1338", "#3f3160"],
+  [20.4, "#040817", "#0e1830"],
+  [24, "#040817", "#0e1830"],
+];
+
+function skyColors(hour: number, top: THREE.Color, hor: THREE.Color) {
+  const h = ((hour % 24) + 24) % 24;
+  let i = 0;
+  while (i < SKY_KEYS.length - 2 && SKY_KEYS[i + 1][0] <= h) i++;
+  const [h0, t0, z0] = SKY_KEYS[i];
+  const [h1, t1, z1] = SKY_KEYS[i + 1];
+  const u = (h - h0) / Math.max(0.001, h1 - h0);
+  top.set(t0).lerp(new THREE.Color(t1), u);
+  hor.set(z0).lerp(new THREE.Color(z1), u);
+}
+
+/**
+ * Where the sun (day) or the moon (night) is: it rises in the east (+x), climbs ahead of the line (-z) and sets
+ * in the west. Returns a unit vector; its y is below zero while it is down.
+ */
+function bodyDir(hour: number, rise: number, span: number, maxEl: number, out: THREE.Vector3) {
+  const t = ((((hour - rise) % 24) + 24) % 24) / span;
+  const az = Math.PI * Math.min(1.2, t);
+  const el = Math.sin(Math.PI * Math.max(-0.2, Math.min(1.2, t))) * maxEl;
+  const flat = new THREE.Vector3(Math.cos(az), 0, -0.6 - 0.4 * Math.sin(az)).normalize();
+  return out.set(flat.x * Math.cos(el), Math.sin(el), flat.z * Math.cos(el));
+}
+
+const SKY_VERT = `
+varying vec3 vDir;
+void main() {
+  vDir = normalize(position);
+  vec4 p = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  gl_Position = p.xyww;
+}`;
+const SKY_FRAG = `
+uniform vec3 top;
+uniform vec3 hor;
+uniform vec3 sunDir;
+uniform vec3 sunCol;
+uniform float glow;
+varying vec3 vDir;
+void main() {
+  vec3 d = normalize(vDir);
+  float up = max(d.y, 0.0);
+  vec3 c = mix(hor, top, pow(up, 0.5));
+  // The sky brightens round the sun, most of all near the horizon at sunrise and sunset.
+  float s = max(dot(d, normalize(sunDir)), 0.0);
+  c += sunCol * glow * (pow(s, 6.0) * 0.28 + pow(s, 48.0) * 0.45) * (1.0 - up * 0.5);
+  gl_FragColor = vec4(c, 1.0);
+  #include <colorspace_fragment>
+}`;
+
+/**
+ * Today's moon: 0 new, 0.25 first quarter, 0.5 full, 0.75 last quarter (from a known new moon, 6 Jan 2000 18:14
+ * UTC, and the 29.53-day lunar month), so the sky shows the phase people see outside tonight.
+ */
+function moonPhase(now = Date.now()) {
+  const days = (now - Date.UTC(2000, 0, 6, 18, 14)) / 86400000;
+  return (((days / 29.530588853) % 1) + 1) % 1;
+}
+
+/**
+ * The moon in its phase: the lit part bright, the rest a faint earthshine. Waxing, the right side is lit (as
+ * seen from India); waning, the left. The terminator is the ellipse x = cos(2πp)·√(1 − y²) across the disc.
+ */
+function moonTex(step: number, steps: number) {
+  return cachedTexture(`moon|${step}`, 128, 128, (c) => {
+    const p = step / steps;
+    const g = c.createRadialGradient(56, 54, 4, 64, 64, 48);
+    g.addColorStop(0, "#fbf8ee");
+    g.addColorStop(1, "#d9d5c6");
+    c.fillStyle = g;
+    c.beginPath();
+    c.arc(64, 64, 46, 0, Math.PI * 2);
+    c.fill();
+    for (const [x, y, r, a] of [
+      [50, 52, 13, 0.18],
+      [74, 46, 10, 0.16],
+      [70, 74, 15, 0.14],
+      [46, 78, 8, 0.12],
+      [84, 64, 6, 0.12],
+    ]) {
+      c.fillStyle = `rgba(120,120,112,${a})`;
+      c.beginPath();
+      c.arc(x, y, r, 0, Math.PI * 2);
+      c.fill();
+    }
+    const img = c.getImageData(0, 0, 128, 128);
+    const k = Math.cos(2 * Math.PI * p);
+    for (let py = 0; py < 128; py++) {
+      const y = (py - 64) / 46;
+      const half = Math.sqrt(Math.max(0, 1 - y * y));
+      for (let px = 0; px < 128; px++) {
+        const x = (px - 64) / 46;
+        const lit = p <= 0.5 ? x > k * half : x < -k * half;
+        if (lit) continue;
+        const i = (py * 128 + px) * 4;
+        img.data[i] *= 0.16;
+        img.data[i + 1] *= 0.17;
+        img.data[i + 2] *= 0.22;
+        img.data[i + 3] *= 0.55;
+      }
+    }
+    c.putImageData(img, 0, 0);
+  });
+}
+
+/** Soft cumulus clouds that tile seamlessly, white on clear; the material tints them for the hour. */
+function cloudTex() {
+  return cachedTexture("clouds", 512, 512, (c) => {
+    c.clearRect(0, 0, 512, 512);
+    for (let i = 0; i < 70; i++) {
+      const cx = hash(i, 401) * 512;
+      const cy = hash(i, 402) * 512;
+      const puffs = 5 + Math.floor(hash(i, 403) * 8);
+      const size = 18 + hash(i, 404) * 34;
+      for (let j = 0; j < puffs; j++) {
+        const x = cx + (hash(i * 13 + j, 405) - 0.5) * size * 3;
+        const y = cy + (hash(i * 13 + j, 406) - 0.5) * size * 1.2;
+        const r = size * (0.5 + hash(i * 13 + j, 407) * 0.7);
+        // Drawn again across each edge so the texture tiles without a seam.
+        for (const ox of [-512, 0, 512]) {
+          for (const oy of [-512, 0, 512]) {
+            const g = c.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, r);
+            g.addColorStop(0, "rgba(255,255,255,0.5)");
+            g.addColorStop(0.6, "rgba(255,255,255,0.22)");
+            g.addColorStop(1, "rgba(255,255,255,0)");
+            c.fillStyle = g;
+            c.fillRect(x + ox - r, y + oy - r, r * 2, r * 2);
+          }
+        }
+      }
+    }
+  });
+}
+
+/** A soft round disc: the sun (warm white) or the moon (pale, with its seas). */
+function discTex(kind: "sun" | "moon") {
+  return cachedTexture(`disc|${kind}`, 128, 128, (c) => {
+    if (kind === "sun") {
+      const g = c.createRadialGradient(64, 64, 0, 64, 64, 64);
+      g.addColorStop(0, "rgba(255,255,250,1)");
+      g.addColorStop(0.42, "rgba(255,248,225,1)");
+      g.addColorStop(0.5, "rgba(255,230,180,0.6)");
+      g.addColorStop(1, "rgba(255,210,150,0)");
+      c.fillStyle = g;
+      c.fillRect(0, 0, 128, 128);
+      return;
+    }
+    c.clearRect(0, 0, 128, 128);
+    const g = c.createRadialGradient(56, 54, 4, 64, 64, 48);
+    g.addColorStop(0, "#fbf8ee");
+    g.addColorStop(1, "#d9d5c6");
+    c.fillStyle = g;
+    c.beginPath();
+    c.arc(64, 64, 46, 0, Math.PI * 2);
+    c.fill();
+    // The maria: grey seas across the face.
+    for (const [x, y, r, a] of [
+      [50, 52, 13, 0.18],
+      [74, 46, 10, 0.16],
+      [70, 74, 15, 0.14],
+      [46, 78, 8, 0.12],
+      [84, 64, 6, 0.12],
+    ]) {
+      c.fillStyle = `rgba(120,120,112,${a})`;
+      c.beginPath();
+      c.arc(x, y, r, 0, Math.PI * 2);
+      c.fill();
+    }
   });
 }
 
@@ -1066,6 +1296,11 @@ interface StationView {
   lastCount: number;
   /** The side of the track your train's platform is on: -1 left, 1 right. */
   side: number;
+  /**
+   * Parts on the main lines (the crossovers and their points): they stay where the lines are when the station
+   * is shifted over to a loop line your train is routed into (userData.baseX: their place across).
+   */
+  fixed: THREE.Object3D[];
 }
 
 /** A person with a load on the head: a porter's trunk or a vendor's basket. */
@@ -1248,8 +1483,12 @@ function buildCrossing(): CrossingView {
     g.add(pivot);
     booms.push({ pivot, sign });
   }
-  // Gatekeeper's hut with its board, and the gateman.
+  // Street lamps on both approaches, over the road.
+  streetLamp(g, -16, -4.6, 0, 2.2);
+  streetLamp(g, DOWN_X + 16, 4.6, 0, -2.2);
+  // Gatekeeper's hut with its board (and its lit window), and the gateman.
   mesh(new THREE.BoxGeometry(2.6, 2.4, 2.6), mat("#f1e6c8", 0.85), g, -10, 1.2, -7.5);
+  mesh(new THREE.BoxGeometry(2.64, 0.7, 0.9), cabinGlass, g, -10, 1.5, -7.5).castShadow = false;
   const r = mesh(new THREE.ConeGeometry(2.3, 1.1, 4), mat("#9b2c2c", 0.8), g, -10, 2.95, -7.5);
   r.rotation.y = Math.PI / 4;
   signBoard(g, "lc-gate", "LC GATE", "समपार फाटक", "#ffd60a", "#111111", 2.2, 0.8, -8.65, 1.9, -7.5, Math.PI / 2);
@@ -1516,8 +1755,13 @@ function buildStation(st: Station, left: boolean, terminus: boolean, PLATFORM_LE
     g.add(h);
   }
   if (st.big && !terminus && !emu) siding(g, st, PLATFORM_LEN);
+  // The signal cabin beyond the platform end, beside the line.
+  // Always on the far left, clear of every track (the loop at -7.5, your line, the down and fast lines and the
+  // siding on the right) and of the left platform.
+  if (!emu) signalCabin(g, st, -(PLAT_EDGE + PLAT_W + 8), -PLATFORM_LEN / 2 - 30, -1);
   // Crossovers at both ends of big stations: real track (stone ballast, concrete sleepers, rails) on a shallow
   // diagonal from your line across to the other main line, with a set of points at each end.
+  const fixed: THREE.Object3D[] = [];
   if (st.big) {
     const len = 90;
     const diag = Math.hypot(len, DOWN_X);
@@ -1550,11 +1794,16 @@ function buildStation(st: Station, left: boolean, terminus: boolean, PLATFORM_LE
       xo.add(bed);
       const sleepers = new THREE.InstancedMesh(new THREE.BoxGeometry(2.6, 0.12, 0.24), sleeperMat, n);
       const tmp = new THREE.Object3D();
+      // No sleepers where the diagonal runs into the main lines: theirs carry the points there.
+      let ns = 0;
       for (let i = 0; i < n; i++) {
-        tmp.position.set(0, 0.04, -diag / 2 + (i + 0.5) * (diag / n));
+        const u = (i + 0.5) / n;
+        if (u * DOWN_X < 1.7 || u * DOWN_X > DOWN_X - 1.7) continue;
+        tmp.position.set(0, 0.04, -diag / 2 + u * diag);
         tmp.updateMatrix();
-        sleepers.setMatrixAt(i, tmp.matrix);
+        sleepers.setMatrixAt(ns++, tmp.matrix);
       }
+      sleepers.count = ns;
       sleepers.receiveShadow = true;
       xo.add(sleepers);
       for (const dx of [-GAUGE, GAUGE]) {
@@ -1573,6 +1822,12 @@ function buildStation(st: Station, left: boolean, terminus: boolean, PLATFORM_LE
       p2.position.set(DOWN_X, 0, z0 - (dir * len) / 2);
       if (dir < 0) p2.rotation.y = Math.PI;
       g.add(p2);
+      // Kept whole (not merged into the station), so they can stay on the main lines.
+      for (const o of [xo, p1, p2]) {
+        o.userData.keep = true;
+        o.userData.baseX = o.position.x;
+        fixed.push(o);
+      }
     }
   }
   // Shunt signals: ground position-light signals at both platform ends, on the far side of your line.
@@ -1610,7 +1865,7 @@ function buildStation(st: Station, left: boolean, terminus: boolean, PLATFORM_LE
   mergeStatic(g);
   // Room for the crowd and the passengers getting off.
   const people = new People(g, Math.ceil(crowd.length * 1.45) + 6);
-  return { group: g, people, crowd, lastCount: -1, side: s0 };
+  return { group: g, people, crowd, lastCount: -1, side: s0, fixed };
 }
 
 // ---- signals ------------------------------------------------------------------------------
@@ -1734,6 +1989,139 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
   // The skyline follows the camera; it is not part of the bent world.
   sky.userData.noBend = true;
   scene.add(sky);
+  skyMat.transparent = true;
+  // Behind it: the sky dome (colours by the hour), the stars, the sun and the moon. They follow the camera.
+  const domeU = {
+    top: { value: new THREE.Color() },
+    hor: { value: new THREE.Color() },
+    sunDir: { value: new THREE.Vector3(0, 1, 0) },
+    sunCol: { value: new THREE.Color() },
+    glow: { value: 0 },
+  };
+  const dome = new THREE.Mesh(
+    new THREE.SphereGeometry(1300, 40, 20),
+    new THREE.ShaderMaterial({ uniforms: domeU, vertexShader: SKY_VERT, fragmentShader: SKY_FRAG, side: THREE.BackSide, depthWrite: false, fog: false, toneMapped: false }),
+  );
+  dome.renderOrder = -3;
+  dome.frustumCulled = false;
+  const heavens = new THREE.Group();
+  heavens.add(dome);
+  // Stars: about 1,800 over the upper sky, a few bright, most faint; they fade out at dawn.
+  const starPos: number[] = [];
+  const starCol: number[] = [];
+  for (let i = 0; i < 1800; i++) {
+    const y = 0.04 + hash(i, 301) * 0.96;
+    const a = hash(i, 302) * Math.PI * 2;
+    const r = Math.sqrt(1 - y * y);
+    starPos.push(Math.cos(a) * r * 1200, y * 1200, Math.sin(a) * r * 1200);
+    const b = 0.35 + Math.pow(hash(i, 303), 3) * 0.65;
+    const warm = hash(i, 304);
+    starCol.push(b * (warm > 0.8 ? 1 : 0.86), b * 0.92, b * (warm < 0.2 ? 0.86 : 1));
+  }
+  const starGeo = new THREE.BufferGeometry();
+  starGeo.setAttribute("position", new THREE.Float32BufferAttribute(starPos, 3));
+  starGeo.setAttribute("color", new THREE.Float32BufferAttribute(starCol, 3));
+  const starMat = new THREE.PointsMaterial({ size: 2, sizeAttenuation: false, vertexColors: true, transparent: true, opacity: 0, depthWrite: false, fog: false });
+  const stars = new THREE.Points(starGeo, starMat);
+  stars.renderOrder = -2;
+  stars.frustumCulled = false;
+  heavens.add(stars);
+  const celestial = (tex: THREE.Texture, scale: number, blend: THREE.Blending) => {
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, blending: blend, transparent: true, depthWrite: false, fog: false }));
+    sp.scale.set(scale, scale, 1);
+    sp.renderOrder = -2;
+    heavens.add(sp);
+    return sp;
+  };
+  const sunGlow = celestial(glowTex(), 520, THREE.AdditiveBlending);
+  const sunDisc = celestial(discTex("sun"), 95, THREE.NormalBlending);
+  const moonGlow = celestial(glowTex(), 260, THREE.AdditiveBlending);
+  const MOON_STEPS = 24;
+  const phase = moonPhase();
+  const moonDisc = celestial(moonTex(Math.round(phase * MOON_STEPS) % MOON_STEPS, MOON_STEPS), 62, THREE.NormalBlending);
+  // How much of the moon is lit (0 new, 1 full): its glow and the moonlight follow.
+  const moonLit = (1 - Math.cos(2 * Math.PI * phase)) / 2;
+  // Clouds: a wide layer overhead drifting with the wind, fading towards the horizon. Clear weather: scattered
+  // cumulus; monsoon: a heavy grey deck.
+  const fade = cachedTexture("cloud-fade", 128, 128, (c) => {
+    const g = c.createRadialGradient(64, 64, 0, 64, 64, 64);
+    g.addColorStop(0, "#fff");
+    g.addColorStop(0.55, "#fff");
+    g.addColorStop(1, "#000");
+    c.fillStyle = g;
+    c.fillRect(0, 0, 128, 128);
+  }, false);
+  const cloudMap = cloudTex().clone();
+  cloudMap.wrapS = cloudMap.wrapT = THREE.RepeatWrapping;
+  cloudMap.repeat.set(4, 4);
+  cloudMap.needsUpdate = true;
+  const cloudMat = new THREE.MeshBasicMaterial({ map: cloudMap, alphaMap: fade, transparent: true, depthWrite: false, fog: false, opacity: 0.85 });
+  const clouds = new THREE.Mesh(new THREE.PlaneGeometry(3600, 3600), cloudMat);
+  clouds.rotation.x = Math.PI / 2;
+  clouds.position.y = 320;
+  clouds.renderOrder = -1.5;
+  clouds.frustumCulled = false;
+  heavens.add(clouds);
+  // Lightning: a jagged bolt from the cloud base down to the land, in the distance.
+  const boltMat = new THREE.LineBasicMaterial({ color: 0xe8eeff, transparent: true, depthWrite: false, fog: false });
+  const bolt = new THREE.Line(new THREE.BufferGeometry(), boltMat);
+  bolt.renderOrder = -1.2;
+  bolt.frustumCulled = false;
+  bolt.visible = false;
+  heavens.add(bolt);
+  const boltGlow = celestial(glowTex(), 600, THREE.AdditiveBlending);
+  boltGlow.material.color.set("#b9c8ff");
+  boltGlow.visible = false;
+  let boltAt = -99;
+  heavens.traverse((o) => (o.userData.noBend = true));
+  scene.add(heavens);
+  const sunDir = new THREE.Vector3(0, 1, 0);
+  const tmpDir = new THREE.Vector3();
+  const moonDir = new THREE.Vector3(0, -1, 0);
+  const skyTop = new THREE.Color();
+  const skyHor = new THREE.Color();
+  const tmpCol = new THREE.Color();
+  /** Sets the dome, sun, moon and stars for the hour; returns the horizon colour (for the haze). */
+  const paintSky = (hour: number, rainy: boolean) => {
+    skyColors(hour, skyTop, skyHor);
+    bodyDir(hour, 6.1, 12.6, 1.2, sunDir);
+    bodyDir(hour, 18.7, 11.4, 0.95, moonDir);
+    if (rainy) {
+      // Monsoon cloud: the colours greyed and dimmed, no sun or stars to be seen.
+      const grey = tmpCol.set("#7d8489").multiplyScalar(Math.max(0.12, Math.min(1, (sunDir.y + 0.1) * 3)));
+      skyTop.lerp(grey, 0.75);
+      skyHor.lerp(grey, 0.7);
+    }
+    const sunUp = Math.max(0, Math.min(1, (sunDir.y + 0.08) / 0.2));
+    const warm = Math.max(0, Math.min(1, sunDir.y / 0.45));
+    domeU.top.value.copy(skyTop);
+    domeU.hor.value.copy(skyHor);
+    domeU.sunDir.value.copy(sunDir);
+    domeU.sunCol.value.set("#ff9a4d").lerp(tmpCol.set("#fff2d8"), warm);
+    domeU.glow.value = rainy ? 0 : sunUp;
+    sunDisc.position.copy(sunDir).multiplyScalar(1150);
+    sunGlow.position.copy(sunDisc.position);
+    sunDisc.visible = sunGlow.visible = !rainy && sunDir.y > -0.06;
+    sunGlow.material.color.copy(domeU.sunCol.value);
+    sunGlow.material.opacity = 0.55 + (1 - warm) * 0.45;
+    moonDisc.position.copy(moonDir).multiplyScalar(1150);
+    moonGlow.position.copy(moonDisc.position);
+    const moonUp = !rainy && moonDir.y > -0.04;
+    moonDisc.visible = moonGlow.visible = moonUp;
+    moonGlow.material.color.set("#9fb3ff");
+    moonGlow.material.opacity = (0.1 + 0.3 * moonLit) * (1 - sunUp);
+    moonDisc.material.opacity = 1 - sunUp * 0.6;
+    starMat.opacity = rainy ? 0 : Math.max(0, Math.min(1, (-sunDir.y - 0.03) / 0.16));
+    // Clouds: white by day, gold and pink when the sun is low, grey-blue by moonlight, dark under the monsoon.
+    const night = Math.max(0, Math.min(1, (-sunDir.y + 0.02) / 0.14));
+    const low = Math.max(0, 1 - Math.abs(sunDir.y - 0.04) / 0.22) * (1 - night);
+    cloudMat.color.set("#ffffff").lerp(tmpCol.set("#ff9f7a"), low * 0.8).lerp(tmpCol.set("#2a3246").multiplyScalar(0.6 + moonLit * 0.6), night);
+    if (rainy) cloudMat.color.lerp(tmpCol.set("#5d646c").multiplyScalar(1 - night * 0.75), 0.85);
+    cloudMat.opacity = rainy ? 1 : 0.8;
+    cloudMap.repeat.set(rainy ? 2 : 4, rainy ? 2 : 4);
+    starMat.size = 1.7 * renderer.getPixelRatio();
+    return skyHor;
+  };
   let evening: boolean | null = null;
 
   const hemi = new THREE.HemisphereLight(0xdfeeff, 0x7d7262, 1.0);
@@ -1903,7 +2291,21 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
   });
   const unitBox = new THREE.BoxGeometry(1, 1, 1);
   unitBox.translate(0, 0.5, 0);
-  const buildings = new Scatter(unitBox, new THREE.MeshStandardMaterial({ map: winTex, roughness: 0.85 }), 520, city, false);
+  // After dark about a third of the flats have their lights on (the same window grid, lit in places).
+  const litTex = cachedTexture("local-windows-lit", 128, 256, (c) => {
+    c.fillStyle = "#000";
+    c.fillRect(0, 0, 128, 256);
+    for (let y = 10; y < 250; y += 24) {
+      for (let x = 8; x < 124; x += 20) {
+        if (hash(x * 3, y * 7) > 0.36) continue;
+        c.fillStyle = hash(x, y * 5) > 0.7 ? "#cfe3ff" : "#ffd59a";
+        c.fillRect(x, y, 12, 13);
+      }
+    }
+  });
+  const buildingMat = new THREE.MeshStandardMaterial({ map: winTex, roughness: 0.85, emissiveMap: litTex, emissive: 0x000000 });
+  buildingMat.userData.window = true;
+  const buildings = new Scatter(unitBox, buildingMat, 520, city, false);
   const tanks = new Scatter(new THREE.CylinderGeometry(0.8, 0.8, 1.4, 10).translate(0, 0.7, 0), new THREE.MeshStandardMaterial({ roughness: 0.6 }), 520, city, false);
   const huts = new Scatter(unitBox, new THREE.MeshStandardMaterial({ roughness: 0.9 }), 360, city, false);
   const tarps = new Scatter(unitBox, new THREE.MeshStandardMaterial({ roughness: 0.7 }), 360, city, false);
@@ -1924,6 +2326,20 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
   // Konkan: coconut palms, laterite cuttings, paddy, whitewashed houses under red Mangalore tiles.
   const palmTrunks = new Scatter(palmTrunkGeometry(), plainMaterial(), 900, city, q.treeShadows);
   const palmCrowns = new Scatter(palmCrownGeometry(), crownMaterial(), 900, city, q.treeShadows);
+  // Keep the scenery off the railway: the station loops and their turnouts, the stations (platform, building and
+  // signal cabin on the left), the sidings at big stations, and the roads over level crossings. In line positions
+  // (p) and across (x); the town is laid out round the train at keepPos.
+  let keepPos = 0;
+  let keepZones: { p0: number; p1: number; x0: number; x1: number }[] = [];
+  const keepOut = (x: number, z: number, half: number) => {
+    const p = keepPos - z;
+    for (const k of keepZones) if (p > k.p0 && p < k.p1 && x + half > k.x0 && x - half < k.x1) return true;
+    return false;
+  };
+  for (const sc of [buildings, tanks, huts, tarps, walls, trees, forest, fields, rocks, palmTrunks, palmCrowns]) sc.keepOut = keepOut;
+  // Parts that go together are checked at one size, so none is left without the other.
+  for (const sc of [palmTrunks, palmCrowns]) sc.footprint = 2.5;
+  for (const sc of [huts, tarps]) sc.footprint = 3;
   /** A coconut palm h metres tall at (x, y, z), turned by ry: the crown sits on the leaning top of the trunk. */
   const palm = (x: number, y: number, z: number, h: number, r: number, ry: number, k: number) => {
     palmTrunks.add(x, y, z, 1, h, 1, tint(k, 1), ry);
@@ -2300,6 +2716,10 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
   // Night and tunnel lights on the front of your engine.
   const engineGlow = [glow(0xfff2c0, 2.2), glow(0xfff2c0, 2.2)];
   for (const s of engineGlow) scene.add(s);
+  // The hazard flasher on the nose: an amber lamp blinking.
+  const flasher = glow(0xffa21a, 2.6);
+  flasher.visible = false;
+  scene.add(flasher);
   let tunnelDim = 0;
 
   let dutyKey = "";
@@ -2358,13 +2778,16 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
     if (rainy) fog.color.set(wx.night ? "#232833" : "#8e979e");
     if (foggy) fog.color.set(wx.night ? "#30343c" : "#c7ccd0");
     if (!rainy && !foggy && wx.night) fog.color.set("#1c2030");
-    // Dense fog hides the sky; rain darkens it; night makes it dark.
+    // Dense fog hides the sky. Otherwise the sky follows the hour, and the far skyline's haze and the fog over
+    // the land take its horizon colour, so the land fades into the sky at sunrise, noon, sunset and night alike.
     sky.visible = !foggy;
-    // Monsoon cloud: the day sky greyed and darkened.
-    if (wx.night) skyMat.color.setScalar(0.28);
-    else if (rainy) skyMat.color.set("#7d8489");
-    else skyMat.color.setScalar(1);
-    if (foggy || rainy || wx.night) scene.background = fog.color.clone();
+    heavens.visible = !foggy;
+    if (!foggy) {
+      const horizon = paintSky((g.clock / 3600) % 24, rainy);
+      skyMat.color.copy(horizon);
+      fog.color.copy(horizon);
+    }
+    scene.background = fog.color.clone();
   };
 
   // ---- Station loop lines your train is routed into: the loop track, and points off and back onto your line.
@@ -2712,6 +3135,14 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
       falls: fallsP,
     };
     land.rebuild(info, pos);
+    keepPos = pos;
+    const half = g.platformLen / 2;
+    keepZones = [
+      ...g.loopsP.map(([a, b]) => ({ p0: a - 12, p1: b + 12, x0: -12, x1: -3 })),
+      ...stationPs.map((sp) => ({ p0: sp - half - 50, p1: sp + half + 50, x0: -28, x1: -1 })),
+      ...stationPs.filter((_, i) => g.route[i].big && i < g.route.length - 1 && !g.emu).map((sp) => ({ p0: sp - half - 90, p1: sp + half + 90, x0: 25, x1: 35 })),
+      ...g.crossings.map((c) => ({ p0: c.pos - 7, p1: c.pos + 7, x0: -90, x1: 100 })),
+    ];
     /** Ground height under (x, z) in the town scenery, which starts out at the train. */
     const ground = (x: number, z: number) => land.surface(x, pos - z);
     /** Dry land here: not in a river channel. */
@@ -2740,8 +3171,8 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
           const x = side < 0 ? -(17 + row * 26 + d / 2 + hash(k, 91 + row) * 4) : right0 + 6 + row * 26 + d / 2 + hash(k, 93 + row) * 4;
           const zz = z + (hash(k, 95 + row) - 0.5) * 6;
           const y0 = ground(x, zz) - 0.4;
-          buildings.add(x, y0, zz, d, h, w, BUILD[Math.floor(hash(k, row * 5 + side + 99) * BUILD.length)]);
-          if (h < 40 && hash(k, row + 111) > 0.35) tanks.add(x + (hash(k, 3) - 0.5) * d * 0.5, y0 + h, zz + (hash(k, 4) - 0.5) * w * 0.5, 1, 1, 1, hash(k, row + 5) > 0.3 ? "#1d1d1d" : "#2a6fd6");
+          const stands = buildings.add(x, y0, zz, d, h, w, BUILD[Math.floor(hash(k, row * 5 + side + 99) * BUILD.length)]);
+          if (stands && h < 40 && hash(k, row + 111) > 0.35) tanks.add(x + (hash(k, 3) - 0.5) * d * 0.5, y0 + h, zz + (hash(k, 4) - 0.5) * w * 0.5, 1, 1, 1, hash(k, row + 5) > 0.3 ? "#1d1d1d" : "#2a6fd6");
         }
       }
     }
@@ -2952,6 +3383,7 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
       sv.group.visible = true;
       // A halt your train is routed into the loop for: its platform is beside the loop line.
       sv.group.position.set(h && g.loopBlend(g.stopAt(h)) > 0.5 ? STN_LOOP_X : 0, 0, z);
+      for (const o of sv.fixed) o.position.x = o.userData.baseX - sv.group.position.x;
       // The crowd walks to the doors during your dwell; a few are left waiting once you've gone.
       if (h && hi !== undefined && hi === g.next - 1 && g.phase === "dwell") {
         animateCrowd(sv, z, g, clock);
@@ -3228,11 +3660,15 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
       hemi.intensity = base.hemi * wx.hemi * (1 - 0.88 * tunnelDim);
       sun.intensity = base.sun * wx.sun * (1 - 0.95 * tunnelDim);
       scene.environmentIntensity = base.env * wx.env * (1 - 0.85 * tunnelDim);
-      headBeam.intensity = (evening || g.weather !== "clear" ? (wx.night ? 110 : 60) : 0) + tunnelDim * 90;
+      // The headlight: its beam lights the line in the dark (and in tunnels) when HEAD is on.
+      const dark = !!evening || g.weather !== "clear" || tunnelDim > 0.2;
+      headBeam.intensity = g.headlight ? (dark ? (wx.night ? 110 : 60) : 0) + tunnelDim * 90 : 0;
       const lampY = g.emu ? BODY_Y0 + BODY_H * (1 - 293 / 464) : EYE[cabOf(g)].lampY;
       const lampZ = g.emu ? 0.05 : EYE[cabOf(g)].lampZ;
       engineGlow.forEach((s, i) => {
-        s.visible = !g.emu && (!!evening || g.weather !== "clear" || tunnelDim > 0.2);
+        // Lit whenever HEAD is on, as Indian locos run them; faint by day, bright in the dark.
+        s.visible = !g.emu && g.headlight;
+        s.material.opacity = dark ? 1 : 0.35;
         s.position.set((i ? 1 : -1) * (cabOf(g) === "t18" ? 0.72 : 0.26), lampY, lampZ);
       });
       ballastTex.offset.y = (g.pos / SLEEPER_TILE) % 1;
@@ -3267,7 +3703,14 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
       trainShiftStep.value = Math.max(1, (g.trainLen + 20) / (SHIFT_N - 1));
       for (let i = 0; i < SHIFT_N; i++) trainShift.value[i] = STN_LOOP_X * (g.loopBlend(g.pos - i * trainShiftStep.value) - front);
       // Wipers sweep in the rain (the loco cabs).
-      const wiping = g.weather === "rain" && g.view === "cab";
+      // The wipers sweep while the WIPER switch is on (the flasher blinks on the nose, amber).
+      const wiping = g.wipers;
+      flasher.visible = g.flasher && !g.emu && Math.floor(clock * 2.4) % 2 === 0 && g.view !== "cab";
+      flasher.position.set(0, (g.emu ? BODY_Y0 + BODY_H * 0.92 : EYE[cabOf(g)].lampY + 0.42), g.emu ? 0.05 : EYE[cabOf(g)].lampZ);
+      // Tail lamps blink red, about once a second, on every train.
+      const tailOn = Math.floor(clock * 1.6) % 2 === 0;
+      TAIL_LENS.color.set(tailOn ? 0xff2a1a : 0x3a0a08);
+      TAIL_GLOW.opacity = tailOn ? (evening ? 1 : 0.45) : 0;
       for (const c of Object.values(locoCabs)) {
         c.cab.traverse((o) => {
           if (o.name !== "wiper") return;
@@ -3300,7 +3743,8 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
             vcb: g.vcb || g.diesel,
             sand: g.sanding > 0,
             slip: g.slipping,
-            head: !!evening || g.weather !== "clear" || tunnelDim > 0.2,
+            head: g.headlight,
+            flash: g.flasher,
             sigAspect: sig && sig.dist < 1600 ? sig.aspect : null,
             sigName: sig && sig.dist < 1600 ? sig.s.name : "",
             sigDist: sig ? sig.dist : 0,
@@ -3323,8 +3767,16 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
         cabSet.power.rotation.x = -Math.max(0, g.notch) * 0.18;
         cabSet.brake.rotation.y = Math.min(0, g.notch) * 0.22;
       } else poseDesk(locoCabs[cabOf(g)].desk, g.notch);
-      sun.position.set(-40, 70, -30);
+      // Sunlight from the sun's place in the sky (warm when it is low); moonlight, pale blue, at night. Never
+      // lower than about 20 degrees, so the shadows stay readable.
+      const byDay = sunDir.y > -0.03;
+      const lightDir = tmpDir.copy(byDay ? sunDir : moonDir);
+      lightDir.y = Math.max(lightDir.y, 0.36);
+      lightDir.normalize();
       sun.target.position.set(0, 0, -30);
+      sun.position.copy(lightDir).multiplyScalar(100).add(sun.target.position);
+      if (byDay) sun.color.set("#ffae6a").lerp(tmpCol.set(evening ? "#ff9a5a" : "#fff1d6"), Math.max(0, Math.min(1, sunDir.y / 0.4)));
+      else sun.color.set("#a9bcff");
 
       // Camera: cab, chase or side view; an orbit for the menu, the end of a duty and the hub preview.
       const mode = g.phase === "done" || g.ghost ? "orbit" : g.view;
@@ -3363,15 +3815,15 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
         want.set(-Math.sin(a) * D, 1.2 + lookPitch * 10, Math.cos(a) * D).add(look);
         fov = portrait ? 72 : 55;
       } else if (mode === "top") {
-        // Drone: high above, looking down the line.
-        const a = lookYaw;
+        // Drone: high above, looking down the line. (Every view follows the drag: right swings it right.)
+        const a = -lookYaw;
         const H = (portrait ? 70 : 55) / z;
         look.set(-Math.sin(a) * 30, 0, -Math.cos(a) * 30 + 10);
         want.set(Math.sin(a) * H * 0.5 - 8, H, Math.cos(a) * H * 0.5 + 40);
         fov = portrait ? 70 : 55;
       } else if (mode === "front") {
         // Ahead of the cab, looking back at the yellow nose and the rake behind it.
-        const a = lookYaw;
+        const a = -lookYaw;
         const D = (portrait ? 18 : 14) / z;
         look.set(0, 2.4, 6);
         want.set(-Math.sin(a) * D - 3, 2.4 + lookPitch * 10, -Math.cos(a) * D - 4);
@@ -3393,8 +3845,9 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
       } else if (mode === "track") {
         // A camera on a post by the line: the train runs past it, then it jumps ahead again.
         if (trackCam === null || trackCam < g.pos - g.trainLen - 30 || trackCam > g.pos + 700) trackCam = g.pos + 260 + g.v * 6;
-        want.set(-7 + Math.sin(lookYaw) * 4, 2.2 + lookPitch * 8, zOf(trackCam));
-        look.set(0, 2.2, Math.min(zOf(trackCam) + 30, Math.max(zOf(trackCam) - 40, 20)));
+        // Dragging turns the camera on its post: sideways along the line, up and down.
+        want.set(-7, 2.2, zOf(trackCam));
+        look.set(0, 2.2 + lookPitch * 12, Math.min(zOf(trackCam) + 30, Math.max(zOf(trackCam) - 40, 20)) - lookYaw * 30);
         fov = (portrait ? 70 : 50) / z;
       } else if (g.ghost && menuCamera.showroom) {
         // Showroom (the menu's train picker): close in on the engine and walk slowly round its front.
@@ -3455,6 +3908,40 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
           rain.setMatrixAt(i, dropM.matrix);
         }
         rain.instanceMatrix.needsUpdate = true;
+      }
+      // The sky goes with the camera: it is always at the same distance. The clouds drift with the wind (faster in
+      // the monsoon), and also slide past as the train runs.
+      heavens.position.copy(camera.position);
+      const wind = g.weather === "rain" ? 0.006 : 0.0025;
+      cloudMap.offset.x = (cloudMap.offset.x + dt * wind) % 1;
+      cloudMap.offset.y = ((g.pos / 3600) * cloudMap.repeat.y) % 1;
+      // Lightning: a new strike draws its bolt; the sky, clouds and land flash and flicker for a moment.
+      if (g.lightning.at !== boltAt) {
+        boltAt = g.lightning.at;
+        const a = g.lightning.az;
+        const d = Math.min(1100, g.lightning.dist);
+        const pts: THREE.Vector3[] = [];
+        let x = -Math.sin(a) * d;
+        let z = -Math.cos(a) * d;
+        for (let y = 300; y > -camera.position.y; y -= 18 + Math.random() * 22) {
+          pts.push(new THREE.Vector3(x, y, z));
+          x += (Math.random() - 0.5) * 26;
+          z += (Math.random() - 0.5) * 26;
+        }
+        bolt.geometry.dispose();
+        bolt.geometry = new THREE.BufferGeometry().setFromPoints(pts);
+        boltGlow.position.set(-Math.sin(a) * d, 200, -Math.cos(a) * d);
+      }
+      const since = g.skyT - g.lightning.at;
+      const flash = g.weather !== "rain" || since < 0 || since > 0.9 ? 0 : since < 0.07 ? 1 : since < 0.13 ? 0.25 : since < 0.2 ? 0.85 : Math.exp(-(since - 0.2) * 7) * 0.6;
+      bolt.visible = flash > 0.3 && since < 0.32;
+      boltGlow.visible = flash > 0.02;
+      boltGlow.material.opacity = flash;
+      if (flash > 0) {
+        domeU.top.value.lerp(tmpCol.set("#c9d4ff"), flash * 0.55);
+        domeU.hor.value.lerp(tmpCol.set("#c9d4ff"), flash * 0.45);
+        cloudMat.color.lerp(tmpCol.set("#e3e8ff"), flash * 0.8);
+        hemi.intensity += flash * 1.6;
       }
       if (released.length) {
         releaseTree(released, [scene, ...[...trainPool.values()].flat()]);

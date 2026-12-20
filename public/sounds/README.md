@@ -45,6 +45,7 @@ optional: if a file is missing, the game uses its own synthesised sound for it.
 | `panto` | one-shot | Pantograph rising and touching the wire |
 | `vcb` | one-shot | Vacuum circuit breaker closing: a heavy clunk |
 | `pass-by` | loop | Another train passing close on the next line (a steady middle part, no fade) |
+| `thunder` | one-shot | Monsoon thunder: a crack and a long rolling rumble, 4-8 s |
 | `station-crowd` | loop | Platform crowd murmur with vendors (chai, samosa), no announcements |
 | `station-pa` | one-shot | A platform announcement as heard on the platform (present: the arriving-train announcement by arunangshubanerjee that was in the project root) |
 

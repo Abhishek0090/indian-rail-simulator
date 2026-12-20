@@ -1225,6 +1225,37 @@ function modelCoach(id: CoachId, livery: CoachLivery, label: string, dest: strin
   return g;
 }
 
+/** The tail lamp's lens and glow: shared, so one switch blinks every train's (scene3d.ts). */
+export const TAIL_LENS = new THREE.MeshBasicMaterial({ color: 0xff2a1a });
+export const TAIL_GLOW = new THREE.SpriteMaterial({
+  map: cachedTexture("tail-glow", 64, 64, (c) => {
+    const g = c.createRadialGradient(32, 32, 0, 32, 32, 32);
+    g.addColorStop(0, "rgba(255,255,255,1)");
+    g.addColorStop(0.25, "rgba(255,255,255,0.6)");
+    g.addColorStop(1, "rgba(255,255,255,0)");
+    c.fillStyle = g;
+    c.fillRect(0, 0, 64, 64);
+  }),
+  color: 0xff3020,
+  blending: THREE.AdditiveBlending,
+  depthWrite: false,
+  transparent: true,
+  fog: false,
+});
+
+/** The blinking red tail lamp every Indian train carries on the back of its last vehicle (rear at local z). */
+export function tailLamp(g: THREE.Object3D, z: number, y = 1.45) {
+  const lens = new THREE.Mesh(new THREE.CircleGeometry(0.12, 16), TAIL_LENS);
+  lens.position.set(0.55, y, z + 0.03);
+  lens.castShadow = false;
+  g.add(lens);
+  mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.12, 14), mat("#222", 0.6), g, 0.55, y, z - 0.03).rotation.x = Math.PI / 2;
+  const glowS = new THREE.Sprite(TAIL_GLOW);
+  glowS.scale.set(1.1, 1.1, 1);
+  glowS.position.set(0.55, y, z + 0.15);
+  g.add(glowS);
+}
+
 export function buildRake(r: Rake, dest: string, pantoUp = true) {
   const g = new THREE.Group();
   if (r.loco === "t18") return buildTrainset(r.locoLivery);
@@ -1247,6 +1278,7 @@ export function buildRake(r: Rake, dest: string, pantoUp = true) {
     g.add(c);
     z += coachLen(id, r.family);
   });
+  if (r.coaches.length) tailLamp(g, z - 0.05);
   return mergeStatic(g);
 }
 
@@ -1261,5 +1293,6 @@ export function buildFreight(wagons: number) {
     g.add(w);
     z += 10.7;
   }
+  tailLamp(g, z - 0.05, 1.3);
   return mergeStatic(g);
 }

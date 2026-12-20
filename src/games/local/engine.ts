@@ -176,6 +176,17 @@ export class LocalGame implements ArcadeGame {
   private occ = new Set<number>();
   weather: Weather = "clear";
   private weatherTold = false;
+  /** Cab switches: the headlight (on from the start, as Indian Railways runs them), the hazard flasher, the wipers. */
+  headlight = true;
+  flasher = false;
+  wipers = false;
+  private headWarned = false;
+  /** Seconds since the duty began, for the sky (lightning and its thunder). */
+  skyT = 0;
+  /** Monsoon lightning: the last strike (skyT), where (radians round from ahead) and how far away (metres). */
+  lightning = { at: -99, az: 0, dist: 800 };
+  private nextStrike = 12;
+  private thunderAt = -1;
   /** Kavach (train protection), when switched on in Settings. */
   kavach: KavachInfo = { on: false, permitted: 0, target: null, state: "normal" };
   private kavachBeep = 0;
@@ -555,13 +566,64 @@ export class LocalGame implements ArcadeGame {
   }
 
   /** Cab switches: pantograph (diesel: engine start), VCB, sander. */
+  /**
+   * ENGINE START / STOP: one button for the whole start-up. Electric: the pantograph rises to the wire, then (once
+   * it is up, about 2.6 s) the VCB closes. Diesel: the engine cranks and fires. Pressed again: shut down (VCB open,
+   * pantograph down; or the diesel stopped).
+   */
+  private engineSwitch() {
+    if (this.tractionReady || this.startT >= 0 || this.cranking > 0) {
+      this.startT = -1;
+      if (this.diesel) {
+        this.panto = false;
+        this.cranking = 0;
+      } else {
+        this.vcb = false;
+        this.panto = false;
+        this.ev.onSound?.("vcb");
+      }
+      this.say("ENGINE SHUT DOWN", "ENGINE START to start it again", "info");
+      return;
+    }
+    if (this.diesel) {
+      this.panto = true;
+      this.cranking = 4;
+      this.ev.onSound?.("crank");
+      this.say("ENGINE CRANKING", "The diesel fires up in a few seconds", "info");
+      return;
+    }
+    this.panto = true;
+    this.startT = 0;
+    this.ev.onSound?.("panto");
+    this.say("STARTING UP", "Pantograph up, then the VCB closes", "info");
+  }
+
+  /** Seconds into the electric start-up (pantograph rising), or -1. */
+  private startT = -1;
+
+  private stepStartUp(dt: number) {
+    if (this.startT < 0) return;
+    this.startT += dt;
+    if (this.startT < 2.6) return;
+    this.startT = -1;
+    if (!this.panto || this.vcb) return;
+    this.vcb = true;
+    if (this.notch > 0) this.setNotch(0);
+    this.ev.onSound?.("vcb");
+    this.say("ENGINE RUNNING", "Compressors on: wait for air, then release the brakes", "good");
+  }
+
   dash(id: string) {
     if (this.status !== "running" || this.ghost) return;
+    if (id === "engine") {
+      this.engineSwitch();
+      return;
+    }
     if (id === "panto") {
       if (this.diesel) {
         if (this.panto) {
           this.panto = false;
-          this.say("ENGINE SHUT DOWN", "PANTO starts it again", "info");
+          this.say("ENGINE SHUT DOWN", "ENGINE START to start it again", "info");
         } else {
           this.panto = true;
           this.cranking = 4;
@@ -575,16 +637,16 @@ export class LocalGame implements ArcadeGame {
           this.say("VCB OPENED", "Open the VCB before lowering the pantograph", "info");
         }
         this.panto = !this.panto;
-        this.say(this.panto ? "PANTOGRAPH RAISED" : "PANTOGRAPH LOWERED", this.panto ? "25 kV on the roof. Now close the VCB (B)" : "No power to the loco", "info");
+        this.say(this.panto ? "PANTOGRAPH RAISED" : "PANTOGRAPH LOWERED", this.panto ? "25 kV on the roof. Now close the VCB" : "No power to the loco", "info");
         this.ev.onSound?.("panto");
       }
     } else if (id === "vcb") {
       if (this.diesel) {
-        this.say("DIESEL LOCO", "No VCB: start the engine with U", "info");
+        this.say("DIESEL LOCO", "No VCB: press ENGINE START", "info");
         return;
       }
       if (!this.vcb && !this.panto) {
-        this.say("RAISE THE PANTOGRAPH FIRST", "PANTO up, then VCB", "bad");
+        this.say("ENGINE OFF", "Press ENGINE START", "bad");
         return;
       }
       this.vcb = !this.vcb;
@@ -594,10 +656,23 @@ export class LocalGame implements ArcadeGame {
     } else if (id === "sand") {
       this.sanding = 5;
       this.ev.onSound?.("brake");
+    } else if (id === "head") {
+      this.headlight = !this.headlight;
+      this.ev.onSound?.("clank");
+    } else if (id === "flasher") {
+      this.flasher = !this.flasher;
+      this.ev.onSound?.("clank");
+    } else if (id === "wiper") {
+      this.wipers = !this.wipers;
+      this.ev.onSound?.("clank");
     }
   }
 
   dashOn(id: string) {
+    if (id === "engine") return this.tractionReady || this.startT >= 0 || this.cranking > 0;
+    if (id === "head") return this.headlight;
+    if (id === "flasher") return this.flasher;
+    if (id === "wiper") return this.wipers;
     return id === "panto" ? this.panto : id === "vcb" ? this.vcb : id === "sand" ? this.sanding > 0 : false;
   }
 
@@ -1114,6 +1189,11 @@ export class LocalGame implements ArcadeGame {
       this.weather = north && hour < 10 && r < 0.4 ? "fog" : wet && r < 0.3 ? "rain" : "clear";
     }
     if (this.ghost) this.weather = "clear";
+    // Wipers on if it is raining when the duty starts; the headlight on; the flasher off.
+    this.wipers = this.weather === "rain";
+    this.headlight = true;
+    this.flasher = false;
+    this.headWarned = false;
     this.kavach = { on: kavachPref.get() !== 0 && !this.ghost, permitted: 0, target: null, state: "normal" };
   }
 
@@ -1197,6 +1277,36 @@ export class LocalGame implements ArcadeGame {
   }
 
   /** How loud the rain is, 0 to 1 (for the sound). */
+  /**
+   * Monsoon storms: in rain, lightning strikes somewhere round the train every 9-30 s; its thunder arrives as late
+   * as sound takes to cover the distance (about 3 s a kilometre).
+   */
+  private storm(dt: number) {
+    this.skyT += dt;
+    if (!this.ghost && !this.headlight && !this.headWarned && this.phase === "run") {
+      const hour = (this.clock / 3600) % 24;
+      if (hour >= 18.5 || hour < 6 || this.inTunnel()) {
+        this.headWarned = true;
+        this.say("HEADLIGHT OFF", "Switch HEAD on: it is dark", "bad");
+      }
+    }
+    if (this.weather !== "rain") {
+      this.thunderAt = -1;
+      return;
+    }
+    this.nextStrike -= dt;
+    if (this.nextStrike <= 0) {
+      this.nextStrike = 9 + Math.random() * 21;
+      const dist = 450 + Math.random() * 1100;
+      this.lightning = { at: this.skyT, az: (Math.random() - 0.5) * 2.6, dist };
+      this.thunderAt = this.skyT + dist / 343;
+    }
+    if (this.thunderAt > 0 && this.skyT >= this.thunderAt) {
+      this.thunderAt = -1;
+      if (!this.ghost) this.ev.onSound?.("thunder");
+    }
+  }
+
   get rainLevel() {
     return this.weather === "rain" && this.status === "running" && this.phase !== "done" ? (this.inTunnel() ? 0.1 : 0.7) : 0;
   }
@@ -1373,6 +1483,8 @@ export class LocalGame implements ArcadeGame {
   update(dt: number) {
     if (this.status !== "running") return;
     dt = Math.min(dt, 0.05);
+    this.storm(dt);
+    this.stepStartUp(dt);
     this.phaseT += dt;
     this.viewT = Math.max(0, this.viewT - dt);
     if (this.banner) {
@@ -1452,7 +1564,7 @@ export class LocalGame implements ArcadeGame {
     if (this.realistic && !this.ghost && this.warnT <= 0) {
       if (n > 0 && !this.tractionReady) {
         this.warnT = 3;
-        this.say("NO TRACTION", this.diesel ? "Start the engine first (U)" : !this.panto ? "Raise the pantograph (U), then close the VCB (B)" : "Close the VCB (B)", "bad");
+        this.say("NO TRACTION", this.startT >= 0 || this.cranking > 0 ? "Starting up: a moment" : "Press ENGINE START (U)", "bad");
       } else if (n > 0 && held) {
         this.warnT = 3;
         this.say(`BRAKES WON'T RELEASE • MR ${this.mr.toFixed(1)}`, "Wait for the main reservoir to reach 6 kg/cm²", "bad");
@@ -1470,7 +1582,7 @@ export class LocalGame implements ArcadeGame {
     }
     if (this.realistic && !this.startupTip && this.phase === "dwell" && !this.banner) {
       this.startupTip = true;
-      this.say("START-UP", this.diesel ? "Start the engine (U), wait for air, then power up" : "Raise the pantograph (U), close the VCB (B), wait for air", "info");
+      this.say("START-UP", "Press ENGINE START (U), wait for air, then power up", "info");
     }
     const base = this.emu ? 1.3 : this.freight ? 0.22 : this.trainset ? 0.8 : 0.45;
     const rate = base * (want > this.brakeFrac ? (want > 1 ? 3 : 1) : 0.65);
