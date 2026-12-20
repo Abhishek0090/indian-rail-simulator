@@ -28,6 +28,14 @@ Node.js 20.9 or newer.
 - **Realistic mode** (Settings): start each duty with the loco shut down. Raise the pantograph, close the VCB and
   wait for the main reservoir. Wheels slip with too much power; sand helps.
 - **Stations:** boarding and alighting crowds, stalls, porters, announcements in Hindi, English and Marathi.
+- **Scenery** (`src/games/local/landscape.ts`): terrain with hills and valleys built from noise as the train
+  moves, flat at the tracks, stations and level crossings; rolling Konkan hills over red laterite, steep forested
+  ghat slopes with rock faces, near-flat plains, flat Mumbai with Parsik hill. Rivers cut real channels at every
+  bridge and wander off across the valley, with rippling water. Broadleaf trees and coconut palms sway in the wind,
+  forest covers the hillsides. Ballast stone with relief, polished rail heads on rusty rails, soft shadows and a
+  horizon haze matched to the painted skyline.
+- **Installable app (PWA):** Install from the menu (Chrome, Edge, Android) or Add to Home Screen (iPhone). The
+  service worker (`public/sw.js`) caches the game, its code and the 3D models, so it plays offline.
 - **Eight cameras** including a live cab desk with gauges, plus zoom and 360° look.
 - **Sound:** all synthesised (Web Audio), per engine class: three-phase whine, tap-changer growl, Alco and EMD
   diesels, horns, brakes, start-up sounds and station chimes.

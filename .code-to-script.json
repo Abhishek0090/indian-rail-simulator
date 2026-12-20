@@ -1,11 +1,11 @@
 {
- "name": "setup-indian-train-yatra",
- "generatedAt": "2026-12-20 09:57 UTC",
+ "name": "sync-indian-train-yatra",
+ "generatedAt": "2026-12-20 14:04 UTC",
  "parts": 1,
  "partsDone": [
   1
  ],
  "files": [
-  "setup-indian-train-yatra.mjs"
+  "sync-indian-train-yatra.mjs"
  ]
 }

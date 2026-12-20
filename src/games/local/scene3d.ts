@@ -10,6 +10,23 @@ import { addEnvironment } from "../shared/world3d";
 import { type Aspect, BUFFER, CAR_LEN, CARS, type Crossing, fmtClock, type LocalGame, type Station, WHISTLE } from "./engine";
 import { deskTexture, drawDesk } from "./cab-desk";
 import { bendTree, TrackBender } from "./curves";
+import {
+  broadleafGeometry,
+  crownMaterial,
+  farTreeGeometry,
+  GROUND_Y,
+  Land,
+  type LandInfo,
+  PALM_LEAN,
+  palmCrownGeometry,
+  palmTrunkGeometry,
+  plainMaterial,
+  TREE_TINTS,
+  treeMaterial,
+  WATER_Y,
+  waterMaterial,
+  windTime,
+} from "./landscape";
 import { loadModels, model, modelsVersion } from "./models";
 import { menuCamera } from "./progress";
 import { rangeAt, type Theme } from "./routes";
@@ -32,6 +49,10 @@ const WIRE_Y = 5.55;
 const BODY_W = 3.66;
 const BODY_Y0 = 1.05;
 const BODY_H = 3.3;
+/** Haze at the horizon: the fog, and the foot of the painted skyline, in the same colour so they meet cleanly. */
+const FOG_HILLS = "#c3ccd1";
+const FOG_CITY = "#cbc8c0";
+const FOG_EVE = "#433a50";
 
 // ---- small helpers ----------------------------------------------------------------------
 
@@ -397,7 +418,7 @@ function skylineTex(evening: boolean, hills = false, flat = false) {
     } else {
       sky.addColorStop(0, "#6fa8dc");
       sky.addColorStop(0.6, "#bcd5ea");
-      sky.addColorStop(1, "#efe1cc");
+      sky.addColorStop(1, "#e2e6e6");
     }
     c.fillStyle = sky;
     c.fillRect(0, 0, 2048, H);
@@ -424,8 +445,7 @@ function skylineTex(evening: boolean, hills = false, flat = false) {
         c.lineTo(2048, H);
         c.fill();
       });
-      c.fillStyle = evening ? "#3d3448" : "#a9b18e";
-      c.fillRect(0, H, 2048, 512 - H);
+      haze(c, H, evening ? FOG_EVE : FOG_HILLS);
       return;
     }
     c.fillStyle = evening ? "#3a3352" : "#9eabb9";
@@ -450,9 +470,21 @@ function skylineTex(evening: boolean, hills = false, flat = false) {
         }
       }
     }
-    c.fillStyle = evening ? "#3d3448" : "#c9c4b8";
-    c.fillRect(0, H, 2048, 512 - H);
+    haze(c, H, evening ? FOG_EVE : FOG_CITY);
   });
+}
+
+/** The foot of the skyline fades into the haze, and below the horizon is all haze. */
+function haze(c: CanvasRenderingContext2D, H: number, color: string) {
+  const col = new THREE.Color(color);
+  const rgb = `${Math.round(col.r * 255)},${Math.round(col.g * 255)},${Math.round(col.b * 255)}`;
+  const g = c.createLinearGradient(0, H - 110, 0, H);
+  g.addColorStop(0, `rgba(${rgb},0)`);
+  g.addColorStop(1, `rgba(${rgb},1)`);
+  c.fillStyle = g;
+  c.fillRect(0, H - 110, 2048, 110);
+  c.fillStyle = color;
+  c.fillRect(0, H, 2048, 512 - H);
 }
 
 // ---- the train ----------------------------------------------------------------------------
@@ -1318,10 +1350,10 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.shadowMap.type = coarse ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
   const scene = new THREE.Scene();
   addEnvironment(renderer, scene, 0.45);
-  const fog = new THREE.Fog(0xe6dccb, 220, 900);
+  const fog = new THREE.Fog(FOG_HILLS, 140, 1050);
   scene.fog = fog;
   const camera = new THREE.PerspectiveCamera(65, 1, 0.08, 2500);
   const view = { w: 1, h: 1 };
@@ -1340,49 +1372,56 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
   scene.add(hemi);
   const sun = new THREE.DirectionalLight(0xfff1d6, 2.6);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(1024, 1024);
-  Object.assign(sun.shadow.camera, { left: -45, right: 45, top: 45, bottom: -45, near: 1, far: 220 });
-  sun.shadow.bias = -0.0005;
+  sun.shadow.mapSize.set(coarse ? 1024 : 2048, coarse ? 1024 : 2048);
+  Object.assign(sun.shadow.camera, { left: -70, right: 70, top: 70, bottom: -70, near: 1, far: 300 });
+  sun.shadow.bias = -0.0004;
+  sun.shadow.normalBias = 0.03;
+  sun.shadow.radius = 3;
   scene.add(sun, sun.target);
 
-  // Ground and the four tracks. Ballast and ground textures scroll with the train.
+  // The four tracks (the land around them is the terrain, built with the town scenery). The ballast texture
+  // scrolls with the train.
   const world = new THREE.Group();
   scene.add(world);
-  const GROUND = 4000;
-  const GROUND_REP = 120;
-  const groundTex = repeatTex("local-ground", 256, 256, GROUND_REP, GROUND_REP, (c) => {
-    c.fillStyle = "#77705f";
-    c.fillRect(0, 0, 256, 256);
-    for (let i = 0; i < 900; i++) {
-      c.fillStyle = hash(i, 1) > 0.5 ? "rgba(90,110,60,0.35)" : "rgba(40,30,20,0.18)";
-      c.fillRect(hash(i, 2) * 256, hash(i, 3) * 256, 3 + hash(i, 4) * 8, 3 + hash(i, 5) * 8);
-    }
-  });
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(GROUND, GROUND, 1, GROUND / 25), new THREE.MeshStandardMaterial({ map: groundTex, roughness: 1 }));
-  ground.rotation.x = -Math.PI / 2;
-  ground.position.y = -0.12;
-  ground.receiveShadow = true;
-  world.add(ground);
   const TRACK_LEN = 2600;
   const TRACK_MID = -TRACK_LEN / 2 + 500;
   const SLEEPER_TILE = 2.4;
-  const ballastTex = repeatTex("local-ballast2", 128, 256, 1, TRACK_LEN / SLEEPER_TILE, (c) => {
-    c.fillStyle = "#6f675d";
-    c.fillRect(0, 0, 128, 256);
-    for (let i = 0; i < 700; i++) {
-      c.fillStyle = hash(i, 8) > 0.5 ? "rgba(255,255,255,0.1)" : "rgba(0,0,0,0.16)";
-      c.fillRect(hash(i, 9) * 128, hash(i, 10) * 256, 2, 2);
+  const ballastTex = repeatTex("local-ballast3", 256, 512, 1, TRACK_LEN / SLEEPER_TILE, (c) => {
+    // Broken granite: a dark gap colour, then stones, each lit on top and shaded underneath.
+    c.fillStyle = "#3e3934";
+    c.fillRect(0, 0, 256, 512);
+    for (let i = 0; i < 2600; i++) {
+      const x = hash(i, 9) * 256;
+      const y = hash(i, 10) * 512;
+      const r = 3 + hash(i, 11) * 4.5;
+      const v = 88 + hash(i, 12) * 70;
+      const warm = hash(i, 13) * 14;
+      c.fillStyle = `rgb(${v + warm},${v + warm * 0.6},${v - 6})`;
+      c.beginPath();
+      c.ellipse(x, y, r, r * (0.6 + hash(i, 14) * 0.4), hash(i, 15) * 3, 0, Math.PI * 2);
+      c.fill();
+      c.fillStyle = "rgba(255,255,255,0.18)";
+      c.beginPath();
+      c.ellipse(x - r * 0.2, y - r * 0.25, r * 0.5, r * 0.3, 0, 0, Math.PI * 2);
+      c.fill();
     }
-    // Sleepers are 3D now (below); the bed is just stone.
+    // Brake dust: a rust-brown stain between the rails.
+    const dust = c.createLinearGradient(0, 0, 256, 0);
+    dust.addColorStop(0.2, "rgba(110,60,30,0)");
+    dust.addColorStop(0.5, "rgba(110,60,30,0.28)");
+    dust.addColorStop(0.8, "rgba(110,60,30,0)");
+    c.fillStyle = dust;
+    c.fillRect(0, 0, 256, 512);
   });
-  const ballastMat = new THREE.MeshStandardMaterial({ map: ballastTex, roughness: 0.95 });
-  const shoulderMat = mat("#625a50", 0.95);
-  const railMat = mat("#c9ced4", 0.25, 0.9);
+  const ballastMat = new THREE.MeshStandardMaterial({ map: ballastTex, bumpMap: ballastTex, bumpScale: 2.5, roughness: 0.95 });
+  const shoulderMat = new THREE.MeshStandardMaterial({ map: ballastTex, bumpMap: ballastTex, bumpScale: 2.5, roughness: 0.95, color: "#d8d0c4" });
+  /** Rail: the polished running surface on top, rust on the web and foot. */
+  const railMat = [mat("#d9dee4", 0.18, 0.95), mat("#6a4a36", 0.75, 0.35), mat("#5e4130", 0.8, 0.3)];
   const wireMat = mat("#3a3a3a", 0.5, 0.6);
   // A flat-bottom rail: head, web and foot, in 4 m sections so it can follow real curves (curves.ts). Its top
   // is at 0.18, where the wheels run.
   const railPart = (w: number, h: number, y: number) => new THREE.BoxGeometry(w, h, TRACK_LEN, 1, 1, TRACK_LEN / 4).translate(0, y, 0);
-  const railGeo = mergeGeometries([railPart(0.072, 0.045, 0.1575), railPart(0.02, 0.1, 0.085), railPart(0.14, 0.02, 0.035)])!;
+  const railGeo = mergeGeometries([railPart(0.072, 0.045, 0.1575), railPart(0.02, 0.1, 0.085), railPart(0.14, 0.02, 0.035)], true)!;
   // Concrete sleepers with their four rail clips, one instanced mesh per track. The sleepers sit at fixed
   // places in the group, and the group slides by the train's position modulo the spacing.
   const SLEEPER = 0.6;
@@ -1416,10 +1455,14 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
     const n = Math.round((AHEAD + BEHIND) / SLEEPER);
     const sleepers = new THREE.InstancedMesh(sleeperGeo, sleeperMats, n);
     const tmp = new THREE.Object3D();
+    const shade = new THREE.Color();
     for (let i = 0; i < n; i++) {
       tmp.position.set(0, 0, -AHEAD + i * SLEEPER);
       tmp.updateMatrix();
       sleepers.setMatrixAt(i, tmp.matrix);
+      // Concrete weathers unevenly.
+      const k = 0.86 + hash(i, x + 3) * 0.16;
+      sleepers.setColorAt(i, shade.setRGB(k, k * 0.99, k * 0.97));
     }
     sleepers.receiveShadow = true;
     sleepers.frustumCulled = false;
@@ -1434,13 +1477,16 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
     if (FAST_X.includes(x)) fastLines.push(...world.children.slice(before));
   }
   // Thane creek water (shown only on that stretch).
-  const water = new THREE.Mesh(new THREE.PlaneGeometry(220, 1), new THREE.MeshStandardMaterial({ color: "#4f6f78", roughness: 0.15, metalness: 0.4 }));
+  const waterMat = waterMaterial();
+  const water = new THREE.Mesh(new THREE.PlaneGeometry(220, 1), waterMat);
   water.rotation.x = -Math.PI / 2;
   water.position.set(-118, -0.06, 0);
   water.receiveShadow = true;
   const city = new THREE.Group();
   world.add(city);
   city.add(water);
+  // The terrain: rebuilt with the town scenery and sliding with it.
+  const land = new Land(city, coarse);
   let cityBase = Number.NaN;
   let cityKey = "";
 
@@ -1491,8 +1537,10 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
   const huts = new Scatter(unitBox, new THREE.MeshStandardMaterial({ roughness: 0.9 }), 360, city, false);
   const tarps = new Scatter(unitBox, new THREE.MeshStandardMaterial({ roughness: 0.7 }), 360, city, false);
   const walls = new Scatter(unitBox, new THREE.MeshStandardMaterial({ roughness: 0.9 }), 260, city, false);
-  const trees = new Scatter(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshStandardMaterial({ roughness: 0.9, flatShading: true }), 1100, city, false);
-  const hills = new Scatter(new THREE.ConeGeometry(1, 1, 9).translate(0, 0.5, 0), new THREE.MeshStandardMaterial({ roughness: 1, flatShading: true }), 90, city, false);
+  const trees = new Scatter(broadleafGeometry(coarse ? 3 : 5, 1), treeMaterial(), 1100, city, !coarse);
+  /** Forest on the hillsides: simpler trees, many of them. */
+  const forest = new Scatter(farTreeGeometry(), plainMaterial(), coarse ? 1400 : 2600, city, false);
+  const tint = (a: number, b: number) => TREE_TINTS[Math.floor(hash(a, b) * TREE_TINTS.length)];
   // Plains: fields; ghat: rock cuttings and waterfalls.
   const fields = new Scatter(unitBox, new THREE.MeshStandardMaterial({ roughness: 1 }), 260, city, false);
   const rocks = new Scatter(new THREE.IcosahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ roughness: 0.95, flatShading: true }), 320, city, false);
@@ -1503,25 +1551,14 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
   const HUT = ["#8fa0b5", "#c9b79c", "#a3755a", "#d6cfc2", "#7f8f6a", "#b0b7bd"];
   const TARP = ["#1f5fbf", "#2a6fd6", "#3a3a3a", "#1f5fbf", "#6b7b8c", "#c1272d"];
   // Konkan: coconut palms, laterite cuttings, paddy, whitewashed houses under red Mangalore tiles.
-  const palmTrunks = new Scatter(new THREE.CylinderGeometry(0.13, 0.22, 1, 6).translate(0, 0.5, 0), new THREE.MeshStandardMaterial({ roughness: 0.95, flatShading: true }), 700, city, false);
-  const crownGeo = new THREE.ConeGeometry(1, 0.5, 14, 1, false);
-  {
-    // A star of seven drooping fronds: alternate rim points pulled in and up, the tips dropped.
-    const pos = crownGeo.getAttribute("position");
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i);
-      const z = pos.getZ(i);
-      if (pos.getY(i) > 0 || Math.hypot(x, z) < 0.01) continue;
-      const step = Math.round(Math.atan2(z, x) / ((Math.PI * 2) / 14));
-      if (step % 2) {
-        pos.setXYZ(i, x * 0.3, pos.getY(i) + 0.2, z * 0.3);
-      } else pos.setY(i, pos.getY(i) - 0.35);
-    }
-    crownGeo.computeVertexNormals();
-  }
-  const palmCrowns = new Scatter(crownGeo, new THREE.MeshStandardMaterial({ roughness: 0.85, flatShading: true, side: THREE.DoubleSide }), 700, city, false);
-  const PALM = ["#3f7a32", "#4d8a36", "#5a9440", "#3a6e2e"];
-  const PADDY = ["#7fbf3f", "#8fcf4a", "#6fae38", "#9fca5a", "#5f9a32"];
+  const palmTrunks = new Scatter(palmTrunkGeometry(), plainMaterial(), 900, city, !coarse);
+  const palmCrowns = new Scatter(palmCrownGeometry(), crownMaterial(), 900, city, !coarse);
+  /** A coconut palm h metres tall at (x, y, z), turned by ry: the crown sits on the leaning top of the trunk. */
+  const palm = (x: number, y: number, z: number, h: number, r: number, ry: number, k: number) => {
+    palmTrunks.add(x, y, z, 1, h, 1, tint(k, 1), ry);
+    palmCrowns.add(x + PALM_LEAN * Math.cos(ry), y + h, z - PALM_LEAN * Math.sin(ry), r, r * 0.85, r, tint(k, 2), ry + hash(k, 3) * 2);
+  };
+  const PADDY = ["#6f9a3c", "#7ba844", "#5f8c35", "#86a64e", "#577f30"];
   const LATERITE = ["#9c4f2e", "#b0603a", "#8a4a2c", "#a4583a"];
   const KHOUSE = ["#efe6d4", "#e8d8b8", "#d9a06b", "#f2ece0", "#c98d5f"];
   const KROOF = ["#a9472c", "#b85a35", "#9a3f27", "#b24e30"];
@@ -1562,7 +1599,7 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
     }
   });
   const portalMat = new THREE.MeshStandardMaterial({ map: portalTex, roughness: 0.9 });
-  const hillMat = new THREE.MeshStandardMaterial({ color: "#4f6b3a", roughness: 1, flatShading: true });
+  const hillMat = new THREE.MeshStandardMaterial({ color: "#4f7a34", roughness: 1, flatShading: true });
   const tunnels = Array.from({ length: 3 }, () => {
     const t = new THREE.Group();
     const lining = new THREE.Group();
@@ -1589,7 +1626,7 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
   const TRUSS_H = 7.3;
   const trussMat = mat("#56606b", 0.6, 0.5);
   const pierMat = mat("#a8a196", 0.9);
-  const riverMat = new THREE.MeshStandardMaterial({ color: "#3d6d78", roughness: 0.12, metalness: 0.35 });
+  const riverMat = waterMat;
   /** A straight member between two points in the y-z plane. */
   const strut = (parent: THREE.Object3D, x: number, y0: number, z0: number, y1: number, z1: number, w: number) => {
     const dy = y1 - y0;
@@ -1622,8 +1659,9 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
     const b = new THREE.Group();
     const river = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), riverMat);
     river.rotation.x = -Math.PI / 2;
-    river.position.set(DOWN_X / 2, -0.07, 0);
-    river.scale.set(2600, 1, 1);
+    // A sheet of water at river level across the valley: it shows only where the land dips below it.
+    river.position.set(DOWN_X / 2, WATER_Y, 0);
+    river.scale.set(1950, 1, 1);
     river.receiveShadow = true;
     b.add(river);
     const spans = Array.from({ length: 16 }, () => {
@@ -1927,7 +1965,7 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
     skyMat.map = tex;
     skyMat.needsUpdate = true;
     scene.background = new THREE.Color(eve ? "#141d45" : "#6fa8dc");
-    fog.color.set(eve ? "#4a3e55" : "#e6dccb");
+    fog.color.set(eve ? FOG_EVE : hillsKind ? FOG_HILLS : FOG_CITY);
     base.hemi = hemi.intensity = eve ? 0.45 : 1.0;
     hemi.color.set(eve ? "#8a8cc0" : "#dfeeff");
     sun.color.set(eve ? "#ff9a5a" : "#fff1d6");
@@ -1960,6 +1998,25 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
     const fallsP = g.routeDef.falls === undefined ? null : g.line.posOfKm(g.routeDef.falls) + 100;
     /** On a river, or under the Dudhsagar cliff: nothing to plant here. */
     const wet = (p: number) => rivers.some(([a, b]) => p > a - 22 && p < b + 22) || (fallsP !== null && p > fallsP - 380 && p < fallsP + 110);
+    const stationPs = g.route.map((_, i) => g.stationPos(i));
+    const info: LandInfo = {
+      key,
+      routeId: g.routeDef.id,
+      right0,
+      themeAt,
+      kmAt: (p) => g.kmAt(p),
+      stations: stationPs,
+      platformLen: g.platformLen,
+      bridges: rivers,
+      tunnels: g.tunnelsP,
+      crossings: g.crossings.map((c) => c.pos),
+      falls: fallsP,
+    };
+    land.rebuild(info, pos);
+    /** Ground height under (x, z) in the town scenery, which starts out at the train. */
+    const ground = (x: number, z: number) => land.surface(x, pos - z);
+    /** Dry land here: not in a river channel. */
+    const dry = (x: number, z: number) => ground(x, z) > GROUND_Y - 0.3;
     buildings.begin();
     tanks.begin();
     for (let k = Math.floor((pos - 300) / SLOT); k <= Math.floor((pos + 1500) / SLOT); k++) {
@@ -1983,8 +2040,9 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
           if (hash(k, row + 77 + side) > 0.93) h = 45 + hash(k, 88) * 70;
           const x = side < 0 ? -(17 + row * 26 + d / 2 + hash(k, 91 + row) * 4) : right0 + 6 + row * 26 + d / 2 + hash(k, 93 + row) * 4;
           const zz = z + (hash(k, 95 + row) - 0.5) * 6;
-          buildings.add(x, 0, zz, d, h, w, BUILD[Math.floor(hash(k, row * 5 + side + 99) * BUILD.length)]);
-          if (h < 40 && hash(k, row + 111) > 0.35) tanks.add(x + (hash(k, 3) - 0.5) * d * 0.5, h, zz + (hash(k, 4) - 0.5) * w * 0.5, 1, 1, 1, hash(k, row + 5) > 0.3 ? "#1d1d1d" : "#2a6fd6");
+          const y0 = ground(x, zz) - 0.4;
+          buildings.add(x, y0, zz, d, h, w, BUILD[Math.floor(hash(k, row * 5 + side + 99) * BUILD.length)]);
+          if (h < 40 && hash(k, row + 111) > 0.35) tanks.add(x + (hash(k, 3) - 0.5) * d * 0.5, y0 + h, zz + (hash(k, 4) - 0.5) * w * 0.5, 1, 1, 1, hash(k, row + 5) > 0.3 ? "#1d1d1d" : "#2a6fd6");
         }
       }
     }
@@ -2009,28 +2067,29 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
         const x = side < 0 ? -12.5 - out - hash(k, 201) * 3 : right0 + 4.5 + out + hash(k, 202) * 3;
         const w = 3 + hash(k, 203 + side) * 3;
         const h = 2.2 + hash(k, 204 + side) * 2.6;
+        if (!dry(x, z)) continue;
+        const y0 = ground(x, z) - 0.3;
         if (konkan) {
-          huts.add(x, 0, z, 4.2, h, w + 1, KHOUSE[Math.floor(hash(k, 205 + side) * KHOUSE.length)]);
-          tarps.add(x, h, z, 5.2, 0.5, w + 1.8, KROOF[Math.floor(hash(k, 206 + side) * KROOF.length)]);
+          huts.add(x, y0, z, 4.2, h, w + 1, KHOUSE[Math.floor(hash(k, 205 + side) * KHOUSE.length)]);
+          tarps.add(x, y0 + h, z, 5.2, 0.5, w + 1.8, KROOF[Math.floor(hash(k, 206 + side) * KROOF.length)]);
           continue;
         }
-        huts.add(x, 0, z, 3.4, h, w, HUT[Math.floor(hash(k, 205 + side) * HUT.length)]);
-        tarps.add(x, h, z, 3.8, 0.12, w + 0.4, TARP[Math.floor(hash(k, 206 + side) * TARP.length)]);
+        huts.add(x, y0, z, 3.4, h, w, HUT[Math.floor(hash(k, 205 + side) * HUT.length)]);
+        tarps.add(x, y0 + h, z, 3.8, 0.12, w + 0.4, TARP[Math.floor(hash(k, 206 + side) * TARP.length)]);
       }
     }
     const WG = 12;
     for (let k = Math.floor((pos - 150) / WG); k <= Math.floor((pos + 600) / WG); k++) {
       const km = g.kmAt(k * WG);
       if (mumbai ? km > 33.9 && km < 35.9 : themeAt(k * WG) !== "suburban") continue;
-      walls.add(-10.9, 0, zOf(k * WG), 0.3, 1.8, WG - 0.4, hash(k, 300) > 0.85 ? "#e9c46a" : "#cfc6b5");
+      walls.add(-10.9, ground(-10.9, zOf(k * WG)) - 0.2, zOf(k * WG), 0.3, 1.8, WG - 0.4, hash(k, 300) > 0.85 ? "#e9c46a" : "#cfc6b5");
     }
     huts.end();
     tarps.end();
     walls.end();
 
-    const stationPs = g.route.map((_, i) => g.stationPos(i));
     trees.begin();
-    hills.begin();
+    forest.begin();
     fields.begin();
     rocks.begin();
     falls.begin();
@@ -2050,12 +2109,10 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
           const side = hash(k, j + 701) > 0.5 ? 1 : -1;
           const out = (atStation ? 14 : 0) + hash(k, j + 702) * (j < 2 ? 22 : 60);
           const x = side < 0 ? -8.5 - out : right0 + 5.5 + out;
-          const h = 7 + hash(k, j + 704) * 8;
+          const h = 8 + hash(k, j + 704) * 9;
           const zz = z + hash(k, j + 705) * T;
-          const ry = hash(k, j + 706) * 6;
-          palmTrunks.add(x, 0, zz, 1, h, 1, hash(k, j + 707) > 0.5 ? "#7d6c55" : "#6b5d4a", ry);
-          const r = 2.6 + hash(k, j + 708) * 1.2;
-          palmCrowns.add(x, h, zz, r, 1.3, r, PALM[Math.floor(hash(k, j + 709) * PALM.length)], ry);
+          if (!dry(x, zz)) continue;
+          palm(x, ground(x, zz) - 0.2, zz, h, 3.6 + hash(k, j + 708) * 1.4, hash(k, j + 706) * 6, k * 7 + j);
         }
         // Paddy fields in the valleys.
         if (hash(k, 710) > 0.62) {
@@ -2063,21 +2120,22 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
           const w = 24 + hash(k, 712) * 36;
           const d = 26 + hash(k, 713) * 30;
           const x = side < 0 ? -16 - w / 2 - hash(k, 714) * 40 : right0 + 12 + w / 2 + hash(k, 715) * 40;
-          fields.add(x, -0.06, z, w, 0.12, d, PADDY[Math.floor(hash(k, 716) * PADDY.length)]);
+          if (land.slope(x, pos - z) < 0.05 && dry(x, z)) fields.add(x, ground(x, z) - 0.9, z, w, 1, d, PADDY[Math.floor(hash(k, 716) * PADDY.length)]);
         }
         // Red laterite cuttings either side of the line.
         if (hash(k, 720) > 0.55 && !atStation) {
           const r = 2 + hash(k, 721) * 3.5;
           const side = hash(k, 722) > 0.5 ? 1 : -1;
           const x = side < 0 ? -6.2 - r : right0 + 4.6 + r;
-          rocks.add(x, r * 0.4, z, r, r * (1 + hash(k, 723)), r * 1.8, LATERITE[Math.floor(hash(k, 724) * LATERITE.length)], hash(k, 725) * 3);
+          rocks.add(x, ground(x, z) + r * 0.4, z, r, r * (1 + hash(k, 723)), r * 1.8, LATERITE[Math.floor(hash(k, 724) * LATERITE.length)], hash(k, 725) * 3);
         }
         // Mango and cashew trees between the palms.
         if (hash(k, 730) > 0.55) {
           const side = hash(k, 731) > 0.5 ? 1 : -1;
           const x = side < 0 ? -12 - hash(k, 732) * 40 : right0 + 8 + hash(k, 733) * 40;
-          const r = 2.2 + hash(k, 734) * 2.4;
-          trees.add(x, r + 1, z + hash(k, 735) * T, r, r, r, ["#2f5d34", "#3c6e3a", "#2a5230"][Math.floor(hash(k, 736) * 3)]);
+          const r = 2.4 + hash(k, 734) * 2.4;
+          const zz = z + hash(k, 735) * T;
+          if (dry(x, zz)) trees.add(x, ground(x, zz) + r * 1.3, zz, r, r * 0.95, r, tint(k, 736), hash(k, 737) * 6);
         }
         continue;
       }
@@ -2086,16 +2144,25 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
         for (let j = 0; j < 4; j++) {
           const side = j % 2 ? 1 : -1;
           const x = side < 0 ? -7 - j * 7 - hash(k, j + 600) * 10 : right0 + 5 + j * 7 + hash(k, j + 601) * 12;
-          const r = 2 + hash(k, j + 602) * 2.6;
-          trees.add(x, r + 0.8 + (side < 0 ? j * 2.2 : 0), z + hash(k, j + 603) * 9, r, r * 1.2, r, ["#2f5d34", "#3c6e3a", "#2a5230", "#4a7a3a"][Math.floor(hash(k, j + 604) * 4)]);
+          const r = 2.2 + hash(k, j + 602) * 2.6;
+          const zz = z + hash(k, j + 603) * 9;
+          if (dry(x, zz)) trees.add(x, ground(x, zz) + r * 1.3, zz, r, r * 1.1, r, tint(k, j + 604), hash(k, j + 605) * 6);
         }
         // Rock cuttings on the hill side of the line, clear of the train and of the stations.
         const atStation = stationPs.some((sp) => Math.abs(sp - k * T) < g.platformLen / 2 + 40);
         if (hash(k, 610) > 0.35 && !atStation) {
           const r = 2.5 + hash(k, 611) * 4;
-          rocks.add(-6.2 - r, r * 0.5, z, r, r * (1.2 + hash(k, 612)), r * 1.6, ROCK[Math.floor(hash(k, 613) * ROCK.length)], hash(k, 614) * 3);
+          rocks.add(-6.2 - r, ground(-6.2 - r, z) + r * 0.5, z, r, r * (1.2 + hash(k, 612)), r * 1.6, ROCK[Math.floor(hash(k, 613) * ROCK.length)], hash(k, 614) * 3);
         }
-        if (hash(k, 620) > 0.965) falls.add(-34 - hash(k, 621) * 20, 0, z, 2.2, 26 + hash(k, 622) * 22, 0.4, "#e9f2f7");
+        if (hash(k, 620) > 0.965) {
+          // A monsoon waterfall streaming down the hillside.
+          // Turned side-on to the line, the sheet runs from the foot of the slope to a point L metres up the hill.
+          const x = -34 - hash(k, 621) * 20;
+          const L = 14;
+          const y0 = ground(x, z) - 1;
+          const rise = ground(x - L, z) - y0;
+          if (rise > 12) falls.add(x, y0, z, 2.2, Math.hypot(L, rise), 0.4, "#e9f2f7", Math.PI / 2, -Math.atan2(L, rise));
+        }
         continue;
       }
       if (th === "plains" && hash(k, 630) > 0.55) {
@@ -2104,59 +2171,54 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
         const w = 28 + hash(k, 632) * 40;
         const d = 30 + hash(k, 633) * 40;
         const x = side < 0 ? -14 - w / 2 - hash(k, 634) * 40 : right0 + 10 + w / 2 + hash(k, 635) * 40;
-        fields.add(x, -0.06, z, w, 0.12, d, FIELD[Math.floor(hash(k, 636) * FIELD.length)]);
+        if (land.slope(x, pos - z) < 0.05 && dry(x, z)) fields.add(x, ground(x, z) - 0.9, z, w, 1, d, FIELD[Math.floor(hash(k, 636) * FIELD.length)]);
       }
       if (mumbai && km > 33.9 && km < 35.9) {
         // Mangroves along the creek.
-        for (let j = 0; j < 3; j++) trees.add(-7 - j * 6 - hash(k, j) * 5, 0.6, z + hash(k, j + 9) * 6, 2.4 + hash(k, j + 1) * 1.6, 1.4, 2.4, hash(k, j + 3) > 0.5 ? "#2f5d34" : "#3c6e3a");
+        for (let j = 0; j < 3; j++) trees.add(-7 - j * 6 - hash(k, j) * 5, 1.2, z + hash(k, j + 9) * 6, 2.4 + hash(k, j + 1) * 1.6, 1.0, 2.4, tint(k, j + 3), hash(k, j + 5) * 6);
         continue;
       }
       if (hash(k, 400) > (th === "plains" ? 0.6 : 0.45)) continue;
       const side = hash(k, 401) > 0.5 ? 1 : -1;
       const far = th === "plains" ? hash(k, 406) * 50 : 0;
       const x = side < 0 ? -11.5 - far - hash(k, 402) * 5 : right0 + 3 + far + hash(k, 403) * 2;
-      const r = 1.8 + hash(k, 404) * 2.2;
-      trees.add(x, r + 1.6, z, r, r * 1.1, r, ["#3c6e3a", "#4f7d3a", "#2f5d34", "#5b8a3c"][Math.floor(hash(k, 405) * 4)]);
+      const r = 2 + hash(k, 404) * 2.2;
+      if (dry(x, z)) trees.add(x, ground(x, z) + r * 1.3, z, r, r * 1.05, r, tint(k, 405), hash(k, 406) * 6);
     }
-    // Parsik hill to the west, between Kalwa and Diva. The cone's radius is its x/z scale, so the
-    // centre sits at least a radius plus HILL_CLEAR away: the slopes stop behind the building rows
-    // instead of running over the tracks.
-    const HILL_CLEAR = 140;
-    for (let k = Math.floor((pos - 400) / 160); k <= Math.floor((pos + 1800) / 160); k++) {
-      const km = g.kmAt(k * 160);
-      if (themeAt(k * 160) === "konkan") {
-        // The rolling Konkan hills, green over red earth, standing back from the line.
-        for (const side of [-1, 1]) {
-          if (hash(k, 540 + side) > 0.75) continue;
-          const rx = 50 + hash(k, 541 + side) * 50;
-          const h = 25 + hash(k, 543 + side) * 50;
-          const cx = side < 0 ? -(rx + 70 + hash(k, 545) * 60) : right0 + rx + 80 + hash(k, 546) * 60;
-          hills.add(cx, -2, zOf(k * 160) + hash(k, 547) * 60, rx, h, rx * 1.1, hash(k, 548 + side) > 0.5 ? "#4e7a3c" : "#5d8a45");
+    // Forest and groves on the land away from the line, on a world-fixed grid so trees stay put.
+    const CELL = coarse ? 30 : 22;
+    const corridorL = -40;
+    const corridorR = right0 + 40;
+    for (let kp = Math.floor((pos - 150) / CELL); kp <= Math.floor((pos + 1050) / CELL); kp++) {
+      const p = kp * CELL;
+      const th = themeAt(p);
+      const dense = th === "ghat" ? 0.62 : th === "konkan" ? 0.4 : th === "plains" ? 0.07 : th === "town" ? 0.04 : 0;
+      if (!dense || wet(p)) continue;
+      const nearStation = stationPs.some((sp) => Math.abs(sp - p) < g.platformLen / 2 + 120);
+      for (let kx = -26; kx <= 26; kx++) {
+        const x0 = kx * CELL;
+        if (x0 > corridorL - CELL && x0 < corridorR + CELL) continue;
+        if (nearStation && Math.abs(x0) < 160) continue;
+        // Groves: forest comes in patches.
+        const patch = hash(Math.floor(kx / 3), Math.floor(kp / 3) + 911);
+        if (hash(kx, kp + 913) > dense * (0.5 + patch)) continue;
+        const x = x0 + (hash(kx, kp + 915) - 0.5) * CELL * 0.8;
+        const pp = p + (hash(kx, kp + 917) - 0.5) * CELL * 0.8;
+        const z = pos - pp;
+        if (!dry(x, z) || land.slope(x, pp) > 0.9) continue;
+        const y = ground(x, z);
+        if (th === "konkan" && y < GROUND_Y + 6 && hash(kx, kp + 919) > 0.45) {
+          palm(x, y - 0.2, z, 9 + hash(kx, kp + 921) * 8, 3.6 + hash(kx, kp + 923) * 1.2, hash(kx, kp + 925) * 6, kx * 131 + kp);
+          continue;
         }
-        continue;
+        const r = 3 + hash(kx, kp + 927) * 3;
+        forest.add(x, y + r * 1.25, z, r, r * (1 + hash(kx, kp + 929) * 0.3), r, tint(kx, kp + 931), hash(kx, kp + 933) * 6);
       }
-      if (themeAt(k * 160) === "ghat") {
-        // The Sahyadri: steep hills rising beside the line, the valley falling away on the other side.
-        for (const side of [-1, 1]) {
-          // Leave the view of the falls open.
-          if (side < 0 && wet(k * 160)) continue;
-          const rx = (side < 0 ? 45 : 70) + hash(k, 520 + side) * 40;
-          const h = (side < 0 ? 90 : 55) + hash(k, 522 + side) * 70;
-          const cx = side < 0 ? -(rx + 34 + hash(k, 524) * 30) : right0 + rx + 60 + hash(k, 525) * 60;
-          hills.add(cx, -2, zOf(k * 160) + hash(k, 526) * 60, rx, h, rx * 1.2, hash(k, 527 + side) > 0.5 ? "#4f6b3a" : "#5e7a44");
-        }
-        continue;
-      }
-      if (!mumbai || km < 36.5 || km > 44) continue;
-      const rx = 60 + hash(k, 502) * 50;
-      const rz = 70 + hash(k, 504) * 50;
-      const cx = -(HILL_CLEAR + rx + hash(k, 501) * 80);
-      hills.add(cx, -2, zOf(k * 160), rx, 40 + hash(k, 500) * 60, rz, hash(k, 503) > 0.5 ? "#5f7a45" : "#6e7f4e");
     }
     trees.end();
+    forest.end();
     palmTrunks.end();
     palmCrowns.end();
-    hills.end();
     fields.end();
     rocks.end();
     falls.end();
@@ -2317,7 +2379,7 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
       });
       br.end.position.z = -len;
       br.river.position.z = -len / 2;
-      br.river.scale.y = len + 30;
+      br.river.scale.y = len + 440;
     });
     const fz = g.routeDef.falls === undefined ? null : zOf(g.line.posOfKm(g.routeDef.falls));
     bigFalls.visible = fz !== null && fz < 900 && fz > -2600;
@@ -2412,8 +2474,13 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
       // The driver's seat: in the EMU's cab, the electric's cab behind its nose, or the diesel's cab behind the short hood.
       const eye = g.emu ? { y: BODY_Y0 + 1.9, z: 2.1 } : EYE[cabOf(g)];
       const cabSet = g.emu ? emuCab : locoCabs[cabOf(g)];
-      // Ground colour by the country you are in.
-      (ground.material as THREE.MeshStandardMaterial).color.set(theme === "ghat" ? "#b9d7a6" : theme === "plains" ? "#e4e8c6" : theme === "konkan" ? "#f4c4a0" : "#ffffff");
+      // Light bounced off the ground takes its colour: red laterite in the Konkan, green in the ghats.
+      hemi.groundColor.set(evening ? "#3a3040" : theme === "konkan" ? "#8a5a40" : theme === "ghat" ? "#5f6a45" : theme === "plains" ? "#8f8762" : "#7d7262");
+      windTime.value = clock;
+      if (waterMat.normalMap) {
+        waterMat.normalMap.offset.x = (clock * 0.004) % 1;
+        waterMat.normalMap.offset.y = (clock * 0.011) % 1;
+      }
       if (bigFalls.visible) fallsTex.offset.y = (fallsTex.offset.y + dt * 0.55) % 1;
       // Tunnels: dark inside, the headlight on.
       const inside = g.inTunnel(g.pos - 2);
@@ -2431,7 +2498,6 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
       ballastTex.offset.y = (g.pos / SLEEPER_TILE) % 1;
       // The sleepers slide with the train, one spacing at a time.
       for (const sg of sleeperGroups) sg.position.z = ((g.pos % SLEEPER) + SLEEPER) % SLEEPER;
-      groundTex.offset.y = ((g.pos * GROUND_REP) / GROUND) % 1;
 
       // Real curves (routes with track geometry): set the bend for this spot, and teach new materials to bend.
       bender.update(g);

@@ -3,6 +3,32 @@ import { useSyncExternalStore } from "react";
 import { cloudGet, cloudSet, onSaveLoaded, usesCloudSave } from "@/platform/host";
 
 /**
+ * Saves from when this game was Rail Yatra inside Barricade Arcade. Both ran at the same address in development
+ * (localhost), so the old progress is in this browser: copy it to this game's names once, leaving the old saves alone.
+ */
+const OLD_PREFIX = "barricade-run:";
+const PREFIX = "indian-train-yatra:";
+const CARRIED = ["player", "avatar", "muted", "local-best"];
+if (typeof window !== "undefined") {
+  try {
+    const ls = window.localStorage;
+    if (ls.getItem(PREFIX + "migrated") === null) {
+      for (let i = 0; i < ls.length; i++) {
+        const key = ls.key(i);
+        if (!key?.startsWith(OLD_PREFIX)) continue;
+        const name = key.slice(OLD_PREFIX.length);
+        if (!name.startsWith("yatra-") && !CARRIED.includes(name)) continue;
+        const value = ls.getItem(key);
+        if (value !== null && ls.getItem(PREFIX + name) === null) ls.setItem(PREFIX + name, value);
+      }
+      ls.setItem(PREFIX + "migrated", "1");
+    }
+  } catch {
+    // Storage blocked (private mode): nothing to carry over.
+  }
+}
+
+/**
  * A number that components can subscribe to. Kept in localStorage on the website and in the
  * YouTube Playables save inside YouTube. Server render sees `fallback`.
  */
