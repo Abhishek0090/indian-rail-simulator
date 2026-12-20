@@ -1,0 +1,67 @@
+// Indian Rail Simulator service worker: caches the game so it installs and plays offline.
+const CACHE = "indian-train-yatra-v2";
+const CORE = ["/", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png", "/previews/local.jpg"];
+/** The 3D models: cached at install so the trains look right offline. */
+const MODELS = ["wag9", "lhb", "dd", "building1", "building2", "building3", "building4", "person"].map((m) => `/models/${m}.glb`);
+
+/** The page, the app files and the models. */
+async function precache() {
+  const cache = await caches.open(CACHE);
+  await cache.addAll(CORE);
+  await Promise.all(MODELS.map((u) => cache.add(u).catch(() => {})));
+}
+
+self.addEventListener("install", (event) => {
+  event.waitUntil(precache().then(() => self.skipWaiting()));
+});
+
+self.addEventListener("activate", (event) => {
+  event.waitUntil(
+    caches
+      .keys()
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then(() => self.clients.claim()),
+  );
+});
+
+// The page sends the files it loaded before this worker was in control.
+self.addEventListener("message", (event) => {
+  if (event.data?.type !== "cache" || !Array.isArray(event.data.urls)) return;
+  event.waitUntil(caches.open(CACHE).then((cache) => Promise.all(event.data.urls.map((u) => cache.add(u).catch(() => {})))));
+});
+
+self.addEventListener("fetch", (event) => {
+  const { request } = event;
+  const url = new URL(request.url);
+  if (request.method !== "GET" || url.origin !== self.location.origin) return;
+
+  // Pages: network first so updates show up, cached copy when offline.
+  if (request.mode === "navigate") {
+    event.respondWith(
+      fetch(request)
+        .then((res) => {
+          const copy = res.clone();
+          caches.open(CACHE).then((cache) => cache.put(request, copy));
+          return res;
+        })
+        .catch(() => caches.match(request).then((hit) => hit || caches.match("/"))),
+    );
+    return;
+  }
+
+  // Everything else (hashed /_next/static files, icons): cache first, refresh in the background.
+  event.respondWith(
+    caches.match(request).then((hit) => {
+      const network = fetch(request)
+        .then((res) => {
+          if (res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE).then((cache) => cache.put(request, copy));
+          }
+          return res;
+        })
+        .catch(() => hit);
+      return hit || network;
+    }),
+  );
+});

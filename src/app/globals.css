@@ -1,0 +1,3748 @@
+:root {
+  --bg: #140c29;
+  --ink: #fff8ee;
+  --muted: #d3c6e6;
+  --accent: #ffcc00;
+  --game: var(--accent);
+  --danger: #ff2d55;
+  --blue: #2d7dff;
+  --panel: rgba(18, 10, 34, 0.84);
+  --glass: rgba(12, 8, 24, 0.55);
+  --line: rgba(255, 255, 255, 0.14);
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+a {
+  color: inherit;
+}
+
+button:focus-visible,
+a:focus-visible {
+  outline: 3px solid var(--game);
+  outline-offset: 3px;
+}
+
+.game {
+  position: fixed;
+  inset: 0;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.game-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* ---- HUD ---------------------------------------------------------------- */
+
+.hud {
+  position: absolute;
+  top: calc(var(--safe-top) + 12px);
+  left: calc(var(--safe-left) + 12px);
+  right: calc(var(--safe-right) + 12px);
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  pointer-events: none;
+}
+
+.hud-card {
+  background: var(--glass);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+.hud-score-card {
+  display: flex;
+  flex-direction: column;
+  padding: 8px 14px 10px;
+  min-width: 132px;
+}
+
+.hud-label {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--game);
+}
+
+.hud-score {
+  font-size: clamp(26px, 5.5vmin, 40px);
+  font-weight: 900;
+  line-height: 1.05;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
+}
+
+.hud-sub {
+  display: flex;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.hud-chip {
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  font-size: 13px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.hud-chip:first-child {
+  color: #ffd447;
+}
+
+.coin-icon {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 40% 35%, #fff2a8, #ffd447 40%, #d98e04);
+  box-shadow: inset 0 0 0 2px rgba(160, 90, 0, 0.45);
+  vertical-align: middle;
+}
+
+.hud-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.hud-lives {
+  display: flex;
+  gap: 2px;
+  padding: 6px 10px;
+  font-size: 22px;
+  line-height: 1;
+}
+
+.life {
+  color: rgba(255, 255, 255, 0.2);
+}
+
+.life.on {
+  color: var(--danger);
+  text-shadow: 0 0 10px rgba(255, 45, 85, 0.7);
+}
+
+.icon-btn {
+  pointer-events: auto;
+  width: 46px;
+  height: 46px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--glass);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  display: grid;
+  place-items: center;
+}
+
+.pause-icon {
+  width: 14px;
+  height: 16px;
+  border-left: 5px solid currentColor;
+  border-right: 5px solid currentColor;
+}
+
+.chase-banner {
+  position: absolute;
+  top: calc(var(--safe-top) + 96px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 7px 16px;
+  border-radius: 999px;
+  font-weight: 900;
+  font-size: 13px;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+  background: var(--danger);
+  box-shadow: 0 6px 20px rgba(255, 45, 85, 0.45);
+  animation: siren 0.5s steps(1) infinite;
+  pointer-events: none;
+}
+
+@keyframes siren {
+  50% {
+    background: var(--blue);
+    box-shadow: 0 6px 20px rgba(45, 125, 255, 0.45);
+  }
+}
+
+/* Nitro meter (Barricade Drive). */
+.meter {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--safe-bottom) + 16px);
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: var(--glass);
+  border: 1px solid var(--line);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  pointer-events: none;
+}
+
+.meter-label {
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.2em;
+  color: var(--game);
+}
+
+.meter-cells {
+  display: flex;
+  gap: 4px;
+}
+
+.meter-cell {
+  width: 38px;
+  height: 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.meter-cell span {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #6fd3ff, var(--game));
+  transform-origin: left;
+}
+
+.meter.active {
+  box-shadow: 0 0 24px rgba(58, 176, 255, 0.6);
+  border-color: rgba(111, 211, 255, 0.6);
+}
+
+/* First-run gesture hint on touch screens. */
+.swipe-hint {
+  position: absolute;
+  left: 50%;
+  top: 56%;
+  transform: translate(-50%, -50%);
+  padding: 16px 20px;
+  border-radius: 20px;
+  background: rgba(12, 8, 24, 0.7);
+  border: 1px solid var(--line);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  text-align: center;
+  pointer-events: none;
+  animation: fade-out 4s ease forwards;
+}
+
+.swipe-hint p {
+  margin: 8px 0 6px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  color: var(--game);
+}
+
+.swipe-hint ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  color: var(--muted);
+  display: grid;
+  gap: 2px;
+}
+
+.swipe-hint b {
+  color: var(--ink);
+}
+
+.swipe-hand {
+  width: 28px;
+  height: 28px;
+  margin: 0 auto;
+  border-radius: 50%;
+  background: var(--ink);
+  box-shadow: 0 0 0 6px rgba(255, 255, 255, 0.18);
+  animation: swipe 1.2s ease-in-out infinite;
+}
+
+@keyframes swipe {
+  0%,
+  100% {
+    transform: translateX(-36px);
+    opacity: 0.4;
+  }
+  50% {
+    transform: translateX(36px);
+    opacity: 1;
+  }
+}
+
+@keyframes fade-out {
+  80% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* ---- overlays ----------------------------------------------------------- */
+
+.overlay {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: calc(var(--safe-top) + 16px) calc(var(--safe-right) + 16px) calc(var(--safe-bottom) + 16px)
+    calc(var(--safe-left) + 16px);
+  background: radial-gradient(ellipse at center, rgba(10, 6, 20, 0.35), rgba(10, 6, 20, 0.78));
+  overflow-y: auto;
+  touch-action: pan-y;
+}
+
+.home {
+  background: linear-gradient(180deg, rgba(10, 6, 20, 0.1), rgba(10, 6, 20, 0.72));
+  padding-top: calc(var(--safe-top) + 64px);
+}
+
+.back-link {
+  position: absolute;
+  top: calc(var(--safe-top) + 14px);
+  left: calc(var(--safe-left) + 14px);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 16px 9px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--glass);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  font-weight: 800;
+  text-decoration: none;
+}
+
+.back-link span {
+  font-size: 20px;
+  line-height: 0.8;
+  color: var(--game);
+}
+
+.panel {
+  position: relative;
+  width: min(580px, 100%);
+  padding: clamp(18px, 4vmin, 32px);
+  border-radius: 28px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  box-shadow:
+    0 24px 70px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.panel::before {
+  content: "";
+  position: absolute;
+  inset: 0 18% auto;
+  height: 3px;
+  border-radius: 0 0 6px 6px;
+  background: linear-gradient(90deg, transparent, var(--game), transparent);
+}
+
+.panel.small {
+  width: min(410px, 100%);
+}
+
+.eyebrow {
+  margin: 0;
+  color: var(--game);
+  font-weight: 800;
+  letter-spacing: 0.25em;
+  text-transform: uppercase;
+  font-size: 12px;
+}
+
+.title {
+  margin: 0;
+  font-size: clamp(38px, 10vmin, 72px);
+  font-weight: 900;
+  line-height: 0.95;
+  letter-spacing: -0.02em;
+  font-style: italic;
+  text-shadow: 4px 4px 0 var(--danger), 8px 8px 0 rgba(45, 125, 255, 0.8);
+}
+
+.title span {
+  display: block;
+  margin-top: 0.1em;
+  color: var(--game);
+}
+
+.tagline,
+.reason {
+  margin: 0;
+  color: var(--muted);
+  max-width: 44ch;
+  line-height: 1.45;
+}
+
+.play-btn {
+  min-width: 220px;
+  padding: 16px 28px;
+  border: none;
+  border-radius: 999px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--game) 55%, white), var(--game) 60%, color-mix(in srgb, var(--game) 80%, black));
+  color: #160d2c;
+  font-size: 22px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  box-shadow:
+    0 6px 0 color-mix(in srgb, var(--game) 55%, black),
+    0 14px 28px rgba(0, 0, 0, 0.4);
+  animation: pulse 1.6s ease-in-out infinite;
+}
+
+.play-btn:active {
+  transform: translateY(4px);
+  box-shadow: 0 2px 0 color-mix(in srgb, var(--game) 55%, black);
+}
+
+.play-btn small {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.lifeline-btn {
+  background: linear-gradient(180deg, #ff7a93, var(--danger) 60%, #c2002f);
+  color: #fff;
+  box-shadow:
+    0 6px 0 #8a0021,
+    0 12px 24px rgba(0, 0, 0, 0.4);
+}
+
+@keyframes pulse {
+  50% {
+    scale: 1.04;
+  }
+}
+
+.ghost-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 18px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  background: rgba(255, 255, 255, 0.06);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.ghost-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.home-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+
+.best {
+  margin: 0;
+  font-weight: 800;
+  color: var(--game);
+}
+
+.new-best {
+  margin: 0;
+  font-weight: 900;
+  color: var(--accent);
+  animation: pulse 0.8s ease-in-out infinite;
+}
+
+.notes {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 4px;
+  font-size: 14px;
+  color: #ffd9a8;
+}
+
+.notes li:first-child {
+  color: #ff9aae;
+}
+
+.ios-hint {
+  margin: 0;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.credit {
+  margin: 0;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  color: rgba(211, 198, 230, 0.75);
+}
+
+.credit b {
+  color: var(--ink);
+}
+
+.controls-help {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  text-align: left;
+  font-size: 14px;
+}
+
+.controls-help > div {
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.controls-help h2 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--game);
+}
+
+.controls-help ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 6px;
+  color: var(--muted);
+}
+
+.controls-help li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.controls-help b {
+  color: var(--ink);
+}
+
+.keys {
+  display: inline-flex;
+  gap: 3px;
+}
+
+/* Show the controls for the device in use first. */
+@media (pointer: coarse) {
+  .help-touch {
+    order: -1;
+  }
+}
+
+@media (max-width: 460px) {
+  .controls-help {
+    grid-template-columns: 1fr;
+  }
+}
+
+kbd {
+  display: inline-block;
+  min-width: 24px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-bottom-width: 3px;
+  background: rgba(255, 255, 255, 0.08);
+  font: 700 12px system-ui, sans-serif;
+  text-align: center;
+  color: var(--ink);
+}
+
+.headline {
+  margin: 0;
+  font-size: clamp(36px, 9vmin, 56px);
+  font-weight: 900;
+  font-style: italic;
+}
+
+.busted {
+  color: var(--danger);
+  text-shadow: 3px 3px 0 var(--blue);
+}
+
+.final-score {
+  margin: 0;
+  font-size: clamp(44px, 12vmin, 72px);
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+}
+
+.stats {
+  display: flex;
+  gap: 28px;
+  margin: 0;
+}
+
+.stats dt {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+}
+
+.stats dd {
+  margin: 0;
+  font-weight: 800;
+  font-size: 20px;
+}
+
+@media (max-height: 560px) {
+  .controls-help,
+  .tagline,
+  .notes {
+    display: none;
+  }
+
+  .panel {
+    gap: 8px;
+  }
+
+  .home {
+    padding-top: calc(var(--safe-top) + 16px);
+  }
+
+  .chase-banner {
+    top: calc(var(--safe-top) + 14px);
+  }
+}
+
+/* ---- hub ------------------------------------------------------------------- */
+
+.hub {
+  position: fixed;
+  inset: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-top: var(--safe-top);
+  background:
+    radial-gradient(1100px 620px at 12% -12%, rgba(255, 45, 85, 0.22), transparent 62%),
+    radial-gradient(1000px 600px at 92% -6%, rgba(45, 125, 255, 0.24), transparent 62%),
+    radial-gradient(900px 700px at 50% 115%, rgba(255, 204, 0, 0.1), transparent 60%),
+    linear-gradient(180deg, #170e2e, #0b0719 72%);
+}
+
+/* Top bar: the arcade's name, sound and install. */
+.hub-nav {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  /* Full width; the contents line up with the 1180 px column below. */
+  padding: 14px max(calc(var(--safe-right) + 20px), calc((100% - 1140px) / 2)) 14px max(calc(var(--safe-left) + 20px), calc((100% - 1140px) / 2));
+  background: linear-gradient(180deg, rgba(14, 8, 30, 0.95) 60%, rgba(14, 8, 30, 0));
+}
+
+.hub-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 900;
+  font-size: 15px;
+  letter-spacing: 0.04em;
+}
+
+.hub-logo {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, var(--danger), var(--accent));
+  color: #160d2c;
+  font-style: italic;
+  font-size: 18px;
+}
+
+.hub-nav-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.nav-btn {
+  min-width: 40px;
+  height: 40px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.06);
+  font-weight: 800;
+  font-size: 14px;
+}
+
+.nav-btn:hover,
+.nav-btn:focus-visible {
+  border-color: rgba(255, 255, 255, 0.4);
+}
+
+.hub-header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: clamp(18px, 5vh, 48px) 20px clamp(20px, 4vh, 36px);
+  text-align: center;
+}
+
+.hub-title {
+  margin: 0;
+  font-size: clamp(42px, 9vw, 96px);
+  font-weight: 900;
+  font-style: italic;
+  line-height: 0.95;
+  letter-spacing: -0.03em;
+  text-shadow: 3px 3px 0 var(--danger), 7px 7px 0 rgba(45, 125, 255, 0.8);
+}
+
+.hub-title span {
+  color: var(--accent);
+}
+
+.hub-sub {
+  margin: 0;
+  max-width: 56ch;
+  color: var(--muted);
+  font-size: clamp(15px, 2vw, 18px);
+  line-height: 1.5;
+}
+
+.hub-facts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hub-facts li {
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.04);
+  font-size: 12.5px;
+  font-weight: 800;
+  color: rgba(255, 248, 238, 0.85);
+}
+
+.hub-section {
+  width: min(1180px, 100%);
+  margin: 0 auto;
+  padding: 0 calc(var(--safe-right) + 20px) 28px calc(var(--safe-left) + 20px);
+}
+
+.section-title {
+  margin: 4px 0 14px;
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: rgba(255, 248, 238, 0.7);
+}
+
+/* Featured game: a wide card, picture on the left. */
+.feature-card {
+  --game: var(--accent);
+  display: grid;
+  grid-template-columns: 1.35fr 1fr;
+  border-radius: 28px;
+  overflow: hidden;
+  text-decoration: none;
+  background:
+    radial-gradient(600px 300px at 100% 0%, color-mix(in srgb, var(--game) 22%, transparent), transparent 70%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.02));
+  border: 1px solid var(--line);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.4);
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.feature-media {
+  position: relative;
+  min-height: 260px;
+  background: #1a1033;
+}
+
+.feature-media img {
+  position: absolute;
+  inset: 0;
+}
+
+.feature-media::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent 60%, rgba(13, 8, 32, 0.55));
+}
+
+.feature-body {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 12px;
+  padding: clamp(20px, 3vw, 36px);
+}
+
+.feature-tag {
+  align-self: flex-start;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--game) 20%, transparent);
+  border: 1px solid color-mix(in srgb, var(--game) 60%, transparent);
+  color: var(--game);
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.feature-title {
+  margin: 0;
+  font-size: clamp(30px, 4vw, 44px);
+  font-weight: 900;
+  font-style: italic;
+  line-height: 1;
+  letter-spacing: -0.02em;
+}
+
+.feature-title span {
+  color: var(--game);
+}
+
+.feature-text {
+  margin: 0;
+  color: var(--muted);
+  font-size: 15.5px;
+  line-height: 1.55;
+}
+
+.game-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 20px;
+}
+
+.game-card {
+  --game: var(--accent);
+  display: flex;
+  flex-direction: column;
+  border-radius: 24px;
+  overflow: hidden;
+  text-decoration: none;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.02));
+  border: 1px solid var(--line);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.35);
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+/* Hover and focus: the card's colour on the border and a soft glow. No movement (it made the hub lag). */
+.game-card:hover,
+.game-card:focus-visible,
+.feature-card:hover,
+.feature-card:focus-visible {
+  border-color: var(--game);
+  box-shadow:
+    0 14px 34px rgba(0, 0, 0, 0.45),
+    0 0 0 1px var(--game),
+    0 0 28px color-mix(in srgb, var(--game) 30%, transparent);
+  outline: none;
+}
+
+.card-media {
+  position: relative;
+  aspect-ratio: 16 / 10;
+  background: #1a1033;
+}
+
+.card-media::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, transparent 58%, rgba(13, 8, 32, 0.85));
+}
+
+.card-num {
+  position: absolute;
+  right: 14px;
+  bottom: 6px;
+  z-index: 1;
+  font-size: 34px;
+  font-weight: 900;
+  font-style: italic;
+  color: transparent;
+  -webkit-text-stroke: 1.5px var(--game);
+  opacity: 0.9;
+}
+
+.card-genre {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 1;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(10, 6, 22, 0.72);
+  border: 1px solid color-mix(in srgb, var(--game) 70%, transparent);
+  color: var(--game);
+  font-size: 10.5px;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px 18px 18px;
+  flex: 1;
+}
+
+.card-title {
+  margin: 0;
+  font-size: 23px;
+  font-weight: 900;
+  font-style: italic;
+  letter-spacing: -0.01em;
+}
+
+.card-title span {
+  color: var(--game);
+}
+
+.card-blurb {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14.5px;
+  line-height: 1.45;
+  flex: 1;
+}
+
+.card-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.card-best {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: rgba(211, 198, 230, 0.75);
+}
+
+.card-play {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 16px;
+  border-radius: 999px;
+  background: var(--game);
+  color: #160d2c;
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  box-shadow: 0 4px 0 color-mix(in srgb, var(--game) 55%, black);
+  white-space: nowrap;
+}
+
+.card-play.big {
+  padding: 12px 22px;
+  font-size: 15px;
+}
+
+.card-still {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.hub-footer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 20px calc(var(--safe-bottom) + 32px);
+  text-align: center;
+}
+
+.hub-fine {
+  margin: 0;
+  font-size: 12px;
+  color: rgba(211, 198, 230, 0.6);
+}
+
+@media (max-width: 980px) {
+  .game-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (max-width: 720px) {
+  .feature-card {
+    grid-template-columns: 1fr;
+  }
+
+  .feature-media {
+    min-height: 0;
+    aspect-ratio: 16 / 10;
+  }
+
+  .feature-media::after {
+    background: linear-gradient(180deg, transparent 60%, rgba(13, 8, 32, 0.7));
+  }
+}
+
+@media (max-width: 600px) {
+  .game-grid {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+
+  .hub-section {
+    padding-left: calc(var(--safe-left) + 14px);
+    padding-right: calc(var(--safe-right) + 14px);
+  }
+
+  .hub-nav {
+    padding-left: calc(var(--safe-left) + 14px);
+    padding-right: calc(var(--safe-right) + 14px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .game-card,
+  .feature-card {
+    transition: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .play-btn,
+  .new-best,
+  .chase-banner,
+  .swipe-hand {
+    animation: none;
+  }
+}
+
+/* ---- stick games ------------------------------------------------------------ */
+
+/* Floating joystick: appears under the thumb while dragging. */
+.stick {
+  position: absolute;
+  display: none;
+  width: 112px;
+  height: 112px;
+  margin: -56px 0 0 -56px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  background: rgba(10, 6, 20, 0.25);
+  pointer-events: none;
+}
+
+.stick span {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 46px;
+  height: 46px;
+  margin: -23px 0 0 -23px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.85);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+}
+
+/* First-person games: shown while the mouse is not captured. */
+.aim-hint {
+  position: absolute;
+  left: 50%;
+  top: 58%;
+  transform: translateX(-50%);
+  padding: 8px 16px;
+  border-radius: 999px;
+  background: rgba(10, 6, 20, 0.6);
+  color: #fff;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  pointer-events: none;
+}
+
+@media (pointer: coarse) {
+  .aim-hint {
+    display: none;
+  }
+}
+
+/* ---- fighting games (Dangal Showdown) -------------------------------------- */
+
+.hud-minimal .hud-score-card,
+.hud-minimal .hud-lives {
+  display: none;
+}
+
+.hud-minimal {
+  justify-content: flex-end;
+}
+
+/* Action buttons: only on touch screens; keyboards use J K L I. */
+.action-pad {
+  position: absolute;
+  right: calc(var(--safe-right) + 14px);
+  bottom: calc(var(--safe-bottom) + 18px);
+  display: none;
+  grid-template-columns: repeat(2, 68px);
+  grid-template-rows: repeat(2, 68px);
+  gap: 10px;
+}
+
+@media (pointer: coarse) {
+  .action-pad {
+    display: grid;
+  }
+}
+
+.act-btn {
+  touch-action: none;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.45);
+  background: rgba(12, 8, 24, 0.55);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  color: #fff;
+}
+
+.act-btn:active {
+  transform: scale(0.92);
+  background: color-mix(in srgb, var(--game) 60%, transparent);
+}
+
+.act-special {
+  border-color: var(--game);
+  color: var(--game);
+}
+
+
+/* "or press Enter" under the PLAY button: keyboard devices only. */
+.key-hint {
+  margin: 6px 0 0;
+  font-size: 12px;
+  opacity: 0.7;
+}
+
+@media (pointer: coarse) {
+  .key-hint {
+    display: none;
+  }
+}
+
+/* Driving sims: steering arrows bottom left, CAM / HORN above the BRAKE and GAS pedals bottom right. */
+.action-pad.pad-drive {
+  left: calc(var(--safe-left) + 14px);
+  grid-template-columns: 76px 76px 1fr 70px 70px;
+  grid-template-rows: 46px 100px;
+  pointer-events: none;
+}
+
+.pad-drive .act-btn {
+  pointer-events: auto;
+}
+
+.pad-drive .act-left,
+.pad-drive .act-right {
+  grid-row: 2;
+  font-size: 26px;
+}
+
+.pad-drive .act-left {
+  grid-column: 1;
+}
+
+.pad-drive .act-right {
+  grid-column: 2;
+}
+
+.pad-drive .act-special,
+.pad-drive .act-grab {
+  grid-row: 1;
+  border-radius: 999px;
+  font-size: 11px;
+}
+
+.pad-drive .act-special {
+  grid-column: 4;
+}
+
+.pad-drive .act-grab {
+  grid-column: 5;
+}
+
+.pad-drive .act-down,
+.pad-drive .act-up {
+  grid-row: 2;
+  border-radius: 14px;
+}
+
+.pad-drive .act-down {
+  grid-column: 4;
+}
+
+.pad-drive .act-up {
+  grid-column: 5;
+  border-color: #3fd17a;
+  color: #3fd17a;
+}
+
+/* Title-screen choices (mode, car). */
+.setup-row {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 0 0;
+}
+
+.setup-label {
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--game);
+}
+
+.setup-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+
+.setup-chip {
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff;
+  font-weight: 800;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.setup-chip.on {
+  border-color: var(--game);
+  background: color-mix(in srgb, var(--game) 35%, transparent);
+}
+
+.setup-note {
+  margin: 0;
+  font-size: 12px;
+  opacity: 0.75;
+}
+
+.pad-drive .act-kick {
+  grid-row: 1;
+  grid-column: 1;
+  border-radius: 999px;
+  font-size: 11px;
+}
+
+/* A game's own shop screen (Station Chaiwala's upgrades). */
+.game-menu .panel {
+  max-width: 620px;
+}
+
+.menu-items {
+  list-style: none;
+  margin: 10px 0 14px;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+  max-height: min(56vh, 520px);
+  overflow-y: auto;
+  text-align: left;
+}
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.menu-item.owned {
+  opacity: 0.6;
+}
+
+.menu-item.poor .ghost-btn {
+  opacity: 0.5;
+}
+
+.menu-text {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.menu-text small {
+  opacity: 0.75;
+}
+
+.menu-text kbd {
+  font-size: 11px;
+}
+
+.menu-level {
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--game);
+}
+
+/* ---- City Rush garage (title screen) ------------------------------------------------------ */
+
+/* The title panel widens for the garage. */
+.panel.wide {
+  width: min(960px, 100%);
+}
+
+.panel.wide .help-keys ul.two-col {
+  grid-template-columns: 1fr 1fr;
+}
+
+.garage {
+  width: 100%;
+  min-width: 0;
+  margin: 6px 0 4px;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  /* The car strip scrolls inside on phones; it must not widen the title panel or the page. */
+  contain: inline-size;
+}
+
+.gx-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.gx-seg {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.gx-seg button {
+  padding: 7px 16px;
+  border: none;
+  border-radius: 999px;
+  background: none;
+  color: rgba(255, 255, 255, 0.7);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 900;
+  cursor: pointer;
+}
+
+.gx-seg button.on {
+  background: var(--game);
+  color: #0b1020;
+}
+
+.garage-coins {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(255, 204, 0, 0.14);
+  border: 1px solid rgba(255, 204, 0, 0.5);
+  color: #ffd447;
+  font-weight: 900;
+  font-size: 16px;
+}
+
+.gx-h {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 6px 0 0;
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--game);
+}
+
+.gx-h > span {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--game);
+  color: #0b1020;
+  font-size: 11px;
+  letter-spacing: 0;
+}
+
+.gx-h small {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--muted);
+}
+
+/* Missions: four picture cards with the text over the picture. */
+.gx-missions {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+}
+
+.gx-mission {
+  position: relative;
+  display: block;
+  padding: 0;
+  aspect-ratio: 4 / 3;
+  border-radius: 16px;
+  overflow: hidden;
+  border: 2px solid rgba(255, 255, 255, 0.12);
+  background: #1a1033;
+  color: #fff;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.gx-mission img,
+.gx-car img,
+.gx-hero img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.gx-mission-text {
+  position: absolute;
+  inset: auto 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 26px 10px 9px;
+  background: linear-gradient(180deg, transparent, rgba(8, 6, 18, 0.88) 45%);
+}
+
+.gx-mission em {
+  font-style: normal;
+  font-size: 9.5px;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--game);
+}
+
+.gx-mission b {
+  font-size: 17px;
+  font-weight: 900;
+  font-style: italic;
+  line-height: 1.1;
+}
+
+.gx-mission small {
+  font-size: 11px;
+  line-height: 1.3;
+  color: rgba(255, 255, 255, 0.75);
+}
+
+.gx-mission:not(.on) img {
+  filter: saturate(0.6) brightness(0.8);
+}
+
+.gx-mission.on {
+  border-color: var(--game);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--game) 30%, transparent);
+}
+
+.gx-mission.on::after {
+  content: "✔";
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--game);
+  color: #0b1020;
+  font-size: 13px;
+  font-weight: 900;
+}
+
+/* Phones show the picked mission's description under the grid instead of on the cards. */
+.gx-mission-desc {
+  display: none;
+  margin: -4px 2px 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+/* Showroom: the big picture and its figures. */
+.gx-show {
+  display: grid;
+  grid-template-columns: 1.25fr 1fr;
+  gap: 16px;
+  padding: 12px;
+  border-radius: 20px;
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.02));
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.gx-hero {
+  position: relative;
+  margin: 0;
+  aspect-ratio: 16 / 10;
+  border-radius: 14px;
+  overflow: hidden;
+  background: #1a1033;
+}
+
+.gx-hero figcaption {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(8, 6, 18, 0.75);
+  font-size: 12px;
+  font-weight: 900;
+}
+
+.gx-show.locked .gx-hero img {
+  filter: grayscale(0.6) brightness(0.8);
+}
+
+.gx-spec {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.gx-name {
+  font-size: 24px;
+  font-weight: 900;
+  font-style: italic;
+  line-height: 1.1;
+}
+
+.gx-spec p {
+  margin: 0 0 4px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.gx-stat {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  row-gap: 4px;
+  font-size: 12px;
+}
+
+.gx-stat-label {
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.65);
+}
+
+.gx-stat b {
+  font-weight: 900;
+}
+
+.gx-bar {
+  grid-column: 1 / -1;
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.gx-bar span {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--game) 60%, #fff), var(--game));
+  transform-origin: left;
+}
+
+.gx-act {
+  margin-top: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 11px 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 900;
+  cursor: pointer;
+}
+
+.gx-act:disabled {
+  cursor: default;
+  opacity: 0.65;
+}
+
+.gx-act.on {
+  opacity: 1;
+  border-color: var(--game);
+  color: var(--game);
+  background: color-mix(in srgb, var(--game) 14%, transparent);
+}
+
+.gx-act.buy {
+  border-color: #ffd447;
+  background: linear-gradient(180deg, #ffe27a, #f4b400);
+  color: #2b1d00;
+}
+
+/* All the cars: a grid of five on PC, a strip that scrolls sideways on phones. */
+.gx-cars {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 8px;
+}
+
+.gx-car {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 5px 5px 7px;
+  border-radius: 14px;
+  border: 2px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  color: #fff;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.gx-car img {
+  height: auto;
+  aspect-ratio: 16 / 10;
+  border-radius: 9px;
+  background: #1a1033;
+}
+
+.gx-car b {
+  font-size: 12.5px;
+  font-weight: 900;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gx-car small {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 800;
+  color: rgba(255, 255, 255, 0.6);
+}
+
+.gx-car.locked img {
+  filter: grayscale(0.8) brightness(0.65);
+}
+
+.gx-car.locked small {
+  color: #ffd447;
+}
+
+.gx-car.on {
+  border-color: var(--game);
+  background: color-mix(in srgb, var(--game) 18%, transparent);
+}
+
+.gx-car .coin-icon,
+.gx-act .coin-icon {
+  width: 12px;
+  height: 12px;
+}
+
+@media (hover: hover) {
+  .gx-mission:hover,
+  .gx-car:hover {
+    border-color: rgba(255, 255, 255, 0.35);
+  }
+
+  .gx-mission.on:hover,
+  .gx-car.on:hover {
+    border-color: var(--game);
+  }
+}
+
+@media (max-width: 760px) {
+  .gx-missions {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px;
+  }
+
+  .gx-mission {
+    aspect-ratio: 16 / 10;
+  }
+
+  .gx-mission small {
+    display: none;
+  }
+
+  .gx-mission-desc {
+    display: block;
+  }
+
+  .gx-show {
+    grid-template-columns: 1fr;
+    gap: 10px;
+    padding: 8px;
+  }
+
+  .gx-cars {
+    display: flex;
+    overflow-x: auto;
+    padding-bottom: 6px;
+    scroll-snap-type: x proximity;
+    scrollbar-width: none;
+    touch-action: pan-x;
+  }
+
+  .gx-car {
+    flex: 0 0 118px;
+    scroll-snap-align: start;
+  }
+
+  .gx-h small {
+    margin-left: 0;
+    flex-basis: 100%;
+  }
+
+  .panel.wide .help-keys ul {
+    grid-template-columns: 1fr;
+  }
+}
+
+.result-extra {
+  margin: 2px 0 0;
+  color: #ffd447;
+  font-weight: 900;
+}
+
+/* ---- dashboard switches (indicators, hazard, lights, mirrors) while playing ---------------- */
+
+/* Bottom left on PC (clear of the dials); between the steering arrows and pedals on touch screens. */
+.dash-row {
+  position: absolute;
+  left: calc(var(--safe-left) + 16px);
+  bottom: calc(var(--safe-bottom) + 16px);
+  display: flex;
+  gap: 6px;
+  z-index: 3;
+}
+
+/* Under the top HUD bar, centred (labelled switches: PANTO, VCB, SAND). */
+.dash-row.top {
+  left: 50%;
+  bottom: auto;
+  top: calc(var(--safe-top) + 74px);
+  transform: translateX(-50%);
+}
+
+.dash-row.top {
+  gap: 8px;
+  padding: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 16px;
+  background: linear-gradient(180deg, rgba(28, 36, 52, 0.86), rgba(9, 12, 20, 0.86));
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+}
+
+/* Cab switches: a dark plate, the name, and an indicator lamp that lights green when on. */
+.dash-row.top .dash-btn {
+  position: relative;
+  width: auto;
+  min-width: 70px;
+  height: 40px;
+  padding: 0 12px 0 26px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 10px;
+  background: linear-gradient(180deg, #2a313d, #161b24);
+  color: rgba(255, 255, 255, 0.75);
+  font-size: 11.5px;
+  letter-spacing: 0.08em;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  transition: transform 0.08s ease;
+}
+
+.dash-row.top .dash-btn::before {
+  content: "";
+  position: absolute;
+  left: 10px;
+  top: 50%;
+  width: 9px;
+  height: 9px;
+  margin-top: -4.5px;
+  border-radius: 50%;
+  background: #3a4247;
+  box-shadow: inset 0 0 2px rgba(0, 0, 0, 0.6);
+}
+
+.dash-row.top .dash-btn.on {
+  border-color: rgba(76, 217, 100, 0.55);
+  background: linear-gradient(180deg, #23382c, #13201a);
+  color: #e9fff0;
+}
+
+.dash-row.top .dash-btn.on::before {
+  background: #4cd964;
+  box-shadow: 0 0 8px #4cd964;
+}
+
+.dash-row.top .dash-btn:active {
+  transform: translateY(1px);
+}
+
+@media (max-width: 600px) {
+  /* Phones: a column on the right edge, clear of the top cards and the touch pedals. */
+  .dash-row.top {
+    left: auto;
+    right: calc(var(--safe-right) + 10px);
+    top: 42%;
+    transform: none;
+    flex-direction: column;
+    gap: 6px;
+    padding: 5px;
+    border-radius: 14px;
+  }
+
+  .dash-row.top .dash-btn {
+    min-width: 58px;
+    height: 34px;
+    padding: 0 8px 0 22px;
+    font-size: 10.5px;
+  }
+
+  .dash-row.top .dash-btn::before {
+    left: 8px;
+  }
+}
+
+.dash-btn {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  background: rgba(10, 12, 20, 0.6);
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 19px;
+  font-weight: 900;
+  touch-action: none;
+  cursor: pointer;
+}
+
+.dash-btn.on {
+  border-color: #3cff6e;
+  color: #3cff6e;
+}
+
+.dash-hazard.on {
+  border-color: #ff5a4a;
+  color: #ff5a4a;
+}
+
+.dash-lights.on {
+  border-color: #7cc6ff;
+  color: #7cc6ff;
+}
+
+.dash-btn.blink {
+  animation: dash-blink 0.76s steps(1) infinite;
+}
+
+@keyframes dash-blink {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (pointer: coarse) {
+  .dash-row {
+    left: 50%;
+    bottom: calc(var(--safe-bottom) + 14px);
+    transform: translateX(-50%);
+  }
+}
+
+/* Phones in portrait: the steering arrows and pedals fill the bottom, so the switches sit above them. */
+@media (max-width: 640px) and (orientation: portrait) {
+  .dash-row {
+    bottom: calc(var(--safe-bottom) + 196px);
+  }
+
+  .dash-btn {
+    width: 38px;
+    height: 38px;
+    font-size: 17px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dash-btn.blink {
+    animation: none;
+  }
+}
+
+/* ---- full-screen menus ----------------------------------------------------------------------- */
+
+/* Every game's title screen, and the in-game shop menus, fill the screen edge to edge; the content sits in
+   a centred column. No backdrop blur: blurring the whole screen over the live 3D demo costs phones a lot. */
+.overlay.home,
+.overlay.game-menu {
+  display: block;
+  padding: 0;
+}
+
+.overlay.home > .panel,
+.overlay.game-menu > .panel {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: none;
+  min-height: 100%;
+  justify-content: center;
+  padding: calc(var(--safe-top) + 64px) calc(var(--safe-right) + 20px) calc(var(--safe-bottom) + 28px)
+    calc(var(--safe-left) + 20px);
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  background: linear-gradient(180deg, rgba(14, 8, 28, 0.62), rgba(10, 6, 20, 0.9) 45%, rgba(8, 4, 16, 0.96));
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.overlay.game-menu > .panel {
+  padding-top: calc(var(--safe-top) + 28px);
+}
+
+.overlay.home > .panel > *,
+.overlay.game-menu > .panel > * {
+  max-width: min(100%, 960px);
+}
+
+.overlay.home > .panel::before,
+.overlay.game-menu > .panel::before {
+  inset: 0 25% auto;
+}
+
+.overlay.home > .panel > .tagline {
+  max-width: 62ch;
+}
+
+.overlay.home .back-link {
+  z-index: 2;
+}
+
+@media (max-height: 560px) {
+  .overlay.home > .panel {
+    padding-top: calc(var(--safe-top) + 58px);
+  }
+}
+
+/* ---- 404 and error pages ---------------------------------------------------------------------- */
+
+.status-page {
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+
+.status-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  max-width: 460px;
+  text-align: center;
+}
+
+.status-title {
+  margin: 0;
+  font-size: clamp(34px, 7vw, 56px);
+  font-weight: 900;
+  font-style: italic;
+  letter-spacing: -0.02em;
+}
+
+.status-box .card-play {
+  border: none;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.status-actions {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.status-link {
+  display: inline-grid;
+  place-items: center;
+  color: inherit;
+  text-decoration: none;
+}
+
+/* Shown under a platform's ad while it loads and plays; the game is frozen behind it. */
+.ad-curtain {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  background: rgba(8, 6, 18, 0.82);
+  color: rgba(255, 255, 255, 0.6);
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+/* ---- Indian Rail Simulator yard (title screen) ------------------------------------------------------------- */
+
+.yd-routes {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+
+.yd-route {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 150px;
+  padding: 14px;
+  border-radius: 16px;
+  border: 2px solid rgba(255, 255, 255, 0.12);
+  color: #fff;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  background-size: cover;
+  background-position: center;
+}
+
+/* Each route card carries its own colours until pictures are added. */
+.yd-route.mumbai {
+  background-image: linear-gradient(180deg, rgba(8, 6, 18, 0.2), rgba(8, 6, 18, 0.9)), linear-gradient(135deg, #c2368f, #2ec4b6);
+}
+
+.yd-route.ghat {
+  background-image: linear-gradient(180deg, rgba(8, 6, 18, 0.2), rgba(8, 6, 18, 0.9)), linear-gradient(135deg, #3c6e3a, #7f9a8a);
+}
+
+.yd-route.agra {
+  background-image: linear-gradient(180deg, rgba(8, 6, 18, 0.2), rgba(8, 6, 18, 0.9)), linear-gradient(135deg, #c9b45a, #a3202b);
+}
+
+.yd-route.konkan {
+  background-image: linear-gradient(180deg, rgba(8, 6, 18, 0.2), rgba(8, 6, 18, 0.9)), linear-gradient(135deg, #2e8b57, #b0603a);
+}
+
+.yd-route.dudhsagar {
+  background-image: linear-gradient(180deg, rgba(8, 6, 18, 0.2), rgba(8, 6, 18, 0.9)), linear-gradient(135deg, #dfeef2, #3d6d78 45%, #2f5d34);
+}
+
+.yd-route.nashik {
+  background-image: linear-gradient(180deg, rgba(8, 6, 18, 0.2), rgba(8, 6, 18, 0.9)), linear-gradient(135deg, #6b7b4a, #8a6a9a);
+}
+
+/* Real trains on the route: number, name, from and to. */
+.yd-trains {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.yd-train {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  column-gap: 8px;
+  padding: 9px 11px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.04);
+  color: #fff;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.yd-train b {
+  font-size: 13px;
+  font-weight: 900;
+}
+
+.yd-train small {
+  grid-column: 2;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.yd-train-no {
+  grid-row: span 2;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: #ffd23f;
+  color: #1a1206;
+  font-size: 11px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+}
+
+.yd-train.on {
+  border-color: var(--game);
+  background: color-mix(in srgb, var(--game) 16%, transparent);
+}
+
+.yd-route em {
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #bff3ec;
+}
+
+.yd-route b {
+  font-size: 20px;
+  font-weight: 900;
+  font-style: italic;
+}
+
+.yd-route small {
+  font-size: 12px;
+  line-height: 1.35;
+  color: rgba(255, 255, 255, 0.82);
+}
+
+.yd-route-facts {
+  margin-top: auto;
+  font-size: 11px;
+  font-weight: 800;
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.yd-route.on {
+  border-color: var(--game);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--game) 30%, transparent);
+}
+
+.yd-note {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.yd-presets {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.yd-preset {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px;
+  border-radius: 14px;
+  border: 2px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  color: #fff;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.yd-preset b {
+  font-size: 14px;
+  font-weight: 900;
+}
+
+.yd-preset small {
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.yd-preset.on {
+  border-color: var(--game);
+  background: color-mix(in srgb, var(--game) 16%, transparent);
+}
+
+.yd-builder {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.yd-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.yd-label {
+  min-width: 70px;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--game);
+}
+
+.yd-desc {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.yd-counts {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.yd-count {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.05);
+  font-size: 12.5px;
+}
+
+.yd-count b {
+  display: inline-block;
+  min-width: 30px;
+  color: var(--game);
+}
+
+.yd-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.yd-step button {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  background: rgba(255, 255, 255, 0.08);
+  font-weight: 900;
+}
+
+.yd-step output {
+  min-width: 18px;
+  text-align: center;
+  font-weight: 900;
+}
+
+/* The train as a strip of vehicles. */
+.yd-strip {
+  display: flex;
+  gap: 3px;
+  overflow-x: auto;
+  padding: 6px 2px 8px;
+  scrollbar-width: thin;
+}
+
+.yd-car {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  min-width: 38px;
+  height: 26px;
+  padding: 0 4px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 900;
+  color: #fff;
+  border-top: 4px solid #c4c9ce;
+}
+
+.yd-car.ac {
+  border-top-color: #e9ecef;
+}
+
+.yd-car.loco {
+  min-width: 62px;
+  border-radius: 10px 4px 4px 4px;
+  border-top-color: #5f646b;
+}
+
+.yd-car.emu {
+  min-width: 30px;
+  background: #f3f3f5;
+  color: #c2368f;
+  border-top: 4px solid #c2368f;
+}
+
+.yd-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+}
+
+.yd-facts span {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  font-size: 12px;
+  font-weight: 800;
+}
+
+@media (max-width: 760px) {
+  .yd-routes {
+    grid-template-columns: 1fr;
+  }
+
+  .yd-route {
+    min-height: 0;
+  }
+
+  .yd-presets {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .yd-counts {
+    grid-template-columns: 1fr;
+  }
+}
+
+.yd-car.t18 {
+  min-width: 34px;
+  background: #f3f5f7;
+  color: #1f2a3a;
+}
+
+.yd-car.t18.nose {
+  min-width: 44px;
+  border-radius: 12px 4px 4px 4px;
+}
+
+.yd-car.t18.nose:last-child {
+  border-radius: 4px 12px 4px 4px;
+}
+
+.yd-car.wagon {
+  min-width: 30px;
+  background: #6b3a26;
+  border-top-color: #5c3020;
+}
+
+
+/* ---- Game main menus (every game; the game's has more panels) ---------------------------------------------------------------------- */
+
+/* The live 3D train shows through on the right; the menu side is shaded for reading. */
+.overlay.home.home-custom {
+  display: block;
+  padding: 0;
+  overflow: hidden;
+  background:
+    linear-gradient(90deg, rgba(6, 10, 18, 0.94) 0%, rgba(6, 10, 18, 0.82) 26%, rgba(6, 10, 18, 0.25) 52%, rgba(6, 10, 18, 0) 70%),
+    linear-gradient(180deg, rgba(6, 10, 18, 0.55) 0%, rgba(6, 10, 18, 0) 18%, rgba(6, 10, 18, 0) 72%, rgba(6, 10, 18, 0.7) 100%);
+}
+
+.ym {
+  --game: #2ec4b6;
+  --ym-glass: rgba(10, 16, 28, 0.78);
+  --ym-line: rgba(255, 255, 255, 0.1);
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: minmax(300px, 380px) minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 0 40px;
+  padding: calc(var(--safe-top) + 24px) calc(var(--safe-right) + 40px) calc(var(--safe-bottom) + 28px) calc(var(--safe-left) + 40px);
+  color: var(--ink);
+}
+
+.ym-icon {
+  width: 22px;
+  height: 22px;
+  flex: none;
+}
+
+/* A real photo on the right (when public/menu-wap7.jpg exists), fading into the menu. */
+.ym-photo {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 70%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  opacity: 0;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 38%);
+  mask-image: linear-gradient(90deg, transparent 0%, #000 38%);
+  transition: opacity 0.4s ease;
+  pointer-events: none;
+}
+
+.ym.has-photo .ym-photo {
+  opacity: 1;
+}
+
+.ym-top,
+.ym-nav,
+.ym-panel,
+.ym-train {
+  position: relative;
+  z-index: 1;
+}
+
+.ym-credit {
+  position: absolute;
+  right: calc(var(--safe-right) + 12px);
+  bottom: calc(var(--safe-bottom) + 6px);
+  z-index: 1;
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, 0.7);
+  text-shadow: 0 1px 2px #000;
+}
+
+/* Top bar: player on the left, coins and sign-in on the right. */
+.ym-top {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 22px;
+}
+
+.ym-player {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px 8px 8px;
+  border: 1px solid var(--ym-line);
+  border-radius: 999px;
+  background: var(--ym-glass);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.ym-player:hover {
+  border-color: color-mix(in srgb, var(--game) 60%, transparent);
+}
+
+.ym-avatar {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  font-weight: 900;
+  font-size: 20px;
+  color: #06121a;
+  box-shadow: inset 0 0 0 3px rgba(255, 255, 255, 0.35);
+}
+
+.ym-player-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ym-player-text b {
+  font-size: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ym-player-text small {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.ym-lv {
+  display: inline-block;
+  padding: 0 6px;
+  margin-right: 4px;
+  border-radius: 6px;
+  background: var(--game);
+  color: #06121a;
+  font-weight: 900;
+}
+
+.ym-xp {
+  display: block;
+  width: 160px;
+  height: 5px;
+  margin-top: 3px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.ym-xp span {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, var(--game), color-mix(in srgb, var(--game) 40%, #fff));
+}
+
+.ym-top-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ym-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 14px;
+  border: 1px solid var(--ym-line);
+  border-radius: 999px;
+  background: var(--ym-glass);
+  font-weight: 800;
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.ym-signin {
+  padding: 10px 20px;
+  border: none;
+  border-radius: 999px;
+  background: #f4f1de;
+  color: #06121a;
+  font: inherit;
+  font-weight: 900;
+  cursor: pointer;
+}
+
+.ym-signin:hover {
+  background: #ffffff;
+}
+
+.ym-install {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 16px;
+  border: 1px solid color-mix(in srgb, var(--game) 55%, transparent);
+  border-radius: 999px;
+  background: var(--ym-glass);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 800;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.ym-install:hover {
+  border-color: var(--game);
+  color: var(--game);
+}
+
+.ym-steps {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding-left: 20px;
+  font-size: 14px;
+}
+
+/* Left menu. */
+.ym-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+  padding: 2px 4px 4px 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.ym-logo {
+  display: grid;
+  margin: 4px 0 14px;
+}
+
+.ym-logo-sub {
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--game);
+}
+
+.ym-logo-title {
+  font-size: clamp(40px, 4.4vw, 60px);
+  white-space: nowrap;
+  font-weight: 900;
+  font-style: italic;
+  line-height: 0.95;
+  letter-spacing: -0.02em;
+  text-shadow: 3px 3px 0 rgba(0, 0, 0, 0.45);
+}
+
+/* Long names (STATION CHAIWALA) go on two lines rather than off the edge. */
+.ym-logo-title.long {
+  white-space: normal;
+  font-size: clamp(36px, 3.6vw, 52px);
+}
+
+.ym-logo-title.long em {
+  display: block;
+}
+
+.ym-logo-title em {
+  color: var(--game);
+}
+
+.ym-quick,
+.ym-item {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 12px 16px;
+  border: 1px solid transparent;
+  border-radius: 14px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 0.12s ease, background 0.12s ease, border-color 0.12s ease;
+}
+
+.ym-quick span,
+.ym-item span {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ym-quick b,
+.ym-item b {
+  font-size: 18px;
+  font-weight: 900;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.ym-quick small,
+.ym-item small {
+  font-size: 12.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ym-quick {
+  margin-bottom: 6px;
+  padding: 16px 18px;
+  background: linear-gradient(135deg, var(--game), color-mix(in srgb, var(--game) 68%, #000));
+  color: #04141a;
+  box-shadow: 0 10px 30px color-mix(in srgb, var(--game) 30%, transparent);
+}
+
+.ym-quick b {
+  font-size: 22px;
+}
+
+.ym-quick small {
+  color: rgba(4, 20, 26, 0.78);
+  font-weight: 700;
+}
+
+.ym-quick .ym-icon {
+  width: 30px;
+  height: 30px;
+}
+
+.ym-quick:hover:not(:disabled) {
+  filter: brightness(1.06);
+  box-shadow: 0 14px 36px color-mix(in srgb, var(--game) 42%, transparent);
+}
+
+.ym-quick:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.ym-item .ym-icon {
+  color: var(--game);
+}
+
+.ym-item:hover {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: var(--ym-line);
+}
+
+.ym-item:hover .ym-icon {
+  transform: scale(1.12);
+}
+
+.ym-icon {
+  transition: transform 0.12s ease;
+}
+
+.ym-item.on {
+  background: color-mix(in srgb, var(--game) 14%, transparent);
+  border-color: color-mix(in srgb, var(--game) 45%, transparent);
+}
+
+.ym-nav-foot {
+  display: grid;
+  gap: 6px;
+  margin-top: auto;
+  padding: 18px 4px 2px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.ym-link {
+  color: var(--ink);
+  font-weight: 800;
+  text-decoration: none;
+}
+
+.ym-link:hover {
+  color: var(--game);
+}
+
+/* Bottom-right card about the train you will drive. */
+.ym-train {
+  align-self: end;
+  justify-self: end;
+  display: grid;
+  gap: 4px;
+  max-width: 420px;
+  padding: 16px 20px;
+  border: 1px solid var(--ym-line);
+  border-left: 4px solid var(--game);
+  border-radius: 14px;
+  background: var(--ym-glass);
+}
+
+.ym-train b {
+  font-size: 20px;
+  font-weight: 900;
+}
+
+.ym-train span {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.ym-train-tag {
+  font-size: 11px !important;
+  font-weight: 900;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--game) !important;
+}
+
+.ym-train-rake {
+  color: var(--ink) !important;
+  font-weight: 700;
+}
+
+.ym-hint {
+  margin-top: 4px;
+  font-size: 12px !important;
+  opacity: 0.75;
+}
+
+/* Panels that open beside the menu. */
+.ym-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border: 1px solid var(--ym-line);
+  border-radius: 18px;
+  background: rgba(8, 12, 22, 0.9);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.45);
+  overflow: hidden;
+}
+
+.ym-panel-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--ym-line);
+}
+
+.ym-panel-head h2 {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 900;
+  font-style: italic;
+}
+
+.ym-panel-head p {
+  margin: 2px 0 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.ym-back {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  flex: none;
+  border: 1px solid var(--ym-line);
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  font-size: 24px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.ym-back:hover {
+  border-color: var(--game);
+}
+
+.ym-panel-body {
+  flex: 1;
+  min-height: 0;
+  padding: 18px 20px 22px;
+  overflow-y: auto;
+}
+
+.ym-panel-body .garage {
+  max-width: none;
+  margin: 0;
+}
+
+.ym-btn {
+  padding: 10px 18px;
+  border: 1px solid var(--ym-line);
+  border-radius: 12px;
+  font: inherit;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.ym-btn.primary {
+  border-color: transparent;
+  background: var(--game);
+  color: #04141a;
+}
+
+.ym-btn.primary:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.ym-btn.ghost {
+  background: transparent;
+  color: var(--ink);
+}
+
+.ym-btn.ghost:hover {
+  border-color: var(--game);
+}
+
+.ym-btn.big {
+  padding: 14px 34px;
+  font-size: 18px;
+  font-weight: 900;
+}
+
+.ym-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.ym-start {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 18px;
+}
+
+.ym-current {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 18px 0 10px;
+  padding: 12px 16px;
+  border: 1px solid var(--ym-line);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.ym-current div {
+  display: grid;
+  gap: 2px;
+}
+
+.ym-current small {
+  color: var(--muted);
+}
+
+/* Routes and popular runs. */
+.ym-routes,
+.ym-popular {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+}
+
+.ym-route,
+.ym-run {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 16px;
+  border: 1px solid var(--ym-line);
+  border-radius: 14px;
+  color: var(--ink);
+  text-align: left;
+  font: inherit;
+}
+
+.ym-route.on {
+  border-color: var(--game);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--game) 35%, transparent);
+}
+
+.ym-route em,
+.ym-run em {
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--game) 45%, #fff);
+}
+
+.ym-route h3 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 900;
+  font-style: italic;
+}
+
+.ym-route p {
+  margin: 0;
+  font-size: 13px;
+  color: rgba(255, 248, 238, 0.85);
+}
+
+.ym-route .ym-btn {
+  align-self: flex-start;
+  margin-top: auto;
+}
+
+.ym-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 4px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ym-facts li {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.35);
+  font-size: 11.5px;
+  font-weight: 800;
+}
+
+.ym-trains {
+  font-size: 12px !important;
+  color: var(--muted) !important;
+}
+
+.ym-run {
+  min-height: 150px;
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.12s ease;
+}
+
+.ym-run:hover:not(:disabled) {
+  transform: translateY(-2px);
+  border-color: var(--game);
+}
+
+.ym-run b {
+  font-size: 19px;
+  font-weight: 900;
+}
+
+.ym-run small {
+  font-size: 13px;
+  color: rgba(255, 248, 238, 0.85);
+}
+
+.ym-run-go {
+  align-self: flex-start;
+  margin-top: auto;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: var(--game);
+  color: #04141a;
+  font-weight: 900;
+  font-size: 13px;
+}
+
+/* Settings. */
+.ym-settings {
+  display: grid;
+  gap: 10px;
+}
+
+.ym-setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 16px;
+  border: 1px solid var(--ym-line);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.ym-setting > span {
+  display: grid;
+  gap: 2px;
+}
+
+.ym-setting small {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.ym-switch {
+  position: relative;
+  width: 52px;
+  height: 30px;
+  flex: none;
+  border: none;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.2);
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.ym-switch span {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.15s ease;
+}
+
+.ym-switch.on {
+  background: var(--game);
+}
+
+.ym-switch.on span {
+  transform: translateX(22px);
+}
+
+.ym-sub {
+  margin: 10px 0 0;
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--game);
+}
+
+.ym-controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 6px 24px;
+}
+
+.ym-controls ul {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+
+.ym-controls .keys {
+  display: inline-flex;
+  gap: 4px;
+  margin-right: 8px;
+}
+
+/* Profile dialog. */
+.ym-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(3, 6, 12, 0.7);
+}
+
+.ym-modal-card {
+  display: grid;
+  gap: 14px;
+  width: min(420px, 100%);
+  padding: 24px;
+  border: 1px solid var(--ym-line);
+  border-radius: 18px;
+  background: #0c1322;
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6);
+}
+
+.ym-modal-card h2 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 900;
+}
+
+.ym-muted,
+.ym-note {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.ym-note {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--game) 8%, transparent);
+}
+
+.ym-field {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.ym-field input {
+  padding: 12px 14px;
+  border: 1px solid var(--ym-line);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--ink);
+  font: inherit;
+  font-size: 16px;
+}
+
+.ym-field input:focus {
+  outline: 2px solid var(--game);
+  outline-offset: 1px;
+}
+
+.ym-swatches {
+  display: flex;
+  gap: 10px;
+}
+
+.ym-swatches button {
+  width: 32px;
+  height: 32px;
+  border: 3px solid transparent;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.ym-swatches button.on {
+  border-color: #fff;
+}
+
+.ym-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+/* Phones and narrow windows: the menu fills the screen; a panel replaces it, with a back button. */
+@media (max-width: 820px) {
+  .overlay.home.home-custom {
+    background: linear-gradient(180deg, rgba(6, 10, 18, 0.35) 0%, rgba(6, 10, 18, 0.55) 30%, rgba(6, 10, 18, 0.94) 62%);
+    overflow-y: auto;
+  }
+
+  .ym {
+    position: relative;
+    min-height: 100%;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto 1fr;
+    padding: calc(var(--safe-top) + 14px) calc(var(--safe-right) + 16px) calc(var(--safe-bottom) + 20px) calc(var(--safe-left) + 16px);
+  }
+
+  .ym-nav {
+    margin-top: 28vh;
+    overflow: visible;
+  }
+
+  .ym-photo {
+    width: 100%;
+    height: 48vh;
+    -webkit-mask-image: linear-gradient(180deg, #000 55%, transparent 100%);
+    mask-image: linear-gradient(180deg, #000 55%, transparent 100%);
+  }
+
+  .ym:not(.tab-home) .ym-nav,
+  .ym:not(.tab-home) .ym-train {
+    display: none;
+  }
+
+  .ym-train {
+    display: none;
+  }
+
+  .ym-hide-sm {
+    display: none;
+  }
+
+  .ym-top {
+    gap: 8px;
+  }
+
+  .ym-top-right {
+    gap: 6px;
+  }
+
+  .ym-player {
+    padding: 6px 12px 6px 6px;
+    gap: 8px;
+  }
+
+  .ym-avatar {
+    width: 36px;
+    height: 36px;
+    font-size: 16px;
+  }
+
+  .ym-player-text small .ym-rank {
+    display: none;
+  }
+
+  .ym-xp {
+    width: 70px;
+  }
+
+  .ym-logo-title {
+    font-size: 44px;
+  }
+
+  .ym-install b {
+    display: none;
+  }
+
+  .ym-chip,
+  .ym-install,
+  .ym-signin {
+    padding: 8px 12px;
+    font-size: 13px;
+  }
+
+  .ym-panel {
+    min-height: 70vh;
+  }
+
+  .ym-panel-body {
+    overflow: visible;
+  }
+}
+
+/* Shorter laptop screens: a tighter menu so it fits without scrolling. */
+@media (max-height: 780px) and (min-width: 821px) {
+  .ym-top {
+    margin-bottom: 12px;
+  }
+
+  .ym-logo {
+    margin-bottom: 8px;
+  }
+
+  .ym-logo-title {
+    font-size: 44px;
+  }
+
+  .ym-quick {
+    padding: 12px 16px;
+  }
+
+  .ym-item {
+    padding: 7px 14px;
+  }
+
+  .ym-item b {
+    font-size: 16px;
+  }
+}
+
+@media (max-height: 620px) and (min-width: 821px) {
+  .ym-item small,
+  .ym-logo-sub {
+    display: none;
+  }
+}
+
+/* Arcade menu panels: how to play and the setup choices. */
+.ym-lead {
+  margin: 0 0 14px;
+  font-size: 15px;
+  line-height: 1.55;
+}
+
+.ym-rules {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 18px;
+  padding-left: 20px;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.ym-setup {
+  display: grid;
+  gap: 16px;
+  justify-items: start;
+}
+
+.ym-setup .setup-row {
+  justify-items: start;
+  text-align: left;
+}
+
+/* Indian Rail Simulator Play wizard: steps, map, services, duty card. A slim panel leaves the showroom visible. */
+.ym-panel.narrow {
+  justify-self: end;
+  width: min(540px, 100%);
+}
+
+.ym-wizard {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.ym-wizard > * {
+  min-width: 0;
+}
+
+.ym-panel.narrow .ym-panel-body {
+  overflow-x: hidden;
+}
+
+.ym-panel.narrow .yd-strip,
+.ym-wizard .yd-strip {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.ym-steps-bar {
+  display: flex;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ym-steps-bar li {
+  flex: 1;
+}
+
+.ym-steps-bar button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--ym-line);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-weight: 800;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.ym-steps-bar span {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.1);
+  font-size: 12px;
+}
+
+.ym-steps-bar .on button {
+  border-color: var(--game);
+  color: var(--ink);
+}
+
+.ym-steps-bar .on span,
+.ym-steps-bar .done span {
+  background: var(--game);
+  color: #04141a;
+}
+
+.ym-step-route {
+  display: grid;
+  grid-template-columns: minmax(220px, 300px) 1fr;
+  gap: 16px;
+  align-items: start;
+}
+
+.ym-step-route .ym-desc {
+  grid-column: 1 / -1;
+}
+
+.ym-desc {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--muted);
+}
+
+.ym-map {
+  width: 100%;
+  height: auto;
+  border-radius: 14px;
+  border: 1px solid var(--ym-line);
+  overflow: hidden;
+}
+
+.ym-map-land {
+  fill: #1c2a22;
+}
+
+.ym-map-sea {
+  fill: #12304a;
+}
+
+.ym-map-sea-label {
+  fill: rgba(170, 210, 240, 0.55);
+  font-size: 11px;
+  font-style: italic;
+  letter-spacing: 0.1em;
+}
+
+.ym-map-inset {
+  fill: #1c2a22;
+  stroke: rgba(255, 255, 255, 0.25);
+  stroke-dasharray: 3 3;
+}
+
+.ym-map-note {
+  fill: rgba(255, 255, 255, 0.45);
+  font-size: 9px;
+}
+
+.ym-map-line {
+  cursor: pointer;
+}
+
+.ym-map-line path {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.45);
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.ym-map-line path.hit {
+  stroke: transparent;
+  stroke-width: 16;
+}
+
+.ym-map-line.on path:not(.hit) {
+  stroke: var(--game);
+  stroke-width: 5;
+}
+
+.ym-map-city circle {
+  fill: #f4f1de;
+}
+
+.ym-map-city text {
+  fill: #f4f1de;
+  font-size: 10.5px;
+  font-weight: 700;
+  pointer-events: none;
+}
+
+.ym-rlist,
+.ym-services {
+  display: grid;
+  gap: 8px;
+}
+
+.ym-services {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr));
+}
+
+.ym-rlist button,
+.ym-services button {
+  display: grid;
+  gap: 2px;
+  padding: 10px 14px;
+  border: 1px solid var(--ym-line);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ym-rlist button:hover,
+.ym-services button:hover {
+  border-color: color-mix(in srgb, var(--game) 60%, transparent);
+}
+
+.ym-rlist button.on,
+.ym-services button.on {
+  border-color: var(--game);
+  background: color-mix(in srgb, var(--game) 14%, transparent);
+}
+
+.ym-rlist b,
+.ym-services b {
+  font-size: 15px;
+}
+
+.ym-rlist small,
+.ym-services small,
+.ym-rlist span {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.ym-services em {
+  font-style: normal;
+  font-weight: 900;
+  font-size: 12px;
+  color: var(--game);
+}
+
+.ym-rakes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ym-rakes button {
+  padding: 8px 14px;
+  border: 1px solid var(--ym-line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 700;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.ym-rakes button.on {
+  border-color: var(--game);
+  background: color-mix(in srgb, var(--game) 18%, transparent);
+}
+
+.ym-rakes .ym-rake-custom {
+  border-style: dashed;
+  color: var(--game);
+}
+
+.ym-step-train .ym-sub {
+  margin: 0 0 8px;
+}
+
+.ym-step-train .yd-strip {
+  margin-top: 14px;
+}
+
+.ym-ticket {
+  display: grid;
+  gap: 8px;
+  padding: 18px 20px;
+  border: 1px solid var(--ym-line);
+  border-left: 4px solid var(--game);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.ym-ticket b {
+  font-size: 22px;
+  font-weight: 900;
+}
+
+.ym-ticket dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 16px;
+  margin: 4px 0 0;
+  font-size: 14px;
+}
+
+.ym-ticket dt {
+  color: var(--muted);
+}
+
+.ym-ticket dd {
+  margin: 0;
+  font-weight: 700;
+}
+
+.ym-wizard-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-top: 6px;
+}
+
+@media (max-width: 820px) {
+  .ym-step-route {
+    grid-template-columns: 1fr;
+  }
+
+  .ym-map {
+    max-width: 320px;
+    justify-self: center;
+  }
+
+  .ym-steps-bar button {
+    font-size: 12px;
+    padding: 7px 8px;
+  }
+}

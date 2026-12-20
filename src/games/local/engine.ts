@@ -1,0 +1,1393 @@
+import { FREE_LIFELINES } from "../shared/constants";
+import { hash, pick, rand } from "../shared/random";
+import type { Action, ArcadeEvents, ArcadeGame, Speech } from "../shared/types";
+
+import { coinsPref, dutiesPref, pickService, realisticPref, selectedRake, selectedRoute, servicePref, startViewPref, voicePref, xpPref } from "./progress";
+import { type End, LineMap, rangeAt, routeById, type RouteDef, type Service, type Station } from "./routes";
+import { coachById, coachLabels, coachLen, isFreight, LOCOS, type Rake, rakeLen, rakeMass, rakeMaxKmh } from "./trains";
+
+export type { Station } from "./routes";
+
+/**
+ * Indian Rail Simulator: drive a train over a real Indian route. The Mumbai EMU (12-car local, Kalyan-CSMT) keeps its own
+ * simple traction; locomotive-hauled trains are pulled by the engine's real power and tractive effort against the
+ * train's mass, the gradient (the ghat) and rolling resistance. Stop at every halt's marker, obey 4-aspect
+ * signals and speed boards, keep to the timetable. Real distances are shortened per route (see routes.ts).
+ */
+
+/** Mumbai suburban numbers (the EMU). */
+export const PLATFORM_LEN = 260;
+export const CAR_LEN = 20;
+export const CARS = 12;
+export const SIGNAL_GAP = 600;
+/** The buffer stops at the terminus, past the marker. */
+export const BUFFER = 14;
+
+/** One vehicle of your train, front first: the engine, a coach, or an EMU car. */
+export interface Vehicle {
+  kind: "emu" | "loco" | "coach";
+  len: number;
+  /** Coach type id or loco id. */
+  id: string;
+  /** Painted code (S3, B1...). */
+  label: string;
+}
+
+export type Notch = -5 | -4 | -3 | -2 | -1 | 0 | 1 | 2 | 3 | 4;
+export type Aspect = "G" | "YY" | "Y" | "R";
+export type Phase = "select" | "dwell" | "run" | "done";
+export type View = "cab" | "chase" | "side" | "top" | "front" | "track" | "window" | "rear";
+export const VIEWS: View[] = ["cab", "chase", "side", "top", "front", "track", "window", "rear"];
+export const VIEW_NAMES: Record<View, string> = { cab: "CAB", chase: "CHASE", side: "SIDE", top: "DRONE", front: "FRONT", track: "TRACKSIDE", window: "WINDOW SEAT", rear: "LAST COACH" };
+
+/** Metres before a level crossing where the W/L (whistle) board stands. */
+export const WHISTLE = 480;
+
+/** A level crossing on the line: gates, road traffic, and a W/L board before it where the driver sounds the horn. */
+export interface Crossing {
+  pos: number;
+  /** Horn sounded since the whistle board. */
+  horn: boolean;
+  warned: boolean;
+  passed: boolean;
+}
+
+export interface Signal {
+  pos: number;
+  /** Seconds this signal stays red once you are near it (0 = clear). */
+  hold: number;
+  passed: boolean;
+  /** A home signal with a calling-on arm: after you stop at it, a small white light lets you pass at 15 km/h. */
+  callOn?: boolean;
+  callOnLit?: boolean;
+  /** Seconds stood at the red signal, waiting for calling-on. */
+  waitT?: number;
+  /** Passed on calling-on: 15 km/h for the next 400 m. */
+  callOnUsed?: boolean;
+}
+
+/** A caution order: a temporary speed restriction for track work, read out to the driver before the duty. */
+export interface Caution {
+  from: number;
+  to: number;
+  lim: number;
+  why: string;
+  /** Kilometre posts, as on the written order. */
+  kmFrom: number;
+  kmTo: number;
+}
+
+export interface Halt {
+  idx: number;
+  /** Position of the platform centre along the line. */
+  pos: number;
+  /** Scheduled arrival, seconds from the start of the duty. */
+  due: number;
+  /** Platform side, for the announcement. */
+  left: boolean;
+  /** Platform number, for the announcements. */
+  platform: number;
+  arrived?: number;
+  error?: number;
+}
+
+export interface Report {
+  title: string;
+  grade: string;
+  lines: string[];
+}
+
+export interface Banner {
+  text: string;
+  sub: string;
+  t: number;
+  tone: "info" | "good" | "bad";
+}
+
+const GOOD = ["Smooth stop!", "Bilkul sahi!", "Perfect halt!", "Ekdum barobar!"];
+
+/** Rough running time for a hop on the EMU, used by the timetable. */
+const hopTime = (m: number) => m / Math.min(19, 5 + m / 90);
+const G = 9.81;
+
+export class LocalGame implements ArcadeGame {
+  status: "running" | "crashed" = "running";
+  lifelines = FREE_LIFELINES;
+  readonly chaseT = 0;
+  phase: Phase = "dwell";
+  phaseT = 0;
+  fast = true;
+  routeDef: RouteDef;
+  rake: Rake;
+  line: LineMap;
+  /** Your train, front first. */
+  vehicles: Vehicle[] = [];
+  /** Banker engines pushing at the rear (ghat climb). */
+  banker = false;
+  private configKey = "";
+  duty = 0;
+  /** Direction of this duty: towards CSMT (up) or back to Kalyan. */
+  up = true;
+  /** Seconds since the duty started (the timetable runs on this). */
+  t = 0;
+  /** Clock at the start of the duty, seconds since midnight. */
+  start = 8 * 3600 + 12 * 60;
+  /** Front of the train, metres along the line. */
+  pos = 0;
+  /** Speed, m/s. */
+  v = 0;
+  notch: Notch = -4;
+  passengers = 0;
+  carried = 0;
+  points = 0;
+  halts: Halt[] = [];
+  /** Index into halts of the next stop. */
+  next = 1;
+  signals: Signal[] = [];
+  crossings: Crossing[] = [];
+  cautions: Caution[] = [];
+  private cautionTold = false;
+  private bellT = 0;
+  /** Brake cylinder fill: 0 released, 1 full service, 1.7 emergency. */
+  brakeFrac = 0;
+  private rolled = false;
+  dwellT = 0;
+  guardReady = false;
+  emergency = 0;
+  view: View = "cab";
+  /** Realistic mode (Settings): the crew raises the pantograph, closes the VCB and waits for air; wheels can slip. */
+  readonly realistic: boolean;
+  /** Pantograph up (the diesel: engine running). */
+  panto = true;
+  /** Main circuit breaker (VCB) closed. */
+  vcb = true;
+  /** Main reservoir pressure, kg/cm²: the brakes need 6 to release. */
+  mr = 9;
+  /** Seconds of sand left on the rails. */
+  sanding = 0;
+  slipping = false;
+  /** Seconds until the diesel engine has started. */
+  private cranking = 0;
+  private warnT = 0;
+  private startupTip = false;
+  camYaw = 0;
+  camPitch = 0;
+  /** Camera zoom: above 1 is closer (narrower lens in the cab). */
+  zoom = 1;
+  /** Seconds the view name stays on screen after switching. */
+  viewT = 0;
+  banner: Banner | null = null;
+  report: Report | null = null;
+  /** Points when the duty began, for the coins and experience it earns. */
+  private dutyPoints = 0;
+  /** Coins earned on the last completed duty. */
+  earned = 0;
+  /** Doors open (dwell after a stop). */
+  doors = false;
+  stats = { perfect: 0, onTime: 0, late: 0, overshoots: 0, overspeed: 0 };
+  /** Running total for the duty grade: up to 2 per halt (stop accuracy + timing). */
+  private rating = 0;
+  private warnedLimit = -1;
+  private overspeedT = 0;
+  private lastLimit = 100;
+  private announcedApproach = -1;
+
+  constructor(
+    private ev: ArcadeEvents = {},
+    readonly ghost = false,
+    setup: Record<string, string> = {},
+  ) {
+    this.routeDef = setup.route ? routeById(setup.route) : selectedRoute();
+    this.rake = setup.rake ? (JSON.parse(setup.rake) as Rake) : selectedRake(this.routeDef);
+    this.line = new LineMap(this.routeDef, this.routeDef.stations);
+    this.setTrain();
+    const fast = this.choose(setup.service ? Number(setup.service) : servicePref.get());
+    this.configKey = this.pickKey();
+    this.realistic = !ghost && realisticPref.get() === 1;
+    // The camera picked in Settings for the start of a run.
+    if (!ghost && startViewPref.get() === 1) this.view = "chase";
+    this.begin(fast, true);
+  }
+
+  /** The real train you are driving, or null for the all-stops passenger, a freight or a Mumbai local. */
+  service: Service | null = null;
+
+  /** Takes the service pick; returns true unless it is an all-stops run. */
+  private choose(pick: number) {
+    const { train, allStops } = pickService(this.routeDef, Math.round(pick));
+    let t = train;
+    // A Vande Bharat set runs as the route's Vande Bharat service; a train with an engine never does.
+    if (this.trainset && !t?.vb) t = this.routeDef.trains.find((x) => x.vb) ?? null;
+    if (!this.trainset && t?.vb) t = null;
+    this.service = this.freight ? null : t;
+    return !allStops;
+  }
+
+  /** Whether this duty halts at station i of the route (the ends always). */
+  private haltsAt(st: Station, i: number, n: number) {
+    if (i === 0 || i === n - 1) return true;
+    // Trains needing bankers stop where they are attached and dropped.
+    const b = this.routeDef.banker;
+    if (b && this.up && !this.emu && !this.trainset && (st.en === b.from || st.en === b.to)) return true;
+    if (this.service) return this.service.stops.includes(st.en);
+    return !this.fast || st.fast;
+  }
+
+  /** Where the train really starts and ends, this way round (beyond the stretch you drive for a through train). */
+  get ends(): { from: End; to: End } {
+    const t = this.service;
+    if (t) return this.up ? { from: t.from, to: t.to } : { from: t.to, to: t.from };
+    const r = this.route;
+    const end = (st: Station): End => ({ en: spoken(st), hi: st.mr });
+    return { from: end(r[0]), to: end(r[r.length - 1]) };
+  }
+
+  /** The train ends its run at the last station of the stretch. */
+  get terminates() {
+    const last = this.route[this.route.length - 1];
+    return [last.en, spoken(last), last.en.replace(/ Jn$/, "")].includes(this.ends.to.en);
+  }
+
+  /** The title-screen picks, so the demo behind the menu follows them. */
+  private pickKey() {
+    const r = selectedRoute();
+    return `${r.id}|${JSON.stringify(selectedRake(r))}|${servicePref.get()}`;
+  }
+
+  private setTrain() {
+    const r = this.rake;
+    if (r.loco === "emu") {
+      this.vehicles = Array.from({ length: CARS }, (_, i) => ({ kind: "emu" as const, len: CAR_LEN, id: "emu", label: String(i + 1) }));
+      return;
+    }
+    if (r.loco === "t18") {
+      this.vehicles = Array.from({ length: 16 }, (_, i) => ({ kind: i === 0 ? ("loco" as const) : ("coach" as const), len: 24, id: i === 0 || i === 15 ? "t18" : "cc", label: i === 0 ? "TRAIN 18" : i === 15 ? "DTC" : `C${i}` }));
+      return;
+    }
+    const labels = coachLabels(r.coaches);
+    this.vehicles = [
+      { kind: "loco", len: LOCOS[r.loco].len, id: r.loco, label: LOCOS[r.loco].cls },
+      ...r.coaches.map((id, i) => ({ kind: "coach" as const, len: coachLen(id, r.family), id, label: labels[i] })),
+    ];
+  }
+
+  get emu() {
+    return this.rake.loco === "emu";
+  }
+
+  /** The Train 18 set: motors under the cars, no engine and no bankers. */
+  get trainset() {
+    return this.rake.loco === "t18";
+  }
+
+  get freight() {
+    return isFreight(this.rake);
+  }
+
+  get trainLen() {
+    return rakeLen(this.rake);
+  }
+
+  get mass() {
+    return rakeMass(this.rake);
+  }
+
+  get maxKmh() {
+    return rakeMaxKmh(this.rake);
+  }
+
+  get platformLen() {
+    return this.routeDef.platform;
+  }
+
+  /** Where the front of the train stops, from the platform centre: the car-stop marker near the far end. */
+  get marker() {
+    return this.platformLen / 2 - 8;
+  }
+
+  /** Brake pipe and brake cylinder pressures for the cab gauges, kg/cm²: 5 and 0 when released. */
+  get brakeGauges() {
+    const bc = Math.min(1.7, this.brakeFrac) * 2.2;
+    const charged = Math.min(5, Math.max(0, this.mr - 1));
+    return { bp: Math.max(0, charged - Math.min(1, this.brakeFrac) * 1.6 - Math.max(0, this.brakeFrac - 1) * 4.8), bc, mr: this.mr };
+  }
+
+  /** Gradient under the train, rise per metre in the direction of travel (+ uphill). */
+  gradeAt(p: number) {
+    return rangeAt(this.routeDef.grades, this.kmAt(p), 0) * this.line.dir;
+  }
+
+  get grade() {
+    return this.gradeAt(this.pos - this.trainLen / 2);
+  }
+
+  /** Tunnels and river bridges of this duty as line positions, kept clear of the platforms. */
+  tunnelsP: [number, number][] = [];
+  bridgesP: [number, number][] = [];
+
+  /** In a tunnel (by the cab). */
+  inTunnel(p = this.pos) {
+    return this.tunnelsP.some(([a, b]) => p >= a && p <= b);
+  }
+
+  // ---- route ------------------------------------------------------------------------
+
+  /** Stations in the order of this duty. */
+  get route(): Station[] {
+    return this.line.stations;
+  }
+
+  /** Line position of a station's platform centre. */
+  stationPos(i: number) {
+    return this.line.posOfKm(this.route[i].km);
+  }
+
+  get lineEnd() {
+    return this.stationPos(this.route.length - 1);
+  }
+
+  /** Where the front of the train should stop at a halt. */
+  stopAt(h: Halt) {
+    return h.pos + this.marker;
+  }
+
+  get nextHalt(): Halt | null {
+    return this.halts[this.next] ?? null;
+  }
+
+  /** The halt the train is standing at (during a dwell). */
+  get atHalt(): Halt | null {
+    return this.phase === "dwell" ? (this.halts[this.next - 1] ?? null) : null;
+  }
+
+  get kmh() {
+    return this.v * 3.6;
+  }
+
+  /** Real kilometre post (chainage) at a line position. */
+  kmAt(p: number) {
+    return this.line.kmAt(p);
+  }
+
+  /** Speed limit in km/h: the approach to the terminus, the route's restrictions, line speed, and the train's top speed. */
+  limitAt(p: number) {
+    const toEnd = this.lineEnd + this.marker - p;
+    if (toEnd < 330) return 25;
+    if (toEnd < 1100) return 50;
+    let lim = Math.min(rangeAt(this.routeDef.limits, this.kmAt(p), this.routeDef.lineKmh), Math.floor(this.maxKmh / 5) * 5);
+    // Caution orders hold until the whole train is past the work.
+    for (const c of this.cautions) if (p >= c.from && p <= c.to + this.trainLen) lim = Math.min(lim, c.lim);
+    // After passing a red signal on calling-on: 15 km/h, ready to stop short of anything.
+    for (const s of this.signals) if (s.callOnUsed && p >= s.pos && p <= s.pos + 400) lim = Math.min(lim, 15);
+    return lim;
+  }
+
+  get limit() {
+    return this.limitAt(this.pos);
+  }
+
+  /** 4-aspect automatic signalling: a held signal is red, the two before it show yellow and double yellow. */
+  aspect(i: number): Aspect {
+    const s = this.signals[i];
+    if (!s) return "G";
+    if (s.hold > 0) return "R";
+    if ((this.signals[i + 1]?.hold ?? 0) > 0) return "Y";
+    if ((this.signals[i + 2]?.hold ?? 0) > 0) return "YY";
+    // The last signal before the terminus only clears to yellow.
+    if (this.lineEnd - s.pos < SIGNAL_GAP) return "Y";
+    return "G";
+  }
+
+  get nextSignal() {
+    const i = this.signals.findIndex((s) => s.pos > this.pos);
+    return i < 0 ? null : { i, s: this.signals[i], aspect: this.aspect(i), dist: this.signals[i].pos - this.pos };
+  }
+
+  // ---- what the shell reads -----------------------------------------------------------
+
+  get score() {
+    return Math.max(0, Math.round(this.points));
+  }
+
+  /** "Duties" on the result screen. */
+  get distance() {
+    return this.duty + (this.phase === "done" ? 1 : 0);
+  }
+
+  /** "Passengers" on the result screen. */
+  get coins() {
+    return this.carried;
+  }
+
+  get rumble() {
+    if (this.status !== "running" || (this.phase !== "run" && this.phase !== "dwell")) return 0;
+    return Math.min(1, 0.1 + this.kmh / 90) * (this.inTunnel() ? 1.3 : 1);
+  }
+
+  /** The locomotive's own sound: traction motors, transformer and blowers, or the diesel's engine. */
+  get locoSound() {
+    if (this.status !== "running" || this.phase === "done") return undefined;
+    return {
+      kind: this.emu ? ("emu" as const) : this.diesel ? ("diesel" as const) : ("electric" as const),
+      variant: this.emu ? ("emu" as const) : LOCOS[this.rake.loco].sound,
+      kmh: this.kmh,
+      brake: this.brakeFrac,
+      speed: Math.min(1, this.kmh / 140),
+      load: this.tractionReady ? Math.max(0, this.notch) / 4 : 0,
+      powered: this.tractionReady,
+      compressor: this.tractionReady && this.mr < 9.4,
+    };
+  }
+
+  get clock() {
+    return this.start + this.t;
+  }
+
+  /** Projected seconds late (+) or early (-) at the next halt. */
+  get lateness() {
+    const h = this.nextHalt;
+    if (!h) return 0;
+    const dist = Math.max(0, this.stopAt(h) - this.pos);
+    const eta = this.v > 8 ? dist / Math.max(this.v * 0.8, 1) : hopTime(dist);
+    return this.t + (this.phase === "dwell" ? Math.max(0, this.dwellT) : 0) + eta - h.due;
+  }
+
+  // ---- input ------------------------------------------------------------------------
+
+  input(action: Action) {
+    if (this.status !== "running") return;
+    if (this.phase === "done") {
+      if (this.phaseT > 1.5) {
+        this.ev.onBreak?.();
+        this.nextDuty();
+      }
+      return;
+    }
+    if (action === "up") this.setNotch(this.notch + 1);
+    else if (action === "down") this.setNotch(this.notch - 1);
+    // Space: depart once the guard has rung the bell, otherwise the horn.
+    else if (action === "punch") {
+      if (this.phase === "dwell" && this.guardReady && this.notch <= 0) this.setNotch(2);
+      else this.horn();
+    }
+    else if (action === "kick") this.horn();
+    else if (action === "special") this.setNotch(-5);
+    else if (action === "grab" || action === "left" || action === "right") {
+      const n = VIEWS.length;
+      this.view = VIEWS[(VIEWS.indexOf(this.view) + (action === "left" ? n - 1 : 1)) % n];
+      this.camYaw = 0;
+      this.camPitch = 0;
+      this.zoom = 1;
+      this.viewT = 1.6;
+    }
+  }
+
+  /** Ready to take power: pantograph up and VCB closed (diesel: engine running). */
+  get tractionReady() {
+    return this.panto && (this.vcb || this.diesel) && this.cranking <= 0;
+  }
+
+  get diesel() {
+    return LOCOS[this.rake.loco].kind === "diesel";
+  }
+
+  /** Cab switches: pantograph (diesel: engine start), VCB, sander. */
+  dash(id: string) {
+    if (this.status !== "running" || this.ghost) return;
+    if (id === "panto") {
+      if (this.diesel) {
+        if (this.panto) {
+          this.panto = false;
+          this.say("ENGINE SHUT DOWN", "Press U to start it again", "info");
+        } else {
+          this.panto = true;
+          this.cranking = 4;
+          this.ev.onSound?.("crank");
+          this.say("ENGINE CRANKING", "The diesel fires up in a few seconds", "info");
+        }
+      } else {
+        if (this.panto && this.vcb) {
+          // Lowering under load draws an arc: the breaker trips first.
+          this.vcb = false;
+          this.say("VCB OPENED", "Open the VCB before lowering the pantograph", "info");
+        }
+        this.panto = !this.panto;
+        this.say(this.panto ? "PANTOGRAPH RAISED" : "PANTOGRAPH LOWERED", this.panto ? "25 kV on the roof. Now close the VCB (B)" : "No power to the loco", "info");
+        this.ev.onSound?.("panto");
+      }
+    } else if (id === "vcb") {
+      if (this.diesel) {
+        this.say("DIESEL LOCO", "No VCB: start the engine with U", "info");
+        return;
+      }
+      if (!this.vcb && !this.panto) {
+        this.say("RAISE THE PANTOGRAPH FIRST", "Press U, then close the VCB", "bad");
+        return;
+      }
+      this.vcb = !this.vcb;
+      if (this.vcb && this.notch > 0) this.setNotch(0);
+      this.say(this.vcb ? "VCB CLOSED" : "VCB OPENED", this.vcb ? "Compressors running. Wait for MR pressure before releasing the brakes" : "Traction cut", "info");
+      this.ev.onSound?.("vcb");
+    } else if (id === "sand") {
+      this.sanding = 5;
+      this.ev.onSound?.("brake");
+    }
+  }
+
+  dashOn(id: string) {
+    return id === "panto" ? this.panto : id === "vcb" ? this.vcb : id === "sand" ? this.sanding > 0 : false;
+  }
+
+  /** Sounds the horn; it counts for any level crossing whose whistle board you have passed. */
+  private horn() {
+    const h = this.emu ? "emu" : LOCOS[this.rake.loco].horn;
+    this.ev.onSound?.(h === "emd" ? "airhorn3" : h === "vb" ? "vbhorn" : h === "emu" ? "emuhorn" : "airhorn");
+    for (const c of this.crossings) if (!c.passed && c.pos > this.pos && c.pos - this.pos < WHISTLE + 60) c.horn = true;
+  }
+
+  /** Whether a crossing's gates are down: from well before the train gets there until its last coach is over. */
+  gatesDown(c: Crossing) {
+    return c.pos - this.pos < 900 && c.pos > this.pos - this.trainLen - 15;
+  }
+
+  private checkCrossings(before: number, dt: number) {
+    let near = false;
+    for (const c of this.crossings) {
+      if (Math.abs(c.pos - this.pos) < 220) near = true;
+      if (c.passed) continue;
+      const w = c.pos - WHISTLE;
+      if (!c.warned && before < w && this.pos >= w) {
+        c.warned = true;
+        if (this.ghost) c.horn = true;
+        else this.say("LEVEL CROSSING AHEAD", "W/L board: sound the horn (H)", "info");
+      }
+      if (before < c.pos && this.pos >= c.pos) {
+        c.passed = true;
+        if (this.ghost) continue;
+        if (c.horn) {
+          this.points += 25;
+          this.say("LEVEL CROSSING ✓", "Horn sounded at the whistle board. +25", "good");
+        } else {
+          this.points -= 40;
+          this.rating -= 0.2;
+          this.say("NO HORN AT THE CROSSING", "Always sound the horn at a W/L board. −40", "bad");
+        }
+      }
+    }
+    // The crossing's warning bell, heard as you pass.
+    this.bellT -= dt;
+    if (near && this.v > 1 && this.bellT <= 0 && !this.ghost) {
+      this.bellT = 0.5;
+      this.ev.onSound?.("lcbell");
+    }
+  }
+
+  look(yaw: number, pitch: number) {
+    this.camYaw += yaw;
+    this.camPitch = Math.max(-0.4, Math.min(0.5, this.camPitch + pitch));
+  }
+
+  /** Multiplies the zoom (wheel, pinch, + / - keys). */
+  zoomBy(factor: number) {
+    this.zoom = Math.max(0.45, Math.min(3, this.zoom * factor));
+  }
+
+
+  private setNotch(n: number) {
+    const was = this.notch;
+    this.notch = Math.max(-5, Math.min(4, n)) as Notch;
+    if (this.notch === was) return;
+    if (this.notch < was && this.notch < 0) this.ev.onSound?.("brake");
+    else if (was < 0 && this.notch >= 0) this.ev.onSound?.("brakerelease");
+    else if (!this.emu && LOCOS[this.rake.loco].sound === "tap" && (this.notch > 0 || was > 0)) this.ev.onSound?.("tapchange");
+    else this.ev.onSound?.("lane");
+    if (this.notch === -5) this.say("EMERGENCY BRAKE", "Full brake application", "bad");
+  }
+
+  revive() {
+    if (this.status !== "crashed" || this.lifelines <= 0) return false;
+    this.lifelines--;
+    this.status = "running";
+    // Back on the line after the inquiry, stopped short of where it went wrong, signals cleared.
+    this.v = 0;
+    this.notch = -4;
+    this.emergency = 0;
+    this.pos = Math.max(0, this.pos - 120);
+    for (const s of this.signals) {
+      if (s.pos > this.pos) s.passed = false;
+      if (s.pos > this.pos - 5 && s.pos < this.pos + SIGNAL_GAP * 3) s.hold = 0;
+    }
+    // Restarting on the ghat climb: the bankers buffer up again.
+    this.banker = this.onBankerStretch();
+    this.say("BACK ON DUTY", "Watch the signals and the speed board", "good");
+    return true;
+  }
+
+  // ---- duties -----------------------------------------------------------------------
+
+  /** Builds the timetable and signals for a duty and puts the train at the first platform. */
+  private layout(fast: boolean, up: boolean) {
+    this.fast = fast;
+    this.up = up;
+    const st = this.routeDef.stations;
+    this.line = new LineMap(this.routeDef, up ? st : [...st].reverse());
+    this.banker = false;
+    this.t = 0;
+    this.v = 0;
+    this.notch = -4;
+    this.emergency = 0;
+    this.stats = { perfect: 0, onTime: 0, late: 0, overshoots: 0, overspeed: 0 };
+    this.rating = 0;
+    this.warnedLimit = -1;
+    this.start = up ? this.routeDef.start + Math.floor(this.duty / 2) * 3600 : 17 * 3600 + 52 * 60;
+    const r = this.route;
+    this.halts = [];
+    let due = 0;
+    let prev = 0;
+    r.forEach((s, i) => {
+      if (!this.haltsAt(s, i, r.length)) return;
+      const pos = this.stationPos(i);
+      // Dwell at the previous halt, the run, and a little recovery time.
+      if (i > 0) due += (r[this.halts[this.halts.length - 1].idx].big ? 16 : 10) + (this.emu ? hopTime(pos - prev) + 10 : this.runTime(prev, pos)) + (i === r.length - 1 ? 45 : 0);
+      // Platform number: busy stations have many, wayside halts one or two.
+      const platform = 1 + Math.floor(hash(i * 7 + this.duty, s.en.length) * (s.big ? 6 : 2));
+      this.halts.push({ idx: i, pos, due: Math.round(due), left: Math.random() < 0.5, platform: i === 0 ? 1 : platform });
+      prev = pos;
+    });
+    this.halts[0].arrived = 0;
+    this.halts[0].error = 0;
+    // Each route is shortened, so a 600 m platform covers kilometres of real line: tunnels are cut back to the
+    // platform ends and a river under a platform is left out.
+    const clear = this.platformLen / 2 + 30;
+    const zones = r.map((_, i) => [this.stationPos(i) - clear, this.stationPos(i) + clear]);
+    const toP = ([a, b]: [number, number]): [number, number] => {
+      const p = [this.line.posOfKm(a), this.line.posOfKm(b)].sort((x, y) => x - y);
+      return [p[0], p[1]];
+    };
+    this.tunnelsP = [];
+    for (const t of this.routeDef.tunnels.map(toP)) {
+      let segs: [number, number][] = [t];
+      for (const [z0, z1] of zones) {
+        segs = segs.flatMap(([a, b]): [number, number][] =>
+          b <= z0 || a >= z1
+            ? [[a, b]]
+            : ([
+                [a, Math.min(b, z0)],
+                [Math.max(a, z1), b],
+              ] as [number, number][]).filter(([x, y]) => y > x),
+        );
+      }
+      this.tunnelsP.push(...segs.filter(([a, b]) => b - a >= 40));
+    }
+    this.bridgesP = this.routeDef.bridges.map(toP).filter(([a, b]) => zones.every(([z0, z1]) => b + 25 < z0 || a - 25 > z1));
+    this.next = 1;
+    this.pos = this.stopAt(this.halts[0]);
+    // A signal every SIGNAL_GAP or so. Some are held red for a while when you get near (a train ahead).
+    this.signals = [];
+    const holdChance = Math.min(0.3, 0.12 + this.duty * 0.04);
+    for (let p = this.pos + 420; p < this.lineEnd - 200; p += SIGNAL_GAP * rand(0.85, 1.15)) {
+      const held = !this.ghost && p > this.pos + 1500 && Math.random() < holdChance;
+      this.signals.push({ pos: p, hold: held ? rand(8, 20) : 0, passed: false });
+    }
+    // Level crossings out in the country, clear of platforms, tunnels and bridges (none on the Mumbai suburban line).
+    this.crossings = [];
+    if (this.routeDef.id !== "mumbai") {
+      const busy = [...zones.map(([a, b]) => [a - 150, b + 150]), ...this.tunnelsP.map(([a, b]) => [a - 220, b + 220]), ...this.bridgesP.map(([a, b]) => [a - 160, b + 160])];
+      for (let p = this.pos + 1100; p < this.lineEnd - 400; p += rand(1400, 2800)) {
+        if (busy.some(([a, b]) => p > a - WHISTLE * 0.2 && p < b)) continue;
+        this.crossings.push({ pos: p, horn: false, warned: false, passed: false });
+      }
+    }
+    // Caution orders: one or two stretches of track work with a temporary speed limit, clear of the stations.
+    this.cautions = [];
+    this.cautionTold = false;
+    const free = (a: number, b: number) => zones.every(([z0, z1]) => b < z0 - 200 || a > z1 + 200) && this.crossings.every((c) => b < c.pos - WHISTLE - 50 || a > c.pos + 50);
+    const n = this.ghost ? 1 : 1 + (Math.random() < 0.5 ? 1 : 0);
+    for (let tries = 0; tries < 40 && this.cautions.length < n; tries++) {
+      const a = rand(this.pos + 1500, this.lineEnd - 1500);
+      const b = a + rand(350, 700);
+      if (!free(a, b) || this.cautions.some((c) => b > c.from - 800 && a < c.to + 800)) continue;
+      const line = rangeAt(this.routeDef.limits, this.kmAt(a), this.routeDef.lineKmh);
+      const lim = Math.min(line - 20, [30, 45, 60][Math.floor(Math.random() * 3)]);
+      if (lim < 20) continue;
+      const why = ["track renewal", "bridge work", "ballast cleaning", "welding of rails", "formation repairs"][Math.floor(Math.random() * 5)];
+      const k1 = this.kmAt(a);
+      const k2 = this.kmAt(b);
+      this.cautions.push({ from: a, to: b, lim, why, kmFrom: Math.min(k1, k2), kmTo: Math.max(k1, k2) });
+    }
+    this.cautions.sort((x, y) => x.from - y.from);
+    // Calling-on: a held home signal before a busy station; the platform is still occupied.
+    for (const s of this.signals) {
+      if (s.hold <= 0) continue;
+      const nearHalt = this.halts.some((h) => h.pos - s.pos > 0 && h.pos - s.pos < 1600);
+      if (nearHalt && Math.random() < 0.6) {
+        s.callOn = true;
+        s.hold = 90;
+        s.waitT = 0;
+      }
+    }
+    this.passengers = this.emu ? Math.round(rand(300, 600)) : Math.round(this.seats * rand(0.55, 0.8));
+    this.carried = this.duty === 0 ? 0 : this.carried;
+    this.announcedApproach = -1;
+  }
+
+  /** Seats and berths on the train. */
+  get seats() {
+    return this.emu ? 1200 : this.trainset ? 1128 : this.rake.coaches.reduce((n, id) => n + coachById(id).seats, 0);
+  }
+
+  /** Name of the service, for banners and announcements. */
+  get serviceName() {
+    if (this.service) return `${this.identity.no} ${this.service.en}`;
+    return this.routeDef.services[this.fast ? 0 : 1];
+  }
+
+  /**
+   * Timetable running time between two line positions for this train: line speed (or the balancing speed on a
+   * climb) at 94%, plus time to accelerate and brake.
+   */
+  private runTime(p0: number, p1: number) {
+    const m = this.mass;
+    const spec = LOCOS[this.rake.loco];
+    let t = 0;
+    let vmax = 0;
+    for (let p = p0; p < p1; p += 25) {
+      const lim = this.limitAt(p) / 3.6;
+      const g = this.gradeAt(p);
+      const balance = g > 0 ? (spec.power * (this.onBankerStretch(p) ? 2.6 : 1)) / (m * (G * g + 0.02)) : Infinity;
+      const v = Math.max(5, 0.94 * Math.min(lim, balance));
+      vmax = Math.max(vmax, v);
+      t += Math.min(25, p1 - p) / v;
+    }
+    // Time lost accelerating (about 0.3 m/s²) and braking (about 0.5 m/s²) at each end of the hop.
+    const cruise = t + vmax / 0.6 + vmax / 1.0 + 4;
+    // A short hop never reaches line speed: power up, then brake straight away.
+    const a1 = Math.min(0.45, (0.9 * spec.te) / m);
+    const peak = Math.sqrt((2 * (p1 - p0)) / (1 / a1 + 1 / 0.6));
+    return peak < vmax ? Math.min(cruise, peak / a1 + peak / 0.6 + 2) : cruise;
+  }
+
+  /** On the climb where bankers push (the ghat, uphill). */
+  onBankerStretch(p = this.pos) {
+    const b = this.routeDef.banker;
+    if (!b || this.emu || this.trainset) return false;
+    const st = this.routeDef.stations;
+    const a = st.find((s) => s.en === b.from)?.km ?? 0;
+    const z = st.find((s) => s.en === b.to)?.km ?? 0;
+    const k = this.kmAt(p);
+    return this.line.dir > 0 && k >= Math.min(a, z) - 0.3 && k <= Math.max(a, z) + 0.3;
+  }
+
+  private begin(fast: boolean, up: boolean) {
+    this.dutyPoints = this.points;
+    // Realistic mode: every duty starts with the loco shut down and the air low.
+    this.panto = this.vcb = !this.realistic;
+    this.mr = this.realistic ? 5.2 : 9;
+    this.sanding = 0;
+    this.slipping = false;
+    this.cranking = 0;
+    this.startupTip = false;
+    this.layout(fast, up);
+    this.startDwell(true);
+    this.doors = true;
+    const r = this.route;
+    const first = r[0];
+    const last = r[r.length - 1];
+    const time = fmtClock(this.start).slice(0, 5);
+    if (this.emu) {
+      this.say(`${first.en.toUpperCase()} → ${last.en.toUpperCase()}`, `${fast ? "FAST" : "SLOW"} local. Wait for the guard's bell, then power up`, "info");
+      if (!this.ghost) {
+        this.ev.onSound?.("chime");
+        this.pending = {
+          t: 1.6,
+          lines: [
+            { text: `प्रवाशांनी कृपया लक्ष द्यावे. ${time} ची ${first.mr} ते ${last.mr} जाणारी ${fast ? "जलद" : "धीमी"} लोकल फलाट क्रमांक एक वर उभी आहे.`, lang: "mr-IN" },
+            { text: `यात्रीगण कृपया ध्यान दें. ${time} की ${first.mr} से ${last.mr} जाने वाली ${fast ? "फ़ास्ट" : "धीमी"} लोकल प्लेटफ़ॉर्म क्रमांक एक पर खड़ी है.`, lang: "hi-IN" },
+            { text: `Attention please. The ${time} ${fast ? "fast" : "slow"} local from ${spoken(first)} to ${spoken(last)} is standing on platform number one.`, lang: "en-IN" },
+          ],
+        };
+      }
+      return;
+    }
+    const loco = LOCOS[this.rake.loco];
+    const id = this.identity;
+    const what = this.trainset ? "16-car set" : `${loco.cls} + ${this.rake.coaches.length} ${this.freight ? "wagons" : "coaches"}`;
+    if (this.freight) {
+      this.say(`FREIGHT • ${first.en.toUpperCase()} → ${last.en.toUpperCase()}`, `${what}, ${Math.round(this.mass).toLocaleString()} t. Heavy: brake very early`, "info");
+      return;
+    }
+    const { from, to } = this.ends;
+    this.say(`${id.no} ${id.en.toUpperCase()}`, `${from.en} → ${to.en} • you drive ${first.en} → ${last.en} • ${what}, ${Math.round(this.mass)} t`, "info");
+    // The station announcement before departure, after the chime.
+    this.pa(
+      `यात्रीगण कृपया ध्यान दें. गाड़ी संख्या ${digits(id.no, "hi")}, ${from.hi} से ${to.hi} जाने वाली ${id.hi}, प्लेटफ़ॉर्म संख्या एक पर खड़ी है. यह गाड़ी ${time} बजे रवाना होगी.`,
+      `May I have your attention please. Train number ${digits(id.no, "en")}, ${id.en} from ${from.en} to ${to.en}, is standing on platform number one. It will depart at ${time}.`,
+      `प्रवाशांनी कृपया लक्ष द्यावे. गाडी क्रमांक ${digits(id.no, "mr")}, ${from.hi} ते ${to.hi} जाणारी ${id.mr}, फलाट क्रमांक एक वर उभी आहे.`,
+    );
+  }
+
+  /** Number and name of this train, as announced (odd numbers out, even numbers back, as on Indian Railways). */
+  get identity() {
+    const ids: Record<string, Record<string, number>> = {
+      ghat: { sf: 12971, pass: 51317, t18: 22225 },
+      agra: { sf: 12419, pass: 64911, t18: 22435 },
+      konkan: { sf: 12977, pass: 50105, t18: 22239 },
+      dudhsagar: { sf: 17311, pass: 57271, t18: 22245 },
+      nashik: { sf: 11061, pass: 51153, t18: 22223 },
+      mumbai: { sf: 0, pass: 0, t18: 0 },
+    };
+    const t = this.service;
+    if (t) return { no: String(this.up ? t.no : t.back), en: t.en, hi: t.hi, mr: t.hi };
+    const kind = this.trainset ? "t18" : this.fast ? "sf" : "pass";
+    const no = String(ids[this.routeDef.id][kind] + (this.up ? 0 : 1));
+    const dest = this.route[this.route.length - 1];
+    if (this.trainset) return { no, en: "Vande Bharat Express", hi: "वंदे भारत एक्सप्रेस", mr: "वंदे भारत एक्सप्रेस" };
+    if (!this.fast) return { no, en: `${dest.en} Passenger`, hi: `${dest.mr} पैसेंजर`, mr: `${dest.mr} पॅसेंजर` };
+    if (this.routeDef.id === "agra") return { no, en: "Yamuna Superfast Express", hi: "यमुना सुपरफ़ास्ट एक्सप्रेस", mr: "यमुना सुपरफास्ट एक्सप्रेस" };
+    if (this.routeDef.id === "konkan") return { no, en: "Konkan Coast Superfast Express", hi: "कोंकण कोस्ट सुपरफ़ास्ट एक्सप्रेस", mr: "कोकण कोस्ट सुपरफास्ट एक्सप्रेस" };
+    if (this.routeDef.id === "dudhsagar") return { no, en: "Dudhsagar Express", hi: "दूधसागर एक्सप्रेस", mr: "दूधसागर एक्सप्रेस" };
+    return { no, en: "Ghat Rani Superfast Express", hi: "घाट रानी सुपरफ़ास्ट एक्सप्रेस", mr: "घाट राणी सुपरफास्ट एक्सप्रेस" };
+  }
+
+  /** Announcement in the route's languages: Hindi, English, then Marathi in Maharashtra. */
+  private announce(mr: string, hi: string, en: string): Speech[] {
+    const out: Speech[] = [];
+    if (this.emu) {
+      // Mumbai suburban keeps its own order: Marathi first.
+      out.push({ text: mr, lang: "mr-IN" }, { text: hi, lang: "hi-IN" }, { text: en, lang: "en-IN" });
+      return out;
+    }
+    out.push({ text: hi, lang: "hi-IN" }, { text: en, lang: "en-IN" });
+    if (this.routeDef.langs.includes("mr")) out.push({ text: mr, lang: "mr-IN" });
+    return out;
+  }
+
+  /** A station public-address announcement: the chime, then the voice a moment later. */
+  private pa(hi: string, en: string, mr: string) {
+    if (this.ghost) return;
+    this.ev.onSound?.("chime");
+    this.pending = { t: 1.6, lines: this.announce(mr, hi, en) };
+  }
+
+  private pending: { t: number; lines: Speech[] } | null = null;
+
+  private nextDuty() {
+    this.duty++;
+    this.report = null;
+    // Alternate: out to the far end, then back.
+    this.begin(this.fast, !this.up);
+  }
+
+  private startDwell(big: boolean) {
+    this.phase = "dwell";
+    this.phaseT = 0;
+    this.dwellT = big ? 16 : 10;
+    this.guardReady = false;
+    this.doors = true;
+    // Bankers buffer up at the foot of the ghat and drop off at the top.
+    const b = this.routeDef.banker;
+    const here = this.route[this.halts[this.next - 1]?.idx ?? 0]?.en;
+    if (b && !this.emu && !this.trainset && this.line.dir > 0) {
+      if (here === b.from && !this.banker) {
+        this.banker = true;
+        this.dwellT = Math.max(this.dwellT, 20);
+        this.say("BANKERS ATTACHED", "Two banker engines at the rear will push you up the ghat. Power up gently", "good");
+        this.ev.onSound?.("clank");
+      } else if (here === b.to && this.banker) {
+        this.banker = false;
+        this.say("BANKERS DETACHED", "Top of the ghat. You are on your own again", "info");
+        this.ev.onSound?.("clank");
+      }
+    }
+  }
+
+  // ---- simulation ---------------------------------------------------------------------
+
+  update(dt: number) {
+    if (this.status !== "running") return;
+    dt = Math.min(dt, 0.05);
+    this.phaseT += dt;
+    this.viewT = Math.max(0, this.viewT - dt);
+    if (this.banner) {
+      this.banner.t -= dt;
+      if (this.banner.t <= 0) this.banner = null;
+    }
+    if (this.pending) {
+      this.pending.t -= dt;
+      if (this.pending.t <= 0) {
+        this.speak(this.pending.lines);
+        this.pending = null;
+      }
+    }
+    if (this.ghost) {
+      // The title-screen demo follows the route and train picked on the menu.
+      const key = this.pickKey();
+      if (key !== this.configKey) {
+        this.configKey = key;
+        this.routeDef = selectedRoute();
+        this.rake = selectedRake(this.routeDef);
+        this.setTrain();
+        this.duty = 0;
+        this.begin(this.choose(servicePref.get()), true);
+      }
+    }
+    if (this.phase === "done") {
+      if (this.ghost && this.phaseT > 3) this.nextDuty();
+      return;
+    }
+    this.t += dt;
+    if (this.ghost) this.autopilot();
+
+    const n = this.emergency > 0 ? -5 : this.notch;
+    // Air brakes: the brake handle sets a target, the brake cylinders fill and empty over seconds (faster with the
+    // EMU's electro-pneumatic brakes, slower down a long freight's brake pipe). 1 = full service, 1.7 = emergency.
+    // Realistic mode: the compressors fill the main reservoir once the loco is powered; below 6 kg/cm² the
+    // brake pipe cannot charge and the brakes stay on.
+    if (this.cranking > 0) this.cranking -= dt;
+    if (this.sanding > 0) this.sanding -= dt;
+    if (this.tractionReady) this.mr = Math.min(9.5, this.mr + 0.32 * dt);
+    const held = this.mr < 6 ? 0.6 : 0;
+    const want = Math.max(held, n === -5 ? 1.7 : n < 0 ? -n / 4 : 0);
+    this.warnT -= dt;
+    if (this.realistic && !this.ghost && this.warnT <= 0) {
+      if (n > 0 && !this.tractionReady) {
+        this.warnT = 3;
+        this.say("NO TRACTION", this.diesel ? "Start the engine first (U)" : !this.panto ? "Raise the pantograph (U), then close the VCB (B)" : "Close the VCB (B)", "bad");
+      } else if (n > 0 && held) {
+        this.warnT = 3;
+        this.say(`BRAKES WON'T RELEASE • MR ${this.mr.toFixed(1)}`, "Wait for the main reservoir to reach 6 kg/cm²", "bad");
+      }
+    }
+    if (!this.cautionTold && this.cautions.length && this.phase === "dwell" && !this.banner && !this.ghost) {
+      this.cautionTold = true;
+      const c = this.cautions[0];
+      this.say(`CAUTION ORDER${this.cautions.length > 1 ? ` (1 OF ${this.cautions.length})` : ""}`, `${c.lim} km/h between km ${c.kmFrom.toFixed(1)} and ${c.kmTo.toFixed(1)}: ${c.why}`, "info");
+    }
+    if (this.realistic && !this.startupTip && this.phase === "dwell" && !this.banner) {
+      this.startupTip = true;
+      this.say("START-UP", this.diesel ? "Start the engine (U), wait for air, then power up" : "Raise the pantograph (U), close the VCB (B), wait for air", "info");
+    }
+    const base = this.emu ? 1.3 : this.freight ? 0.22 : this.trainset ? 0.8 : 0.45;
+    const rate = base * (want > this.brakeFrac ? (want > 1 ? 3 : 1) : 0.65);
+    this.brakeFrac += Math.max(-rate * dt, Math.min(rate * dt, want - this.brakeFrac));
+    const bf = this.brakeFrac;
+    /** Deceleration from the brakes as they are now, between full service and emergency. */
+    const braking = (full: number, emerg: number) => Math.min(bf, 1) * full + (Math.max(0, bf - 1) / 0.7) * (emerg - full);
+    let a = 0;
+    if (this.emu) {
+      // EMU: traction fades with speed; full service brakes about 1.2 m/s².
+      if (n > 0 && !this.doors && this.tractionReady) a = n * 0.28 * Math.max(0.2, 1 - this.v / 31);
+      a -= braking(1.2, 1.9);
+      a -= 0.012 + this.v * 0.0012;
+      if (this.v <= 0 && a < 0) a = 0;
+    } else {
+      // Engine (and bankers): tractive effort limited by power at speed, over the whole train's mass.
+      const spec = LOCOS[this.rake.loco];
+      const m = this.mass;
+      const v = Math.max(this.v, 0.5);
+      this.slipping = false;
+      if (n > 0 && !this.doors && this.tractionReady) {
+        let f = (n / 4) * Math.min(spec.te, spec.power / v);
+        // Wheel slip (realistic mode): more pull than the rails can grip. Damp tunnels and ghat curves grip less;
+        // sand helps. The engine's own weight presses its wheels on the rail.
+        if (this.realistic && !this.trainset) {
+          // Modern locos have slip control: about 0.38 on dry rail, less climbing a ghat or in a damp tunnel.
+          const mu = (this.inTunnel() ? 0.29 : this.grade > 0.012 ? 0.33 : 0.38) + (this.sanding > 0 ? 0.08 : 0);
+          const grip = spec.mass * G * mu;
+          if (f > grip) {
+            this.slipping = true;
+            f = grip * 0.8;
+            if (this.warnT <= 0) {
+              this.warnT = 2.5;
+              this.say("WHEEL SLIP", "Ease the power or put sand down (N)", "bad");
+              this.ev.onSound?.("clank");
+            }
+          }
+        }
+        if (this.banker && this.onBankerStretch()) f += (n / 4) * Math.min(700, 7400 / v);
+        a = f / m;
+      }
+      // Brakes still dragging after a release slow the start, as on a real train.
+      a -= braking(4 * (this.trainset ? 0.24 : this.freight ? 0.13 : 0.17), this.trainset ? 1.3 : 1.15);
+      // Gravity on the grade, rolling and air resistance.
+      a -= G * this.grade + 0.008 + this.v * 0.0004 + this.v * this.v * 0.000035;
+      // Held on the brakes, the train does not roll back.
+      if (this.v <= 0 && (n <= 0 || bf > 0.05) && a < 0) a = 0;
+    }
+    this.v = Math.max(0, this.v + a * dt);
+    // The air brakes hiss as the train comes to a stand after a run.
+    if (this.v > 3) this.rolled = true;
+    else if (this.v === 0 && this.rolled) {
+      this.rolled = false;
+      if (!this.ghost) this.ev.onSound?.("airbrake");
+    }
+    if (this.emergency > 0) {
+      this.emergency -= dt;
+      if (this.v === 0) this.emergency = 0;
+    }
+    const before = this.pos;
+    this.pos += this.v * dt;
+
+    this.checkSignals(before, dt);
+    if (this.status !== "running") return;
+    this.checkCrossings(before, dt);
+    this.checkSpeed(dt);
+    if (this.phase === "dwell") this.updateDwell(dt);
+    else this.updateRun();
+  }
+
+  /** Driver for the hub preview and the attract mode: keep to limits and signals, brake on a curve to the marker. */
+  private autopilot() {
+    if (this.phase === "dwell") {
+      this.notch = this.guardReady ? 4 : -3;
+      return;
+    }
+    let target = this.limit / 3.6 - 1.2;
+    const brakeA = this.emu ? 0.7 : 0.42;
+    for (let d = 30; d <= (this.emu ? 480 : 1500); d += 30) {
+      const ahead = this.limitAt(this.pos + d) / 3.6 - 1.2;
+      if (ahead < target) target = Math.min(target, Math.sqrt(ahead * ahead + 2 * brakeA * Math.max(0, d - 25)));
+    }
+    const sig = this.nextSignal;
+    if (sig && sig.aspect === "R") target = Math.min(target, sig.s.callOnLit ? 13 / 3.6 : Math.sqrt(Math.max(0, 2 * brakeA * (sig.dist - 30))));
+    const h = this.nextHalt;
+    if (h) target = Math.min(target, Math.sqrt(Math.max(0, 2 * (this.emu ? 0.85 : 0.5) * (this.stopAt(h) - this.pos - 0.5))) + 0.2);
+    const err = target - this.v;
+    this.notch = (err > 2 ? 4 : err > 0.6 ? 2 : err > -0.3 ? 0 : err > -1.5 ? -2 : -4) as Notch;
+    if (h && this.stopAt(h) - this.pos < 1.2) this.notch = -4;
+  }
+
+  private checkSignals(before: number, dt: number) {
+    for (let i = 0; i < this.signals.length; i++) {
+      const s = this.signals[i];
+      // A held signal clears some time after you get close (the train ahead moves on).
+      if (s.hold > 0 && s.pos - this.pos < 700) s.hold = Math.max(0, s.hold - dt);
+      // Calling-on: stand at the red home signal a few seconds and the small white light comes on.
+      if (s.callOn && s.hold > 0 && !s.callOnLit && s.pos > this.pos && s.pos - this.pos < 120 && this.v < 0.3) {
+        s.waitT = (s.waitT ?? 0) + dt;
+        if (s.waitT > 6) {
+          s.callOnLit = true;
+          this.say("CALLING-ON SIGNAL", "Pass the red signal at 15 km/h, ready to stop. The platform is occupied", "info");
+          this.ev.onSound?.("bell");
+        }
+      }
+      if (!s.passed && before < s.pos && this.pos >= s.pos) {
+        s.passed = true;
+        // Passing red on calling-on is allowed at 15 km/h.
+        if (this.aspect(i) === "R" && s.callOnLit && this.kmh <= 16) {
+          s.callOnUsed = true;
+          continue;
+        }
+        if (this.aspect(i) === "R" && !this.ghost) {
+          this.status = "crashed";
+          this.v = 0;
+          this.ev.onSound?.("crash");
+          this.ev.onCrash?.("spad");
+          return;
+        }
+      }
+    }
+  }
+
+  private checkSpeed(dt: number) {
+    const lim = this.limit;
+    // Warn once per restriction, about 500 m before it starts.
+    const ahead = this.limitAhead;
+    if (ahead && Math.abs(this.pos + ahead.dist - this.warnedLimit) > 120 && this.banner?.tone !== "bad") {
+      this.warnedLimit = this.pos + ahead.dist;
+      this.say(`CAUTION: ${ahead.lim} KM/H AHEAD`, `Speed restriction in ${ahead.dist} m. Start braking`, "info");
+      this.ev.onSound?.("lane");
+    }
+    if (lim < this.lastLimit) this.say(`LIMIT ${lim} KM/H`, "Speed restriction: ease off", "info");
+    else if (lim > this.lastLimit) this.say(`LINE SPEED ${lim}`, "Restriction over", "good");
+    this.lastLimit = lim;
+    const over = this.kmh - lim;
+    if (over > 3 && !this.ghost) {
+      const was = this.overspeedT;
+      this.overspeedT += dt;
+      this.points -= dt * 5;
+      // Overspeed alarm: a beep every half second.
+      if (Math.floor(this.overspeedT * 2) !== Math.floor(was * 2)) this.ev.onSound?.("clank");
+      // Far over the limit, the safety system trips the brakes.
+      if (over > 15 && this.emergency <= 0) {
+        this.emergency = 4;
+        this.points -= 150;
+        this.stats.overspeed++;
+        this.rating -= 0.5;
+        this.say("AUTO EMERGENCY BRAKE", `Overspeed: ${Math.round(this.kmh)} in a ${lim} zone. −150`, "bad");
+        this.ev.onSound?.("brake");
+      }
+    } else this.overspeedT = 0;
+  }
+
+  /** The next lower speed limit within 500 m, or null. */
+  get limitAhead() {
+    for (let d = 20; d <= 500; d += 20) {
+      const l = this.limitAt(this.pos + d);
+      if (l < this.limit) return { lim: l, dist: d };
+    }
+    return null;
+  }
+
+  /** True while the overspeed alarm is sounding. */
+  get overspeed() {
+    return this.overspeedT > 0;
+  }
+
+  private updateDwell(dt: number) {
+    this.dwellT -= dt;
+    // Passengers off and on, in a rush at first.
+    if (this.doors && this.dwellT > 3 && Math.random() < dt * 4) {
+      const big = this.route[this.atHalt?.idx ?? 0].big;
+      const rate = (big ? 70 : 32) * (this.emu ? 1 : 0.35);
+      const first = this.next === 1;
+      const off = first ? 0 : Math.round(rand(0, rate * 0.5));
+      const on = Math.round(rand(rate * 0.2, rate * (this.up ? 0.7 : 0.4)));
+      const out = Math.min(this.passengers, off);
+      this.passengers = Math.min(this.emu ? 5200 : Math.round(this.seats * 1.3), this.passengers - out + on);
+      this.carried += out;
+      this.points += out * 0.3;
+    }
+    if (this.doors && this.dwellT <= 1.5) this.doors = false;
+    if (!this.guardReady && this.dwellT <= 0) {
+      this.guardReady = true;
+      this.ev.onSound?.("bell");
+      this.say("GUARD: READY ✓", this.emu ? "Ding ding! Release the brake and power up" : "Green flag and whistle. Release the brake and power up", "good");
+    }
+    // Moving off before the guard's bell leaves people behind.
+    if (this.v > 0.5) {
+      if (!this.guardReady && !this.ghost) {
+        this.points -= 120;
+        this.say("NO GUARD SIGNAL!", "You moved before the bell. Passengers left behind. −120", "bad");
+        this.ev.onSound?.("whistle");
+      }
+      this.doors = false;
+      this.depart();
+    }
+  }
+
+  private depart() {
+    this.phase = "run";
+    this.phaseT = 0;
+    const h = this.nextHalt;
+    if (!h) return;
+    const s = this.route[h.idx];
+    const mr = this.routeDef.langs.includes("mr");
+    this.say(`NEXT: ${s.en.toUpperCase()}`, mr ? `पुढील स्थानक ${s.mr} • अगला स्टेशन ${s.mr}` : `अगला स्टेशन ${s.mr}`, "info");
+    // On-board announcement: the coach chime, then the next station.
+    if (!this.freight && !this.ghost) {
+      this.ev.onSound?.("onboard");
+      this.pending = { t: 1.1, lines: this.announce(`पुढील स्थानक ${s.mr}`, `अगला स्टेशन ${s.mr} है.`, `The next station is ${spoken(s)}.`) };
+    }
+  }
+
+  private updateRun() {
+    const h = this.nextHalt;
+    if (!h) return;
+    const stop = this.stopAt(h);
+    const togo = stop - this.pos;
+    const s = this.route[h.idx];
+    const terminus = h.idx === this.route.length - 1;
+    const ends = terminus && this.terminates;
+    if (togo < 650 && this.announcedApproach !== this.next && !this.emu) {
+      this.announcedApproach = this.next;
+      // The station's announcement as the train comes in: number, name, from, to, platform.
+      if (!this.freight) {
+        const id = this.identity;
+        const { from, to } = this.ends;
+        this.pa(
+          `यात्रीगण कृपया ध्यान दें. गाड़ी संख्या ${digits(id.no, "hi")}, ${from.hi} से ${to.hi} जाने वाली ${id.hi}, थोड़ी ही देर में प्लेटफ़ॉर्म संख्या ${h.platform} पर आ रही है.${ends ? " यह गाड़ी यहीं समाप्त होगी." : ""}`,
+          `May I have your attention please. Train number ${digits(id.no, "en")}, ${id.en} from ${from.en} to ${to.en}, is arriving shortly on platform number ${h.platform}.${ends ? " This train will terminate here." : ""}`,
+          `प्रवाशांनी कृपया लक्ष द्यावे. गाडी क्रमांक ${digits(id.no, "mr")}, ${from.hi} ते ${to.hi} जाणारी ${id.mr}, थोड्याच वेळात फलाट क्रमांक ${h.platform} वर येत आहे.`,
+        );
+      }
+    }
+    if (togo < 650 && this.announcedApproach !== this.next && this.emu) {
+      this.announcedApproach = this.next;
+      const side = h.left;
+      this.speak(this.announce(
+        `${s.mr} स्थानक. ${terminus ? "ही गाडी इथेच थांबते." : `दरवाजे ${side ? "डाव्या" : "उजव्या"} बाजूला उघडतील.`}`,
+        `${s.mr} स्टेशन. ${terminus ? "यह गाड़ी यहीं तक है." : `दरवाज़े ${side ? "बाईं" : "दाईं"} तरफ़ खुलेंगे.`}`,
+        `${s.en}. ${terminus ? "This train terminates here." : `Doors will open on the ${side ? "left" : "right"} side.`}`,
+      ));
+    }
+    // The buffer stops at the terminus.
+    if (terminus && this.pos > stop + BUFFER) {
+      this.pos = stop + BUFFER;
+      if (this.v > 1.5 && !this.ghost) {
+        this.status = "crashed";
+        this.v = 0;
+        this.ev.onSound?.("crash");
+        this.ev.onCrash?.("buffer");
+        return;
+      }
+      this.v = 0;
+    }
+    // Stopped alongside the platform: a halt. Stopped further back (at a signal) is just waiting.
+    if (this.v < 0.05 && this.notch <= 0 && togo < 45 && togo > -this.platformLen * 0.6) {
+      this.arrive(h, -togo);
+      return;
+    }
+    // Ran through the platform without stopping.
+    if (togo <= -this.platformLen * 0.6) {
+      this.points -= 300;
+      this.stats.overshoots++;
+      this.rating -= 1;
+      this.say(`MISSED ${s.en.toUpperCase()}!`, "You ran through a halt. Furious passengers. −300", "bad");
+      this.ev.onSound?.("crash");
+      h.arrived = this.t;
+      h.error = -togo;
+      this.next++;
+      this.announcedApproach = -1;
+      if (!this.nextHalt) this.finish();
+      else this.depart();
+    }
+  }
+
+  private arrive(h: Halt, error: number) {
+    h.arrived = this.t;
+    h.error = error;
+    const late = this.t - h.due;
+    const s = this.route[h.idx];
+    const e = Math.abs(error);
+    let pts = 0;
+    let msg: string;
+    this.rating += e <= 2 ? 1 : e <= 6 ? 0.7 : e <= 15 ? 0.3 : -0.5;
+    this.rating += late >= -45 && late <= 20 ? 1 : late < 0 ? 0.6 : late <= 60 ? 0.5 : -0.3;
+    if (e <= 2) {
+      pts += 300;
+      this.stats.perfect++;
+      msg = `${pick(GOOD)} ${e.toFixed(1)} m from the marker. +300`;
+    } else if (e <= 6) {
+      pts += 150;
+      msg = `Good stop, ${e.toFixed(1)} m off the marker. +150`;
+    } else if (e <= 15) {
+      pts += 50;
+      msg = `${error > 0 ? "Overshot" : "Short of"} the marker by ${e.toFixed(0)} m. +50`;
+    } else {
+      pts -= 100;
+      this.stats.overshoots++;
+      msg = `${error > 0 ? "Overshot" : "Stopped short"} by ${e.toFixed(0)} m: coaches off the platform. −100`;
+    }
+    let timing: string;
+    if (late >= -45 && late <= 20) {
+      pts += 200;
+      this.stats.onTime++;
+      timing = "On time +200";
+    } else if (late < 0) {
+      pts += 60;
+      timing = `${Math.round(-late)} s early +60`;
+    } else if (late <= 60) {
+      pts += 80;
+      timing = `${Math.round(late)} s late +80`;
+    } else {
+      pts -= 50;
+      this.stats.late++;
+      timing = `${Math.round(late)} s late −50`;
+    }
+    this.points += pts;
+    this.say(s.en.toUpperCase(), `${msg} • ${timing}`, e <= 6 ? "good" : e <= 15 ? "info" : "bad");
+    this.ev.onSound?.(e <= 6 ? "level" : "stumble");
+    this.notch = -4;
+    this.next++;
+    if (!this.nextHalt) {
+      // Everyone off at the end of the line.
+      this.carried += this.passengers;
+      this.points += this.passengers * 0.3;
+      this.passengers = 0;
+      this.doors = true;
+      this.finish();
+      return;
+    }
+    this.startDwell(s.big);
+  }
+
+  private finish() {
+    this.phase = "done";
+    this.phaseT = 0;
+    const st = this.stats;
+    const stops = this.halts.length - 1;
+    const ratio = this.rating / (2 * Math.max(1, stops));
+    const grade = ratio > 0.85 ? "A+" : ratio > 0.7 ? "A" : ratio > 0.5 ? "B" : ratio > 0.3 ? "C" : "D";
+    const last = this.route[this.route.length - 1];
+    this.report = {
+      title: `${last.en.toUpperCase()} • DUTY COMPLETE`,
+      grade,
+      lines: [
+        `${this.emu ? (this.fast ? "Fast local" : "Slow local") : `${this.serviceName}, ${LOCOS[this.rake.loco].cls} + ${this.rake.coaches.length}`}, ${this.route[0].en} → ${last.en}: ${Math.floor(this.t / 60)} min ${Math.round(this.t % 60)} s`,
+        `Perfect stops ${st.perfect}/${stops} • On time ${st.onTime}/${stops}`,
+        `Bad stops ${st.overshoots} • Overspeed trips ${st.overspeed} • Late ${st.late}`,
+        `Passengers carried ${this.carried.toLocaleString()} • Score ${this.score.toLocaleString()}`,
+      ],
+    };
+    // Career: coins and experience for the duty, saved on the device.
+    if (!this.ghost) {
+      const gained = Math.max(0, Math.round(this.points - this.dutyPoints));
+      this.earned = Math.max(10, Math.round(gained / 20)) + (grade === "A+" ? 50 : grade === "A" ? 25 : 0);
+      coinsPref.set(coinsPref.get() + this.earned);
+      xpPref.set(xpPref.get() + gained);
+      dutiesPref.set(dutiesPref.get() + 1);
+      this.report.lines.push(`Earned 🪙 ${this.earned} coins • +${gained.toLocaleString()} XP`);
+    }
+    this.ev.onSound?.("cheer");
+    if (this.emu)
+      this.speak(this.announce(
+        `${last.mr}. ही गाडी इथेच थांबते. कृपया सर्व प्रवाशांनी उतरावे.`,
+        `${last.mr}. यह गाड़ी यहीं तक है. कृपया सभी यात्री उतर जाएं.`,
+        `${spoken(last)}. This train terminates here. Thank you for travelling with us.`,
+      ));
+    else if (!this.freight) {
+      const id = this.identity;
+      const pf = this.halts[this.halts.length - 1].platform;
+      const { from, to } = this.ends;
+      if (this.terminates)
+        this.pa(
+          `यात्रीगण कृपया ध्यान दें. गाड़ी संख्या ${digits(id.no, "hi")}, ${id.hi}, प्लेटफ़ॉर्म संख्या ${pf} पर आ चुकी है. यह गाड़ी यहीं समाप्त होती है. कृपया अपना सामान साथ ले जाएं. आपकी यात्रा मंगलमय हो.`,
+          `May I have your attention please. Train number ${digits(id.no, "en")}, ${id.en}, has arrived on platform number ${pf}. This train terminates here. Please take all your belongings with you. We wish you a pleasant journey.`,
+          `प्रवाशांनी कृपया लक्ष द्यावे. गाडी क्रमांक ${digits(id.no, "mr")}, ${id.mr}, फलाट क्रमांक ${pf} वर आली आहे. ही गाडी इथेच थांबते. आपला प्रवास सुखाचा होवो.`,
+        );
+      // A through train: it goes on beyond your stretch (the next crew takes over here).
+      else
+        this.pa(
+          `यात्रीगण कृपया ध्यान दें. गाड़ी संख्या ${digits(id.no, "hi")}, ${from.hi} से ${to.hi} जाने वाली ${id.hi}, प्लेटफ़ॉर्म संख्या ${pf} पर आ चुकी है.`,
+          `May I have your attention please. Train number ${digits(id.no, "en")}, ${id.en} from ${from.en} to ${to.en}, has arrived on platform number ${pf}.`,
+          `प्रवाशांनी कृपया लक्ष द्यावे. गाडी क्रमांक ${digits(id.no, "mr")}, ${from.hi} ते ${to.hi} जाणारी ${id.mr}, फलाट क्रमांक ${pf} वर आली आहे.`,
+        );
+    }
+  }
+
+  private speak(lines: Speech[]) {
+    // Settings can switch the spoken announcements off (the chime still plays).
+    if (!this.ghost && voicePref.get() !== 0) this.ev.onSpeak?.(lines);
+  }
+
+  private say(text: string, sub: string, tone: Banner["tone"]) {
+    this.banner = { text, sub, t: 3.4, tone };
+  }
+}
+
+const DIGITS = {
+  hi: ["शून्य", "एक", "दो", "तीन", "चार", "पाँच", "छह", "सात", "आठ", "नौ"],
+  mr: ["शून्य", "एक", "दोन", "तीन", "चार", "पाच", "सहा", "सात", "आठ", "नऊ"],
+  en: ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"],
+};
+
+/** A train number read digit by digit, as the announcers do: "one two nine seven one". */
+export function digits(no: string, lang: keyof typeof DIGITS) {
+  return no
+    .split("")
+    .map((d) => DIGITS[lang][Number(d)] ?? d)
+    .join(" ");
+}
+
+/** How a station is said in English (the boards abbreviate some). */
+const spoken = (s: Station) => s.spoken ?? s.en;
+
+/** 08:05:30 style. */
+export function fmtClock(sec: number) {
+  const s = ((Math.floor(sec) % 86400) + 86400) % 86400;
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const ss = s % 60;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(ss).padStart(2, "0")}`;
+}

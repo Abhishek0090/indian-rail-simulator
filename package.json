@@ -1,0 +1,44 @@
+{
+  "name": "indian-train-yatra",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Indian Train Yatra: an Indian train simulator for the browser (Next.js + Three.js)",
+  "author": "Abhishek Pal",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "npx serve@latest out",
+    "lint": "eslint",
+    "typecheck": "tsc --noEmit",
+    "test": "node scripts/smoke-test.mjs",
+    "check": "npm run lint && npm run typecheck && npm test && npm run build",
+    "icons": "node scripts/generate-icons.mjs",
+    "share": "node scripts/make-share.mjs",
+    "models": "node scripts/convert-models.mjs",
+    "routes": "node scripts/fetch-route-geometry.mjs",
+    "playables": "node scripts/build-playables.mjs",
+    "crazygames": "node scripts/build-playables.mjs --platform crazygames",
+    "poki": "node scripts/build-playables.mjs --platform poki",
+    "gamedistribution": "node scripts/build-playables.mjs --platform gamedistribution",
+    "portals": "node scripts/build-playables.mjs && node scripts/build-playables.mjs --platform crazygames && node scripts/build-playables.mjs --platform poki && node scripts/build-playables.mjs --platform gamedistribution"
+  },
+  "dependencies": {
+    "next": "16.4.6",
+    "react": "19.2.8",
+    "react-dom": "19.2.8",
+    "three": "0.181.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@types/three": "0.181.0",
+    "esbuild": "0.25.10",
+    "eslint": "^9",
+    "eslint-config-next": "16.4.6",
+    "typescript": "^5"
+  },
+  "engines": {
+    "node": ">=20.9"
+  }
+}

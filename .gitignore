@@ -1,0 +1,55 @@
+# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
+
+# dependencies
+/node_modules
+/.pnp
+.pnp.*
+.yarn/*
+!.yarn/patches
+!.yarn/plugins
+!.yarn/releases
+!.yarn/versions
+
+# testing
+/coverage
+
+# next.js
+/.next/
+/out/
+
+# production
+/build
+
+# misc
+.DS_Store
+*.pem
+
+# debug
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# env files (can opt-in for committing if needed)
+.env*
+
+# vercel
+.vercel
+
+# typescript
+*.tsbuildinfo
+next-env.d.ts
+
+# copy-paste setup/update scripts (generated, very large)
+/indian-train-yatra-share/
+
+# moved-aside files from sync-indian-train-yatra.mjs
+/.sync-backup/
+
+# YouTube Playables bundles (npm run playables)
+/playables/
+# CrazyGames bundles (npm run crazygames)
+/crazygames/
+# Poki and GameDistribution bundles (npm run poki / npm run gamedistribution)
+/poki/
+/gamedistribution/
