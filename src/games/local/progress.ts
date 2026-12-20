@@ -26,6 +26,19 @@ export const voicePref = storedNumber("indian-train-yatra:yatra-voice", 1);
 export const startViewPref = storedNumber("indian-train-yatra:yatra-start-view");
 /** Realistic mode (1 on): the start-up routine, main reservoir pressure and wheel slip. */
 export const realisticPref = storedNumber("indian-train-yatra:yatra-realistic");
+/** Graphics: 0 Auto (High), 1 Low, 2 Medium, 3 High (the default). Phones get full quality too. */
+/** Weather: 0 Auto (by the line and the hour), 1 Clear, 2 Monsoon rain, 3 Fog. */
+export const weatherPref = storedNumber("indian-train-yatra:yatra-weather");
+export const WEATHERS = ["Auto", "Clear", "Rain", "Fog"] as const;
+/** Kavach train protection in the cab (1 on, the default). */
+export const kavachPref = storedNumber("indian-train-yatra:yatra-kavach", 1);
+export const graphicsPref = storedNumber("indian-train-yatra:yatra-graphics", 3);
+export const GRAPHICS = ["Auto", "Low", "Medium", "High"] as const;
+/** The graphics level in use: 1 Low, 2 Medium, 3 High. */
+export function graphicsLevel(): 1 | 2 | 3 {
+  const p = Math.round(graphicsPref.get());
+  return p >= 1 && p <= 3 ? (p as 1 | 2 | 3) : 3;
+}
 
 /** The main menu asks the title-screen demo for a close, slowly turning look at the train (a showroom). */
 export const menuCamera = { showroom: false };

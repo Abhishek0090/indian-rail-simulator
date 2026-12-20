@@ -139,6 +139,8 @@ export interface ArcadeGame {
   readonly locoSound?: LocoSound;
   /** Train rumble loudness, 0..1, polled every frame. */
   readonly rumble?: number;
+  /** Rain loudness, 0..1, polled every frame. */
+  readonly rainLevel?: number;
   /** Car engine for racing games, polled every frame: throttle load and rpm, each 0..1. */
   readonly engine?: { load: number; rpm: number };
   /** An open shop or choice screen; the shell shows it and frees the mouse. */
@@ -281,6 +283,8 @@ export interface HomeUiProps {
   toggleMute: () => void;
   /** Show the link back to the arcade hub (not inside games platforms). */
   showBack: boolean;
+  /** The Install button in the menu's top bar: on the website (not inside a games portal), until installed. */
+  showInstall: boolean;
   /** Offer the sound switch (YouTube has its own). */
   showMute: boolean;
   canInstall: boolean;

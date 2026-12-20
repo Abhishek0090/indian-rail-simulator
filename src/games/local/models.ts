@@ -13,11 +13,18 @@ export const ALL_MODELS: ModelId[] = ["wag9", "lhb", "dd", "building1", "buildin
 
 const ready = new Map<ModelId, THREE.Object3D>();
 const asked = new Set<ModelId>();
+const failed = new Set<ModelId>();
 let version = 0;
 
 /** Bumps each time a model arrives, so the scene can rebuild trains and stations with it. */
 export function modelsVersion() {
   return version;
+}
+
+/** True once every model asked for has arrived or failed, so the scene never shows a built-in stand-in first. */
+export function modelsSettled() {
+  for (const id of asked) if (!ready.has(id) && !failed.has(id)) return false;
+  return true;
 }
 
 /** Starts loading the models (once). */
@@ -29,12 +36,22 @@ export function loadModels(ids: ModelId[] = ALL_MODELS) {
     loader.load(
       `models/${id}.glb`,
       (gltf) => {
+        // Copies share these: releaseTree must leave them for the next copy.
+        gltf.scene.traverse((o) => {
+          const mesh = o as THREE.Mesh;
+          if (!mesh.isMesh) return;
+          mesh.geometry.userData.shared = true;
+          for (const mm of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+            for (const v of Object.values(mm)) if ((v as THREE.Texture | null)?.isTexture) (v as THREE.Texture).userData.shared = true;
+          }
+        });
         ready.set(id, gltf.scene);
         version++;
       },
       undefined,
       () => {
         // Missing or broken file: keep the built-in model.
+        failed.add(id);
       },
     );
   }
@@ -51,13 +68,23 @@ export function model(id: ModelId): THREE.Group | null {
   return g;
 }
 
-/** Repaints the parts of a model copy whose material is called `name` (each copy gets its own material). */
+// One repainted material per model material and colour, shared by every copy: copies painted alike can then be
+// merged into one draw (mergeStatic), instead of a separate one for each part of each coach.
+const painted = new Map<THREE.Material, Map<string, THREE.Material>>();
+
+/** Repaints the parts of a model copy whose material is called `name`. */
 export function paint(g: THREE.Object3D, name: string, color: string) {
   g.traverse((o) => {
     const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
     if (!m || m.name !== name) return;
-    const c = m.clone();
-    c.color.set(color);
+    let byColor = painted.get(m);
+    if (!byColor) painted.set(m, (byColor = new Map()));
+    let c = byColor.get(color);
+    if (!c) {
+      const p = m.clone();
+      p.color.set(color);
+      byColor.set(color, (c = p));
+    }
     (o as THREE.Mesh).material = c;
   });
 }

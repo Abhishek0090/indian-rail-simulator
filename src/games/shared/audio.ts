@@ -421,6 +421,36 @@ export class Sfx {
    * - every electric: transformer hum and blowers once the breaker is closed, the compressor thumping while it
    *   fills the reservoir; every train: the brake blocks squealing as it slows to a stand.
    */
+  private rainNode: { gain: GainNode } | null = null;
+
+  /** Rain: a hiss of drops on the roof and the glass, 0..1. Call every frame. */
+  setRain(level: number) {
+    if (!this.ctx || !this.master) return;
+    const ctx = this.ctx;
+    if (!this.rainNode && level > 0.01) {
+      const len = ctx.sampleRate * 2;
+      const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < len; i++) {
+        // White noise with sparse louder ticks: drops landing.
+        data[i] = (Math.random() * 2 - 1) * 0.5 + (Math.random() < 0.0015 ? (Math.random() * 2 - 1) * 2.5 : 0);
+      }
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+      src.loop = true;
+      const band = ctx.createBiquadFilter();
+      band.type = "bandpass";
+      band.frequency.value = 2600;
+      band.Q.value = 0.5;
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      src.connect(band).connect(gain).connect(this.master);
+      src.start();
+      this.rainNode = { gain };
+    }
+    if (this.rainNode) this.rainNode.gain.gain.setTargetAtTime(this.muted ? 0 : level * 0.22, ctx.currentTime, 0.5);
+  }
+
   setLoco(s: LocoSound | null) {
     if (!this.ctx || !this.master) return;
     const ctx = this.ctx;

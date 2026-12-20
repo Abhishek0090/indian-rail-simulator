@@ -144,12 +144,8 @@ export class Land {
   private ps: number[] = [];
   private heights = new Float32Array(0);
 
-  constructor(parent: THREE.Object3D, coarse: boolean) {
-    // Columns across the line: close together by the tracks, wider apart far out.
-    const xs: number[] = [];
-    for (let x = 6; x < 1000; x += 2.5 + Math.abs(x - 6) * (coarse ? 0.075 : 0.055)) xs.push(x);
-    const cols = [...xs.map((x) => -x).reverse(), 0, 3, 7, 10, ...xs.map((x) => x + 14)];
-    this.cols = cols.filter((x, i) => i === 0 || x > cols[i - 1] + 0.5);
+  constructor(parent: THREE.Object3D, fine: boolean) {
+    this.setDetail(fine);
     const detail = cachedTexture("land-detail", 256, 256, (c) => {
       c.fillStyle = "#e2e2e2";
       c.fillRect(0, 0, 256, 256);
@@ -166,6 +162,14 @@ export class Land {
     this.mesh.receiveShadow = true;
     this.mesh.frustumCulled = false;
     parent.add(this.mesh);
+  }
+
+  /** Columns across the line: close together by the tracks, wider apart far out (fewer when not fine). Used from the next rebuild. */
+  setDetail(fine: boolean) {
+    const xs: number[] = [];
+    for (let x = 6; x < 1000; x += 2.5 + Math.abs(x - 6) * (fine ? 0.055 : 0.075)) xs.push(x);
+    const cols = [...xs.map((x) => -x).reverse(), 0, 3, 7, 10, ...xs.map((x) => x + 14)];
+    this.cols = cols.filter((x, i) => i === 0 || x > cols[i - 1] + 0.5);
   }
 
   /** The row parameters at p, straight from the duty (before smoothing). */
@@ -442,7 +446,7 @@ export function waterMaterial() {
       }
     }
     c.putImageData(img, 0, 0);
-  });
+  }, false);
   ripples.colorSpace = THREE.NoColorSpace;
   ripples.wrapS = ripples.wrapT = THREE.RepeatWrapping;
   ripples.repeat.set(60, 60);

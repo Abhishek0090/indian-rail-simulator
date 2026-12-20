@@ -1,6 +1,6 @@
 import type { Metadata, Viewport } from "next";
 
-import { ServiceWorker } from "@/components/pwa";
+import { PhoneLandscape, ServiceWorker } from "@/components/pwa";
 import { ARCADE_NAME, AUTHOR } from "@/games/shared/constants";
 import { GAME_DESCRIPTION, SITE_URL } from "@/lib/site";
 
@@ -46,6 +46,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
       <body>
         {children}
         <ServiceWorker />
+        <PhoneLandscape />
       </body>
     </html>
   );

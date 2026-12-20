@@ -3746,3 +3746,756 @@ kbd {
     padding: 7px 8px;
   }
 }
+
+/* ---- Depot (Garage) and train cards: engines and coaches drawn side-on with their figures ---------------- */
+.dp {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+.dp-tabs {
+  justify-self: start;
+}
+
+.dp-h,
+.ym-sub {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.dp-h {
+  margin: 6px 0 0;
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--game);
+}
+
+.dp-h small,
+.ym-sub small {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--muted);
+}
+
+.dp-note {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.dp-presets,
+.dp-locos {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.dp-presets.compact {
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+}
+
+.dp-card {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--ym-line);
+  border-radius: 14px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.02));
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s, transform 0.15s, background 0.15s;
+}
+
+.dp-card:hover {
+  border-color: rgba(255, 255, 255, 0.28);
+  transform: translateY(-1px);
+}
+
+.dp-card.on {
+  border-color: var(--game);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--game) 20%, transparent), rgba(255, 255, 255, 0.02));
+  box-shadow: 0 0 0 1px var(--game) inset;
+}
+
+.dp-card > b {
+  font-size: 15px;
+}
+
+.dp-card > small {
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--muted);
+}
+
+.dp-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dp-title b {
+  font-size: 17px;
+  font-weight: 900;
+}
+
+.dp-title em {
+  font-style: normal;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--game);
+}
+
+.dp-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.dp-stats span {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.dp-art {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.dp-mini {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 34px;
+  overflow: hidden;
+}
+
+.dp-mini svg {
+  flex: none;
+  height: 100%;
+  width: auto;
+}
+
+.dp-mini svg + svg {
+  height: 78%;
+}
+
+.dp-detail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--ym-line);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.dp-detail > div > b {
+  font-size: 18px;
+  font-weight: 900;
+}
+
+.dp-detail p {
+  margin: 4px 0 10px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.dp-art.big {
+  max-width: 420px;
+  justify-self: center;
+}
+
+.dp-specs {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 14px;
+  margin: 0 0 12px;
+  font-size: 13px;
+}
+
+.dp-specs dt {
+  color: var(--muted);
+}
+
+.dp-specs dd {
+  margin: 0;
+  font-weight: 800;
+}
+
+.dp-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.dp-swatches button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px 6px 6px;
+  border: 1px solid var(--ym-line);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.04);
+  color: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.dp-swatches button i {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.2);
+}
+
+.dp-swatches button.on {
+  border-color: var(--game);
+  background: color-mix(in srgb, var(--game) 18%, transparent);
+}
+
+.dp-coaches {
+  display: grid;
+  gap: 8px;
+}
+
+.dp-coach {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px 8px 8px;
+  border: 1px solid var(--ym-line);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.dp-coach.on {
+  border-color: color-mix(in srgb, var(--game) 55%, transparent);
+  background: color-mix(in srgb, var(--game) 9%, transparent);
+}
+
+.dp-coach .dp-title {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+}
+
+.dp-coach .dp-title b {
+  font-size: 15px;
+}
+
+.dp-coach .dp-title b span {
+  font-weight: 700;
+}
+
+.dp-coach .dp-title small {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.dp-coach .dp-title small em {
+  padding: 0 6px;
+  border-radius: 6px;
+  background: #2a6fd6;
+  color: #fff;
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 900;
+}
+
+.dp-summary {
+  display: grid;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--ym-line);
+}
+
+/* Footers stay in view at the bottom of the panel: Next / Start duty / Drive this train are never cut off. */
+.ym-wizard-foot,
+.ym-start {
+  position: sticky;
+  bottom: -22px;
+  z-index: 2;
+  margin: 0 -20px -22px;
+  padding: 12px 20px 16px;
+  background: linear-gradient(180deg, rgba(8, 12, 22, 0), rgba(8, 12, 22, 0.96) 30%);
+}
+
+@media (max-width: 600px) {
+  .dp-coach {
+    grid-template-columns: 76px minmax(0, 1fr) auto;
+    gap: 8px;
+  }
+
+  .dp-presets,
+  .dp-locos,
+  .dp-presets.compact {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .dp-stats span:nth-child(n + 3) {
+    display: none;
+  }
+}
+
+.dp-title b {
+  white-space: nowrap;
+}
+
+@media (max-width: 600px) {
+  .dp-locos .dp-title {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0;
+  }
+
+  .dp-locos .dp-title b {
+    font-size: 16px;
+  }
+}
+
+/* Phones play in landscape (PhoneLandscape in src/components/pwa.tsx). Held upright, this covers the game. Tablets
+   (600 px and wider) and laptops never see it. */
+.rotate-phone {
+  display: none;
+}
+
+@media (pointer: coarse) and (orientation: portrait) and (max-width: 599px) {
+  .rotate-phone {
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    gap: 10px;
+    padding: 32px;
+    background: radial-gradient(500px 400px at 50% 40%, #12304a, #0b1220);
+    color: #fff;
+    text-align: center;
+  }
+
+  .rotate-phone b {
+    font-size: 22px;
+    font-weight: 900;
+  }
+
+  .rotate-phone span {
+    max-width: 260px;
+    font-size: 14px;
+    color: #b8c4d4;
+  }
+
+  .rotate-icon {
+    width: 54px;
+    height: 92px;
+    margin-bottom: 12px;
+    border: 4px solid #2ec4b6;
+    border-radius: 12px;
+    animation: rotate-phone 2.2s ease-in-out infinite;
+  }
+}
+
+@keyframes rotate-phone {
+  0%,
+  25% {
+    transform: rotate(0deg);
+  }
+  60%,
+  100% {
+    transform: rotate(-90deg);
+  }
+}
+
+/* Phones on their side (and other short landscape screens): a compact menu and smaller cab switches, so
+   everything fits in about 360-430 px of height. The in-game HUD scales itself (src/games/local/hud.ts). */
+@media (max-height: 560px) and (orientation: landscape) {
+  .dash-row.top {
+    top: calc(var(--safe-top) + 44px);
+    transform: translateX(-50%) scale(0.78);
+    transform-origin: top center;
+  }
+
+  .ym {
+    grid-template-columns: minmax(240px, 300px) minmax(0, 1fr);
+    gap: 0 24px;
+    padding: calc(var(--safe-top) + 10px) calc(var(--safe-right) + 18px) calc(var(--safe-bottom) + 10px) calc(var(--safe-left) + 18px);
+  }
+
+  .ym-top {
+    margin-bottom: 6px;
+  }
+
+  .ym-player {
+    padding: 4px 10px 4px 4px;
+  }
+
+  .ym-avatar {
+    width: 32px;
+    height: 32px;
+    font-size: 15px;
+  }
+
+  .ym-chip,
+  .ym-install,
+  .ym-signin {
+    padding: 6px 10px;
+    font-size: 12px;
+  }
+
+  .ym-logo {
+    margin-bottom: 6px;
+  }
+
+  .ym-logo-sub,
+  .ym-item small,
+  .ym-nav-foot,
+  .ym-train {
+    display: none;
+  }
+
+  .ym-logo-title {
+    font-size: 26px;
+  }
+
+  .ym-nav {
+    gap: 2px;
+    min-height: 0;
+    overflow-y: auto;
+  }
+
+  .ym-quick {
+    padding: 8px 12px;
+  }
+
+  .ym-quick b {
+    font-size: 17px;
+  }
+
+  .ym-quick small {
+    font-size: 11px;
+  }
+
+  .ym-item {
+    padding: 5px 12px;
+  }
+
+  .ym-item b {
+    font-size: 14px;
+  }
+
+  .ym-panel-head {
+    padding: 8px 14px;
+    gap: 10px;
+  }
+
+  .ym-panel-head h2 {
+    font-size: 18px;
+  }
+
+  .ym-panel-head p {
+    display: none;
+  }
+
+  .ym-back {
+    width: 30px;
+    height: 30px;
+    font-size: 20px;
+  }
+
+  .ym-panel-body {
+    padding: 10px 14px 14px;
+  }
+
+  .ym-panel.narrow {
+    width: min(480px, 100%);
+  }
+
+  .ym-wizard-foot,
+  .ym-start {
+    bottom: -14px;
+    margin: 0 -14px -14px;
+    padding: 8px 14px 10px;
+  }
+}
+
+@media (max-height: 560px) and (orientation: landscape) {
+  .ym-logo-title,
+  .ym-logo-title.long {
+    font-size: 24px;
+  }
+
+  .ym-nav {
+    scrollbar-width: none;
+  }
+
+  .ym-nav::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/* ---- Full-screen menu screens (Play, Garage, Routes, Popular routes, Settings): the main menu steps aside and
+   the screen fills the window, with its back button. The Garage and the train step let the 3D showroom show
+   through on the right, with "Your train" and the drive button over it. ------------------------------------- */
+.ym.full > .ym-nav,
+.ym.full > .ym-train,
+.ym.full > .ym-top {
+  display: none;
+}
+
+.ym.full .ym-panel {
+  position: fixed;
+  inset: calc(var(--safe-top) + 14px) calc(var(--safe-right) + 14px) calc(var(--safe-bottom) + 14px) calc(var(--safe-left) + 14px);
+  z-index: 6;
+  width: auto;
+  max-width: none;
+  justify-self: stretch;
+  align-self: stretch;
+  border-left: 1px solid var(--ym-line);
+  background: rgba(8, 12, 22, 0.94);
+}
+
+.ym.full .ym-panel-head {
+  padding: 14px 22px;
+}
+
+.ym.full .ym-panel-head h2 {
+  font-size: 28px;
+}
+
+.ym.full .ym-back {
+  width: 44px;
+  height: 44px;
+  font-size: 28px;
+}
+
+/* Settings and lists read better at a comfortable width, centred. */
+.ym.full .ym-panel:not(.showroom) .ym-panel-body > * {
+  max-width: 1200px;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+/* Showroom screens: solid on the left, clear on the right where the train stands. */
+.ym.full .ym-panel.showroom {
+  background: linear-gradient(90deg, rgba(8, 12, 22, 0.96) 0%, rgba(8, 12, 22, 0.96) 56%, rgba(8, 12, 22, 0.35) 64%, rgba(8, 12, 22, 0) 74%);
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.ym.full .ym-panel.showroom .ym-panel-head {
+  border-bottom: 0;
+  max-width: 58%;
+}
+
+.ym.full .ym-panel.showroom .ym-panel-body {
+  display: grid;
+  grid-template-columns: minmax(0, 58%) minmax(0, 1fr);
+  gap: 0 28px;
+  overflow: hidden;
+  padding-top: 4px;
+}
+
+.ym.full .ym-panel.showroom .ym-panel-body > :first-child {
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 10px;
+  padding-bottom: 20px;
+}
+
+.dp-aside {
+  align-self: end;
+  justify-self: end;
+  display: grid;
+  gap: 6px;
+  width: min(440px, 100%);
+  padding: 16px 18px;
+  border: 1px solid var(--ym-line);
+  border-left: 4px solid var(--game);
+  border-radius: 14px;
+  background: rgba(10, 16, 28, 0.88);
+}
+
+.dp-aside > b {
+  font-size: 19px;
+  font-weight: 900;
+}
+
+.dp-aside > small {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.dp-aside .ym-btn {
+  margin-top: 6px;
+}
+
+.dp-routes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.dp-no {
+  font-style: normal;
+  font-size: 12px;
+  font-weight: 900;
+  color: var(--game);
+}
+
+/* The consist: every vehicle as coupled; tap a coach to detach it. */
+.dp-consist {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  padding: 10px 8px 6px;
+  overflow-x: auto;
+  border: 1px solid var(--ym-line);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.03);
+  scrollbar-width: thin;
+}
+
+.dp-veh {
+  position: relative;
+  flex: none;
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+}
+
+.dp-veh svg {
+  width: 92px;
+  height: auto;
+}
+
+.dp-veh.loco svg {
+  width: 150px;
+}
+
+.dp-veh small {
+  font-size: 10px;
+  font-weight: 800;
+  color: var(--muted);
+}
+
+.dp-veh i {
+  position: absolute;
+  top: -4px;
+  right: -2px;
+  display: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #ff5d73;
+  color: #fff;
+  font-style: normal;
+  font-size: 13px;
+  font-weight: 900;
+  line-height: 18px;
+}
+
+button.dp-veh {
+  cursor: pointer;
+}
+
+button.dp-veh:hover {
+  border-color: rgba(255, 93, 115, 0.6);
+}
+
+button.dp-veh:hover i {
+  display: block;
+}
+
+.ym.full .dp-coaches {
+  grid-template-columns: repeat(auto-fill, minmax(380px, 1fr));
+}
+
+/* Narrower screens: one column, the "Your train" card under the choices. */
+@media (max-width: 900px) {
+  .ym.full .ym-panel.showroom {
+    background: rgba(8, 12, 22, 0.95);
+  }
+
+  .ym.full .ym-panel.showroom .ym-panel-head {
+    max-width: none;
+  }
+
+  .ym.full .ym-panel.showroom .ym-panel-body {
+    display: block;
+    overflow-y: auto;
+  }
+
+  .ym.full .ym-panel.showroom .ym-panel-body > :first-child {
+    overflow: visible;
+  }
+
+  .dp-aside {
+    width: 100%;
+    margin-top: 14px;
+  }
+
+  .ym.full .dp-coaches {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-height: 560px) and (orientation: landscape) {
+  .ym.full .ym-panel {
+    inset: calc(var(--safe-top) + 6px) calc(var(--safe-right) + 6px) calc(var(--safe-bottom) + 6px) calc(var(--safe-left) + 6px);
+  }
+
+  .ym.full .ym-panel.showroom .ym-panel-body {
+    grid-template-columns: minmax(0, 62%) minmax(0, 1fr);
+  }
+
+  .dp-aside {
+    padding: 10px 12px;
+  }
+
+  .dp-aside > b {
+    font-size: 15px;
+  }
+
+  .dp-aside .yd-strip {
+    display: none;
+  }
+}
+
+/* The Garage column packs from the top; long coach names wrap instead of running under the counters. */
+.dp {
+  align-content: start;
+}
+
+.dp-coach .dp-title b {
+  white-space: normal;
+  line-height: 1.2;
+}

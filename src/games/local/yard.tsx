@@ -23,7 +23,7 @@ import { coachById, coachLabels, COACHES, isFreight, LOCOS, MAX_COACHES, MAX_WAG
 
 const COACH_COLORS: Record<string, string> = { red: "#a3202b", blue: "#1f4f9c", icf: "#203a7c" };
 const LOCO_COLORS: Record<string, Record<string, string>> = {
-  wap7: { red: "#b51f2a", blue: "#1d4f9b" },
+  wap7: { white: "#e9ebe6", red: "#b51f2a", blue: "#1d4f9b" },
   wag9: { red: "#b51f2a", blue: "#2b4f86" },
   wdm3a: { red: "#a5242d", blue: "#23458f" },
   t18: { white: "#1f4fa8", saffron: "#f28c28" },

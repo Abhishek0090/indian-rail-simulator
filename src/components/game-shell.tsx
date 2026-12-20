@@ -201,6 +201,7 @@ export function GameShell({ def }: { def: GameDef }) {
       sfxRef.current?.setRumble(0);
       sfxRef.current?.setEngine(0, 0);
       sfxRef.current?.setLoco(null);
+      sfxRef.current?.setRain(0);
       sfxRef.current?.stopAmbient();
       if (typeof document !== "undefined" && document.pointerLockElement) document.exitPointerLock();
       if (typeof window !== "undefined") window.speechSynthesis?.cancel();
@@ -371,6 +372,7 @@ export function GameShell({ def }: { def: GameDef }) {
     toggleMute: toggleMute,
     // One game on its own site: no hub to go back to.
     showBack: false,
+    showInstall: !PLATFORM_BUILD,
     showMute: !PLAYABLES_BUILD,
     canInstall: canInstall && !PLATFORM_BUILD,
     install: install,
@@ -430,19 +432,21 @@ export function GameShell({ def }: { def: GameDef }) {
     }
     demoRef.current = def.create({}, true);
 
-    // Render resolution. Starts at the screen's pixel density (capped lower on phones, where fill
-    // rate is the bottleneck) and steps down automatically if the device can't keep up.
-    const coarse = window.matchMedia("(pointer: coarse)").matches;
-    let scale = Math.min(window.devicePixelRatio || 1, coarse ? 1.25 : 1.5);
+    // 3D render resolution: the screen's pixel density up to 2x on every device (phones included), stepping down
+    // automatically only if the device can't keep up. The HUD canvas is cheap: always at the full pixel density,
+    // so its text stays crisp.
+    let scale = Math.min(window.devicePixelRatio || 1, 2);
+    const hudScale = () => Math.min(window.devicePixelRatio || 1, 3);
     let slowFrames = 0;
     let sampled = 0;
 
     const resize = () => {
       const w = canvas.clientWidth;
       const h = canvas.clientHeight;
-      canvas.width = Math.round(w * scale);
-      canvas.height = Math.round(h * scale);
-      ctx.setTransform(scale, 0, 0, scale, 0, 0);
+      const hs = def.scene3d ? hudScale() : scale;
+      canvas.width = Math.round(w * hs);
+      canvas.height = Math.round(h * hs);
+      ctx.setTransform(hs, 0, 0, hs, 0, 0);
       const camX = viewRef.current?.camX ?? 0;
       viewRef.current = { ...def.makeView(w, h), camX };
       scene3d?.resize(w, h, scale);
@@ -501,6 +505,7 @@ export function GameShell({ def }: { def: GameDef }) {
         if (g.rumble !== undefined) sfxRef.current?.setRumble(g.rumble);
         if (g.engine) sfxRef.current?.setEngine(g.engine.load, g.engine.rpm);
         if (g.locoSound !== undefined) sfxRef.current?.setLoco(g.locoSound);
+        if (g.rainLevel !== undefined) sfxRef.current?.setRain(g.rainLevel);
         if (now - lastHud > 100) {
           lastHud = now;
           setHud(readHud(g));
@@ -521,6 +526,7 @@ export function GameShell({ def }: { def: GameDef }) {
         sfxRef.current?.setRumble(0);
         sfxRef.current?.setEngine(0, 0);
         sfxRef.current?.setLoco(null);
+        sfxRef.current?.setRain(0);
         sfxRef.current?.suspend();
         if (typeof window !== "undefined") window.speechSynthesis?.cancel();
       },

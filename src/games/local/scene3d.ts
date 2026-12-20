@@ -2,13 +2,13 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 
 import { hash } from "../shared/random";
-import { cachedTexture, centreText, disposeTree, mat, mesh } from "../shared/rig3d";
+import { cachedTexture, centreText, disposeTree, mat, mesh, releaseTree } from "../shared/rig3d";
 import type { Scene3D } from "../shared/types";
 
 import { addEnvironment } from "../shared/world3d";
 
-import { type Aspect, BUFFER, CAR_LEN, CARS, type Crossing, fmtClock, type LocalGame, type Station, WHISTLE } from "./engine";
-import { deskTexture, drawDesk } from "./cab-desk";
+import { type Aspect, BUFFER, CAR_LEN, CARS, type Crossing, fmtClock, type LocalGame, LOOP_TURN, type Station, WHISTLE } from "./engine";
+import { buildDesk, type DeskHandles, drawDesk, poseDesk } from "./cab-console";
 import { bendTree, TrackBender } from "./curves";
 import {
   broadleafGeometry,
@@ -27,10 +27,11 @@ import {
   waterMaterial,
   windTime,
 } from "./landscape";
-import { loadModels, model, modelsVersion } from "./models";
-import { menuCamera } from "./progress";
+import { loadModels, model, modelsSettled, modelsVersion, paint } from "./models";
+import { graphicsLevel, menuCamera } from "./progress";
 import { rangeAt, type Theme } from "./routes";
 import { buildFreight, buildRake, mergeStatic } from "./stock3d";
+import { mainSpan, otherAt, type TrafficTrain } from "./traffic";
 import { coachLen, LOCOS, PRESETS } from "./trains";
 
 /**
@@ -53,6 +54,104 @@ const BODY_H = 3.3;
 const FOG_HILLS = "#c3ccd1";
 const FOG_CITY = "#cbc8c0";
 const FOG_EVE = "#433a50";
+
+/** Where a station loop line runs, beside your line (left). */
+const STN_LOOP_X = -7.5;
+
+/**
+ * A set of points (a turnout): the switch blades and stock rails at the toe, the check rails and the frog where
+ * the rails cross, and the point machine beside the track that throws the blades. Built along -z, diverging
+ * towards x = side * 1.
+ */
+function pointsSet(side: 1 | -1) {
+  const g = new THREE.Group();
+  const steel = mat("#c9ced4", 0.25, 0.9);
+  const rust = mat("#6a4a36", 0.75, 0.35);
+  const dark = mat("#2b2f35", 0.6, 0.4);
+  // Switch blades: tapered rails from the toe, leaning across to the diverging side.
+  for (const dx of [-0.84, 0.84]) {
+    const blade = mesh(new THREE.BoxGeometry(0.06, 0.14, 9), steel, g, dx + side * 0.06, 0.12, -4.5);
+    blade.rotation.y = side * 0.012;
+    blade.castShadow = false;
+  }
+  // Stretcher bars joining the blades, and the point machine (a grey box with its rodding) beside the toe.
+  for (const z of [-0.4, -1.4]) mesh(new THREE.BoxGeometry(1.9, 0.05, 0.08), dark, g, 0, 0.06, z).castShadow = false;
+  mesh(new THREE.BoxGeometry(0.5, 0.36, 1.0), mat("#7d848b", 0.55, 0.4), g, -side * 1.7, 0.18, -0.8);
+  mesh(new THREE.BoxGeometry(0.9, 0.04, 0.06), dark, g, -side * 1.2, 0.08, -0.4).castShadow = false;
+  // Check rails and the frog where the two routes cross.
+  for (const dx of [-0.84, 0.84]) mesh(new THREE.BoxGeometry(0.05, 0.1, 4), rust, g, dx - Math.sign(dx) * 0.12, 0.1, -16).castShadow = false;
+  const frog = mesh(new THREE.BoxGeometry(0.12, 0.14, 3), steel, g, side * 0.4, 0.12, -22);
+  frog.rotation.y = side * 0.05;
+  frog.castShadow = false;
+  return mergeStatic(g);
+}
+
+/**
+ * Your train following the points vehicle by vehicle: the world slides under the front of the train as it runs
+ * through a turnout, and every part of the train behind is moved sideways to where the track is under it. Sampled
+ * along the train's length (its z, back from the front) and applied in the vertex shader of your train's own
+ * materials.
+ */
+const SHIFT_N = 64;
+const trainShift = { value: new Float32Array(SHIFT_N) };
+const trainShiftStep = { value: 10 };
+const SHIFT_GLSL = `
+uniform float trainShift[${SHIFT_N}];
+uniform float trainShiftStep;
+float trainShiftAt(float z) {
+  float u = clamp(z / trainShiftStep, 0.0, ${(SHIFT_N - 1.001).toFixed(3)});
+  int i = int(floor(u));
+  return mix(trainShift[i], trainShift[min(i + 1, ${SHIFT_N - 1})], u - float(i));
+}
+`;
+const SHIFT_PROJECT = `
+vec4 mvPosition = vec4( transformed, 1.0 );
+#ifdef USE_INSTANCING
+	mvPosition = instanceMatrix * mvPosition;
+#endif
+vec4 trainWorld = modelMatrix * mvPosition;
+trainWorld.x += trainShiftAt( trainWorld.z );
+mvPosition = viewMatrix * trainWorld;
+gl_Position = projectionMatrix * mvPosition;
+`;
+
+/** Gives your train its own copies of its materials, each moving with the track under it (see trainShift). */
+function followPoints(root: THREE.Object3D) {
+  const copies = new Map<THREE.Material, THREE.Material>();
+  const own = (m: THREE.Material) => {
+    let c = copies.get(m);
+    if (!c) {
+      c = m.clone();
+      c.onBeforeCompile = (shader) => {
+        shader.uniforms.trainShift = trainShift;
+        shader.uniforms.trainShiftStep = trainShiftStep;
+        shader.vertexShader = shader.vertexShader.replace("#include <common>", `#include <common>\n${SHIFT_GLSL}`).replace("#include <project_vertex>", SHIFT_PROJECT);
+      };
+      c.customProgramCacheKey = () => "train-shift";
+      // The curves (curves.ts) are faded to nothing over the train: leave your train out of them.
+      c.userData.noBend = true;
+      copies.set(m, c);
+    }
+    return c;
+  };
+  root.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh || !m.material) return;
+    m.userData.noBend = true;
+    m.material = Array.isArray(m.material) ? m.material.map(own) : own(m.material);
+  });
+}
+
+/** Ready-made trains used for timetabled trains: the Vande Bharat set, and the classic mail for passengers. */
+const VB_INDEX = Math.max(0, PRESETS.findIndex((p) => p.rake.loco === "t18"));
+const MAIL_INDEX = Math.max(0, PRESETS.findIndex((p) => p.id === "mail"));
+
+/** What each graphics level (Settings) draws. */
+const QUALITY = {
+  1: { ratio: 1, shadows: false, shadowMap: 1024, treeShadows: false, forest: 0.35, cell: 34, fineLand: false },
+  2: { ratio: 1.25, shadows: true, shadowMap: 1024, treeShadows: false, forest: 0.7, cell: 28, fineLand: false },
+  3: { ratio: 2, shadows: true, shadowMap: 2048, treeShadows: true, forest: 1, cell: 22, fineLand: true },
+} as const;
 
 // ---- small helpers ----------------------------------------------------------------------
 
@@ -493,7 +592,109 @@ function haze(c: CanvasRenderingContext2D, H: number, color: string) {
 const RAKE: CarKind[] = ["motor", "ladies", "general", "general", "first", "motor", "general", "first", "ladies", "general", "motor", "general"];
 
 /** A Central line EMU: CARS coaches, front of the train at local z = 0, coaches trailing towards +z. */
+/**
+ * The Mumbai local from the coach model (3models/, the same as the LHB coaches): each car scaled to the EMU's
+ * 20 m and widened to its body, painted off-white with the suburban purple band, three open doorways a side,
+ * pantographs on the motor cars, and the driving cabs at both ends. The front car is the "nose", hidden from the
+ * driver's seat where the cab interior takes over.
+ */
+function buildModelEmu(dest: string, fast: boolean) {
+  const g = new THREE.Group();
+  const steel = mat("#5a5f66", 0.4, 0.8);
+  const purple = mat("#6e2a6a", 0.45, 0.2);
+  const maroon = mat("#5a1f2a", 0.5, 0.2);
+  const doorway = mat("#16181c", 0.9, 0);
+  const rail = mat("#c9cdd1", 0.3, 0.8);
+  const ladies = mat("#2f8f4e", 0.5, 0.1);
+  let width = BODY_W;
+  let height = BODY_Y0 + BODY_H;
+  for (let i = 0; i < CARS; i++) {
+    const m = model("lhb");
+    if (!m) return null;
+    const size = m.userData.size as THREE.Vector3;
+    const sz = (CAR_LEN - 0.5) / size.z;
+    const sx = BODY_W / size.x;
+    width = size.x * sx;
+    height = size.y;
+    paint(m, "body", "#ebe8e1");
+    paint(m, "roof", "#a9adb2");
+    paint(m, "doors", "#ebe8e1");
+    paint(m, "trim", "#6e2a6a");
+    m.scale.set(sx, 1, sz);
+    m.position.z = 0.25;
+    const car = new THREE.Group();
+    car.position.z = i * CAR_LEN;
+    car.add(m);
+    const kind = RAKE[i];
+    // The suburban livery: a purple band under the windows and a maroon line along the skirt.
+    for (const side of [-1, 1]) {
+      const x = side * (width / 2 + 0.012);
+      mesh(new THREE.BoxGeometry(0.02, 0.28, CAR_LEN - 0.9), kind === "ladies" ? ladies : purple, car, x, 1.55, CAR_LEN / 2);
+      mesh(new THREE.BoxGeometry(0.02, 0.12, CAR_LEN - 0.9), maroon, car, x, 1.2, CAR_LEN / 2);
+      // Three open doorways a side, as on every Mumbai local, with the grab pole in the middle.
+      for (const u of [0.17, 0.5, 0.83]) {
+        const z = 0.3 + (CAR_LEN - 0.6) * (1 - u);
+        mesh(new THREE.BoxGeometry(0.03, 2.05, 1.3), doorway, car, side * (width / 2 + 0.018), BODY_Y0 + 1.1, z);
+        mesh(new THREE.BoxGeometry(0.05, 1.9, 0.05), rail, car, side * (width / 2 + 0.05), BODY_Y0 + 1.1, z);
+      }
+    }
+    if (kind === "motor") {
+      const panto = new THREE.Group();
+      mesh(new THREE.BoxGeometry(1.6, 0.18, 1.4), steel, panto, 0, 0.1, 0);
+      const armA = mesh(new THREE.BoxGeometry(0.06, 0.06, 1.3), steel, panto, 0, 0.55, -0.3);
+      armA.rotation.x = -0.75;
+      const armB = mesh(new THREE.BoxGeometry(0.06, 0.06, 1.1), steel, panto, 0, 0.95, 0.05);
+      armB.rotation.x = 0.85;
+      const top = height + 0.05;
+      mesh(new THREE.BoxGeometry(1.7, 0.06, 0.12), steel, panto, 0, WIRE_Y - top - 0.04, 0.25);
+      panto.position.set(0, top, 5);
+      car.add(panto);
+    }
+    if (i === 0) {
+      car.name = "nose";
+      car.userData.keep = true;
+    }
+    g.add(car);
+  }
+  // Driving cabs at both ends: the painted front with its destination board, a yellow roof cap, the skirt,
+  // buffers, coupler and twin headlights.
+  const front = new THREE.MeshStandardMaterial({ map: cabFrontTex(dest, fast), roughness: 0.35, metalness: 0.2 });
+  const yellow = mat("#f7d117", 0.45, 0.2);
+  const grey = mat("#7d848b", 0.6, 0.4);
+  const nose = g.children[0];
+  for (const [z0, dir] of [
+    [0.22, -1],
+    [CARS * CAR_LEN - 0.22, 1],
+  ] as const) {
+    const at = dir < 0 ? nose : g;
+    const zz = dir < 0 ? z0 : z0;
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(width - 0.04, height - BODY_Y0 + 0.05), front);
+    face.position.set(0, (BODY_Y0 + height) / 2, zz + dir * 0.04);
+    face.rotation.y = dir < 0 ? Math.PI : 0;
+    at.add(face);
+    const cap = mesh(new THREE.BoxGeometry(width - 0.1, 0.18, 2.2), yellow, at, 0, height - 0.02, zz - dir * 1.1);
+    cap.castShadow = false;
+    mesh(new THREE.BoxGeometry(width - 0.2, 0.75, 0.5), grey, at, 0, BODY_Y0 - 0.15, zz + dir * 0.05);
+    for (const x of [-1.2, 1.2]) {
+      const b = mesh(new THREE.CylinderGeometry(0.2, 0.24, 0.5, 14), grey, at, x, BODY_Y0 - 0.1, zz + dir * 0.45);
+      b.rotation.x = Math.PI / 2;
+      mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.06, 16), mat("#d9dcdf", 0.4, 0.6), at, x, BODY_Y0 - 0.1, zz + dir * 0.72).rotation.x = Math.PI / 2;
+    }
+    mesh(new THREE.BoxGeometry(0.35, 0.3, 0.7), mat("#33373c", 0.5, 0.6), at, 0, BODY_Y0 - 0.2, zz + dir * 0.45);
+  }
+  const lampY = BODY_Y0 + (height - BODY_Y0) * (1 - 293 / 464);
+  for (const x of [-1.22, 1.22]) {
+    const hg = glow(0xfff2c0, 1.8);
+    hg.position.set(x, lampY, 0.05);
+    g.add(hg);
+  }
+  return mergeStatic(g);
+}
+
 function buildTrain(dest: string, fast: boolean) {
+  // With the coach model loaded, the local is built from it; until then (or without it) from shapes.
+  const fromModel = buildModelEmu(dest, fast);
+  if (fromModel) return fromModel;
   const g = new THREE.Group();
   const roofMat = mat("#a9adb2", 0.5, 0.5);
   const under = mat("#25272c", 0.8, 0.3);
@@ -706,18 +907,21 @@ function buildLocoCab(kind: CabKind) {
     v.rotation.x = -lean;
     v.castShadow = false;
   }
-  // Wipers parked on the glass.
+  // Wipers on their pivots at the foot of the glass, parked; they sweep in the rain.
   for (const x of [-W / 2 - 0.2, W / 2 - 0.2]) {
-    const w = mesh(new THREE.BoxGeometry(0.03, 0.8, 0.03), dark, cab, x, yl + 0.4, zl + 0.2);
-    w.rotation.set(-lean, 0, 0.55);
+    const pivot = new THREE.Group();
+    pivot.name = "wiper";
+    pivot.userData.lean = lean;
+    pivot.position.set(x + 0.3, yl + 0.04, zl + 0.2 - Math.sin(lean) * 0.04);
+    pivot.rotation.set(-lean, 0, 0.55);
+    mesh(new THREE.BoxGeometry(0.03, 0.8, 0.03), dark, pivot, 0, 0.4, 0);
+    cab.add(pivot);
   }
-  // Desk: from under the windscreen back towards the driver, sloping down; the displays and gauges on top.
+  // The driving desk: instrument console, push buttons, controller and brake handles (cab-console.ts).
   const deskZ0 = zl + 0.25;
-  const deskZ1 = zl + 1.1;
-  const deskTop = new THREE.MeshStandardMaterial({ map: deskTexture(), roughness: 0.6 });
-  const desk = mesh(new THREE.BoxGeometry(S.width - 0.1, 0.12, deskZ1 - deskZ0), [dark, dark, deskTop, dark, dark, dark], cab, 0, yl - 0.08, (deskZ0 + deskZ1) / 2);
-  desk.rotation.x = 0.28;
-  mesh(new THREE.BoxGeometry(S.width - 0.1, yl - S.floor - 0.1, 0.12), trim, cab, 0, (yl + S.floor) / 2 - 0.1, deskZ1 + 0.05);
+  const deskZ1 = zl + 1.25;
+  const desk: DeskHandles = buildDesk(cab, S.width, yl, zl);
+  mesh(new THREE.BoxGeometry(S.width - 0.1, Math.max(0.1, yl - S.floor - 1.0), 0.12), trim, cab, 0, S.floor + Math.max(0.1, yl - S.floor - 1.0) / 2, deskZ1 + 0.05);
   // Side walls with sliding windows, the ceiling with a lamp, the back wall with its door, the floor.
   for (const side of [-1, 1]) {
     const x = side * W;
@@ -781,21 +985,7 @@ function buildLocoCab(kind: CabKind) {
   mesh(new THREE.BoxGeometry(0.55, 0.12, 0.55), mat("#2f3b44", 0.8), cab, W - 0.6, S.floor + 0.55, deskZ1 + 0.9);
   mesh(new THREE.BoxGeometry(0.55, 0.65, 0.1), mat("#2f3b44", 0.8), cab, W - 0.6, S.floor + 0.95, deskZ1 + 1.15);
   mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.5, 8), dark, cab, W - 0.6, S.floor + 0.25, deskZ1 + 0.9);
-  // Master controller (left), automatic and independent brake handles (centre).
-  const power = new THREE.Group();
-  mesh(new THREE.BoxGeometry(0.22, 0.2, 0.3), dark, power, 0, -0.05, 0);
-  mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.34, 8), mat("#9aa0a6", 0.3, 0.8), power, 0, 0.17, 0);
-  mesh(new THREE.SphereGeometry(0.06, 12, 10), mat("#111", 0.4), power, 0, 0.36, 0);
-  power.position.set(-W + 0.55, yl + 0.06, deskZ1 - 0.25);
-  cab.add(power);
-  const brake = new THREE.Group();
-  mesh(new THREE.BoxGeometry(0.04, 0.04, 0.34), mat("#9aa0a6", 0.3, 0.8), brake, 0, 0, -0.17);
-  mesh(new THREE.BoxGeometry(0.1, 0.08, 0.08), mat("#c1272d", 0.5), brake, 0, 0, -0.34);
-  brake.position.set(-0.15, yl + 0.1, deskZ1 - 0.1);
-  cab.add(brake);
-  const indep = mesh(new THREE.BoxGeometry(0.04, 0.04, 0.26), mat("#9aa0a6", 0.3, 0.8), cab, 0.15, yl + 0.1, deskZ1 - 0.2);
-  indep.rotation.y = 0.3;
-  return { cab, power, brake };
+  return { cab, power: desk.power, brake: desk.brake, desk };
 }
 
 // ---- stations ----------------------------------------------------------------------------
@@ -1257,6 +1447,79 @@ function buildStation(st: Station, left: boolean, terminus: boolean, PLATFORM_LE
     g.add(h);
   }
   if (st.big && !terminus && !emu) siding(g, st, PLATFORM_LEN);
+  // Crossovers at both ends of big stations: real track (stone ballast, concrete sleepers, rails) on a shallow
+  // diagonal from your line across to the other main line, with a set of points at each end.
+  if (st.big) {
+    const len = 90;
+    const diag = Math.hypot(len, DOWN_X);
+    const stones = repeatTex("xover-ballast", 128, 256, 1, diag / 2.4, (c) => {
+      c.fillStyle = "#3e3934";
+      c.fillRect(0, 0, 128, 256);
+      for (let i = 0; i < 900; i++) {
+        const v = 88 + hash(i, 61) * 70;
+        c.fillStyle = `rgb(${v + 8},${v + 4},${v - 6})`;
+        c.beginPath();
+        c.ellipse(hash(i, 62) * 128, hash(i, 63) * 256, 2 + hash(i, 64) * 3, 1.5 + hash(i, 65) * 2, hash(i, 66) * 3, 0, Math.PI * 2);
+        c.fill();
+      }
+    });
+    const ballast = new THREE.MeshStandardMaterial({ map: stones, roughness: 0.95 });
+    const sleeperMat = mat("#a29d94", 0.9);
+    const head = mat("#d9dee4", 0.18, 0.95);
+    const web = mat("#6a4a36", 0.75, 0.35);
+    const n = Math.floor(diag / 0.6);
+    for (const [z0, dir] of [
+      [-PLATFORM_LEN / 2 - 70, -1],
+      [PLATFORM_LEN / 2 + 70, 1],
+    ] as const) {
+      const xo = new THREE.Group();
+      // The bed, flush with the ground so it never covers the main lines where it joins them.
+      const bed = new THREE.Mesh(new THREE.PlaneGeometry(3.2, diag), ballast);
+      bed.rotation.x = -Math.PI / 2;
+      bed.position.y = 0.006;
+      bed.receiveShadow = true;
+      xo.add(bed);
+      const sleepers = new THREE.InstancedMesh(new THREE.BoxGeometry(2.6, 0.12, 0.24), sleeperMat, n);
+      const tmp = new THREE.Object3D();
+      for (let i = 0; i < n; i++) {
+        tmp.position.set(0, 0.04, -diag / 2 + (i + 0.5) * (diag / n));
+        tmp.updateMatrix();
+        sleepers.setMatrixAt(i, tmp.matrix);
+      }
+      sleepers.receiveShadow = true;
+      xo.add(sleepers);
+      for (const dx of [-GAUGE, GAUGE]) {
+        mesh(new THREE.BoxGeometry(0.072, 0.045, diag), head, xo, dx, 0.1575, 0).castShadow = false;
+        mesh(new THREE.BoxGeometry(0.02, 0.1, diag), web, xo, dx, 0.085, 0).castShadow = false;
+        mesh(new THREE.BoxGeometry(0.14, 0.02, diag), web, xo, dx, 0.035, 0).castShadow = false;
+      }
+      xo.rotation.y = Math.atan2(DOWN_X, len) * -dir;
+      xo.position.set(DOWN_X / 2, 0, z0);
+      g.add(xo);
+      const p1 = pointsSet(1);
+      p1.position.set(0, 0, z0 + (dir * len) / 2);
+      if (dir > 0) p1.rotation.y = Math.PI;
+      g.add(p1);
+      const p2 = pointsSet(-1);
+      p2.position.set(DOWN_X, 0, z0 - (dir * len) / 2);
+      if (dir < 0) p2.rotation.y = Math.PI;
+      g.add(p2);
+    }
+  }
+  // Shunt signals: ground position-light signals at both platform ends, on the far side of your line.
+  for (const z of [-PLATFORM_LEN / 2 - 25, PLATFORM_LEN / 2 + 25]) {
+    const sh = new THREE.Group();
+    mesh(new THREE.BoxGeometry(0.42, 0.5, 0.22), mat("#141414", 0.6), sh, 0, 0.4, 0);
+    mesh(new THREE.BoxGeometry(0.12, 0.15, 0.12), mat("#3a3a3a", 0.7), sh, 0, 0.08, 0);
+    for (const [x, y] of [
+      [-0.11, 0.3],
+      [0.11, 0.3],
+    ] as const) {
+      mesh(new THREE.CircleGeometry(0.06, 10), new THREE.MeshBasicMaterial({ color: x < 0 ? 0xff3a3a : 0xfff4dc, toneMapped: false }), sh, x, y, 0.115).castShadow = false;
+    }
+    sh.position.set(-s0 * 2.35, 0, z);
+    g.add(sh);
+  }
   // Town buildings (3models/buildings) behind the station, facing the line.
   const blocks = st.big ? 7 : 4;
   for (let i = 0; i < blocks; i++) {
@@ -1288,6 +1551,10 @@ interface SignalView {
   lamps: { mat: THREE.MeshBasicMaterial; glow: THREE.Sprite; on: number; off: number }[];
   /** The calling-on unit under the main head: a small white light. */
   callOn: { unit: THREE.Group; mat: THREE.MeshBasicMaterial; glow: THREE.Sprite };
+  /** The "A" marker plate of an automatic signal. */
+  plate: THREE.Object3D;
+  /** Junction route indicator: five white lights in a row, lit for the loop line. */
+  feather: THREE.Group;
 }
 
 function buildSignal(): SignalView {
@@ -1328,7 +1595,40 @@ function buildSignal(): SignalView {
   unit.add(cg);
   unit.position.set(0, 4.25, 0);
   g.add(unit);
-  return { group: g, lamps, callOn: { unit, mat: cm, glow: cg } };
+  // Automatic signals carry an "A" marker plate on the post.
+  const aTex = cachedTexture("signal-a-plate", 64, 64, (c) => {
+    c.fillStyle = "#ffffff";
+    c.beginPath();
+    c.arc(32, 32, 30, 0, Math.PI * 2);
+    c.fill();
+    c.fillStyle = "#111";
+    c.font = "900 40px Arial";
+    c.textAlign = "center";
+    c.textBaseline = "middle";
+    c.fillText("A", 32, 35);
+  });
+  const plate = new THREE.Mesh(new THREE.CircleGeometry(0.22, 20), new THREE.MeshStandardMaterial({ map: aTex, roughness: 0.6 }));
+  plate.position.set(0, 3.35, 0.16);
+  g.add(plate);
+  // Junction route indicator: five white lights leaning up to the left of the head (a diverging route).
+  const feather = new THREE.Group();
+  const fm = new THREE.MeshBasicMaterial({ color: 0xfff8e6, toneMapped: false });
+  for (let i = 0; i < 5; i++) {
+    mesh(new THREE.CircleGeometry(0.07, 10), fm, feather, -0.2 - i * 0.2, 0.12 + i * 0.16, 0.18).castShadow = false;
+    const fg = glow(0xffffff, 0.7);
+    fg.position.set(-0.2 - i * 0.2, 0.12 + i * 0.16, 0.22);
+    feather.add(fg);
+  }
+  mesh(new THREE.BoxGeometry(1.15, 0.12, 0.2), mat("#111", 0.6), feather, -0.6, 0.02, 0.06);
+  feather.position.set(0, 6.65, 0);
+  feather.visible = false;
+  g.add(feather);
+  // The post, head and hoods in a few draws; the parts shown or hidden per signal stay whole.
+  unit.userData.keep = true;
+  plate.userData.keep = true;
+  feather.userData.keep = true;
+  mergeStatic(g);
+  return { group: g, lamps, callOn: { unit, mat: cm, glow: cg }, plate, feather };
 }
 
 function showAspect(s: SignalView, a: Aspect) {
@@ -1343,14 +1643,13 @@ function showAspect(s: SignalView, a: Aspect) {
 // ---- the scene -----------------------------------------------------------------------------
 
 export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene3D<LocalGame>> {
-  const coarse = window.matchMedia("(pointer: coarse)").matches;
   const showroom = location.hash === "#showroom";
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: !coarse, powerPreference: "high-performance" });
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = coarse ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   const scene = new THREE.Scene();
   addEnvironment(renderer, scene, 0.45);
   const fog = new THREE.Fog(FOG_HILLS, 140, 1050);
@@ -1372,7 +1671,10 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
   scene.add(hemi);
   const sun = new THREE.DirectionalLight(0xfff1d6, 2.6);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(coarse ? 1024 : 2048, coarse ? 1024 : 2048);
+  let quality = graphicsLevel();
+  let q: (typeof QUALITY)[1 | 2 | 3] = QUALITY[quality];
+  sun.castShadow = q.shadows;
+  sun.shadow.mapSize.set(q.shadowMap, q.shadowMap);
   Object.assign(sun.shadow.camera, { left: -70, right: 70, top: 70, bottom: -70, near: 1, far: 300 });
   sun.shadow.bias = -0.0004;
   sun.shadow.normalBias = 0.03;
@@ -1486,7 +1788,7 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
   world.add(city);
   city.add(water);
   // The terrain: rebuilt with the town scenery and sliding with it.
-  const land = new Land(city, coarse);
+  const land = new Land(city, q.fineLand);
   let cityBase = Number.NaN;
   let cityKey = "";
 
@@ -1537,9 +1839,9 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
   const huts = new Scatter(unitBox, new THREE.MeshStandardMaterial({ roughness: 0.9 }), 360, city, false);
   const tarps = new Scatter(unitBox, new THREE.MeshStandardMaterial({ roughness: 0.7 }), 360, city, false);
   const walls = new Scatter(unitBox, new THREE.MeshStandardMaterial({ roughness: 0.9 }), 260, city, false);
-  const trees = new Scatter(broadleafGeometry(coarse ? 3 : 5, 1), treeMaterial(), 1100, city, !coarse);
+  const trees = new Scatter(broadleafGeometry(5, 1), treeMaterial(), 1100, city, q.treeShadows);
   /** Forest on the hillsides: simpler trees, many of them. */
-  const forest = new Scatter(farTreeGeometry(), plainMaterial(), coarse ? 1400 : 2600, city, false);
+  const forest = new Scatter(farTreeGeometry(), plainMaterial(), 2600, city, false);
   const tint = (a: number, b: number) => TREE_TINTS[Math.floor(hash(a, b) * TREE_TINTS.length)];
   // Plains: fields; ghat: rock cuttings and waterfalls.
   const fields = new Scatter(unitBox, new THREE.MeshStandardMaterial({ roughness: 1 }), 260, city, false);
@@ -1551,8 +1853,8 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
   const HUT = ["#8fa0b5", "#c9b79c", "#a3755a", "#d6cfc2", "#7f8f6a", "#b0b7bd"];
   const TARP = ["#1f5fbf", "#2a6fd6", "#3a3a3a", "#1f5fbf", "#6b7b8c", "#c1272d"];
   // Konkan: coconut palms, laterite cuttings, paddy, whitewashed houses under red Mangalore tiles.
-  const palmTrunks = new Scatter(palmTrunkGeometry(), plainMaterial(), 900, city, !coarse);
-  const palmCrowns = new Scatter(palmCrownGeometry(), crownMaterial(), 900, city, !coarse);
+  const palmTrunks = new Scatter(palmTrunkGeometry(), plainMaterial(), 900, city, q.treeShadows);
+  const palmCrowns = new Scatter(palmCrownGeometry(), crownMaterial(), 900, city, q.treeShadows);
   /** A coconut palm h metres tall at (x, y, z), turned by ry: the crown sits on the leaning top of the trunk. */
   const palm = (x: number, y: number, z: number, h: number, r: number, ry: number, k: number) => {
     palmTrunks.add(x, y, z, 1, h, 1, tint(k, 1), ry);
@@ -1892,6 +2194,9 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
   // Your train, its cab, and the passengers hanging out of the doors.
   let trainKey = "";
   let train = new THREE.Group();
+  // Trains stay hidden until the 3D models have arrived (or 6 s pass), so the built-in stand-ins never flash up first.
+  const modelsAsked = performance.now();
+  const modelsWait = () => !modelsSettled() && performance.now() - modelsAsked < 6000;
   scene.add(train);
   const emuCab = buildCab();
   const locoCabs = { wap7: buildLocoCab("wap7"), wdm3a: buildLocoCab("wdm3a"), t18: buildLocoCab("t18") };
@@ -1914,22 +2219,8 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
   scene.add(headBeam, headBeam.target);
 
   // Other trains: a slow local the other way and fast locals on the through lines.
-  const others = [
-    { o: buildTrain("KALYAN", false), x: DOWN_X, dir: -1, q: 0, u: 20, on: false, wait: 8 },
-    { o: buildTrain("CSMT", true), x: FAST_X[0], dir: 1, q: 0, u: 26, on: false, wait: 25 },
-    { o: buildTrain("KASARA", true), x: FAST_X[1], dir: -1, q: 0, u: 24, on: false, wait: 40 },
-  ];
-  // Long-distance routes: an express and a freight on the other line.
-  others.push(
-    { o: buildRake(PRESETS[0].rake, "PUNE - CSMT"), x: DOWN_X, dir: -1, q: 0, u: 26, on: false, wait: 12 },
-    { o: buildFreight(28), x: DOWN_X, dir: -1, q: 0, u: 16, on: false, wait: 45 },
-  );
-  const otherLen = [CARS * CAR_LEN, CARS * CAR_LEN, CARS * CAR_LEN, 20.6 + 18 * 24, 17.1 + 28 * 10.7];
-  for (const t of others) {
-    if (t.dir < 0) t.o.rotation.y = Math.PI;
-    t.o.visible = false;
-    scene.add(t.o);
-  }
+  /** Timetabled trains on the other lines, built as they come into view and dropped once they have gone. */
+  const otherViews = new Map<number, THREE.Object3D>();
   // The 3D models (3models/) load in the background; trains and stations are rebuilt with them as they arrive.
   loadModels();
   let othersVersion = modelsVersion();
@@ -1948,6 +2239,246 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
   const bender = new TrackBender();
   let deskT = -9;
   let bendScan = -9;
+
+  // ---- Weather: rain falling round the camera, fog, a darker sky; and the hour of the day.
+  const RAIN = 1400;
+  const rain = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(0.018, 0.85, 0.018),
+    new THREE.MeshBasicMaterial({ color: "#b9c6d2", transparent: true, opacity: 0.45, depthWrite: false, fog: false }),
+    RAIN,
+  );
+  rain.userData.noBend = true;
+  rain.frustumCulled = false;
+  rain.visible = false;
+  scene.add(rain);
+  const drops = Array.from({ length: RAIN }, () => new THREE.Vector3((Math.random() - 0.5) * 50, Math.random() * 22, -Math.random() * 70 + 8));
+  const dropM = new THREE.Object3D();
+  let wxKey = "";
+  /** Light factors for the weather and the hour, applied on top of the day or evening preset. */
+  const wx = { hemi: 1, sun: 1, env: 1, night: false };
+  const setWeather = (g: LocalGame) => {
+    const hour = (g.clock / 3600) % 24;
+    const night = hour >= 19.5 || hour < 5;
+    const key = `${g.weather}|${night}`;
+    if (key === wxKey) return;
+    wxKey = key;
+    const rainy = g.weather === "rain";
+    const foggy = g.weather === "fog";
+    wx.night = night;
+    wx.sun = (rainy ? 0.35 : foggy ? 0.3 : 1) * (night ? 0.08 : 1);
+    wx.hemi = (rainy ? 0.8 : foggy ? 0.95 : 1) * (night ? 0.45 : 1);
+    wx.env = (rainy ? 0.7 : 1) * (night ? 0.35 : 1);
+    rain.visible = rainy;
+    // Wet ground and ballast shine a little.
+    (land.mesh.material as THREE.MeshStandardMaterial).roughness = rainy ? 0.72 : 1;
+    ballastMat.roughness = rainy ? 0.6 : 0.95;
+    evening = null;
+  };
+  /** Fog, sky and background for the weather and the hour, after the sky preset is set. */
+  const applyWeatherSky = (g: LocalGame) => {
+    const rainy = g.weather === "rain";
+    const foggy = g.weather === "fog";
+    const near = rainy ? 30 : foggy ? 6 : 140;
+    const far = rainy ? 430 : foggy ? 165 : 1050;
+    fog.near = near;
+    fog.far = far;
+    if (rainy) fog.color.set(wx.night ? "#232833" : "#8e979e");
+    if (foggy) fog.color.set(wx.night ? "#30343c" : "#c7ccd0");
+    if (!rainy && !foggy && wx.night) fog.color.set("#1c2030");
+    // Dense fog hides the sky; rain darkens it; night makes it dark.
+    sky.visible = !foggy;
+    // Monsoon cloud: the day sky greyed and darkened.
+    if (wx.night) skyMat.color.setScalar(0.28);
+    else if (rainy) skyMat.color.set("#7d8489");
+    else skyMat.color.setScalar(1);
+    if (foggy || rainy || wx.night) scene.background = fog.color.clone();
+  };
+
+  // ---- Station loop lines your train is routed into: the loop track, and points off and back onto your line.
+  /** A length of proper track for loops and turnouts: stone ballast (its own, not scrolling), concrete sleepers, rails. */
+  const sleeperGeo1 = new THREE.BoxGeometry(2.6, 0.12, 0.24);
+  const sleeperMat1 = mat("#a29d94", 0.9);
+  const trackPiece = (len: number) => {
+    const t = new THREE.Group();
+    const tex = ballastTex.clone();
+    tex.repeat.set(1, len / SLEEPER_TILE);
+    tex.offset.set(0, 0);
+    tex.needsUpdate = true;
+    const bed = new THREE.Mesh(new THREE.PlaneGeometry(3.6, len), new THREE.MeshStandardMaterial({ map: tex, bumpMap: tex, bumpScale: 2.5, roughness: 0.95 }));
+    bed.rotation.x = -Math.PI / 2;
+    bed.position.y = 0.012;
+    bed.receiveShadow = true;
+    t.add(bed);
+    const n = Math.floor(len / SLEEPER);
+    const sl = new THREE.InstancedMesh(sleeperGeo1, sleeperMat1, n);
+    const o = new THREE.Object3D();
+    for (let i = 0; i < n; i++) {
+      o.position.set(0, 0.04, -len / 2 + (i + 0.5) * SLEEPER);
+      o.updateMatrix();
+      sl.setMatrixAt(i, o.matrix);
+    }
+    sl.receiveShadow = true;
+    sl.frustumCulled = false;
+    t.add(sl);
+    for (const dx of [-GAUGE, GAUGE]) {
+      mesh(new THREE.BoxGeometry(0.072, 0.045, len), railMat[0], t, dx, 0.1575, 0).castShadow = false;
+      mesh(new THREE.BoxGeometry(0.02, 0.1, len), railMat[1], t, dx, 0.085, 0).castShadow = false;
+      mesh(new THREE.BoxGeometry(0.14, 0.02, len), railMat[2], t, dx, 0.035, 0).castShadow = false;
+    }
+    return t;
+  };
+  /** Loop lines are built in lengths of this many metres, laid end to end. */
+  const LOOP_PIECE = 100;
+  const stnLoops = Array.from({ length: 2 }, () => {
+    const o = new THREE.Group();
+    // Up to 2.4 km of loop: pieces shown as needed.
+    const pieces = Array.from({ length: 24 }, () => {
+      const p = trackPiece(LOOP_PIECE);
+      o.add(p);
+      return p;
+    });
+    // The turnouts: angled track from your line across to the loop at each end, with the points on your line.
+    const tl = Math.hypot(LOOP_TURN, STN_LOOP_X);
+    const turns = [0, 1].map(() => {
+      const t = trackPiece(tl);
+      o.add(t);
+      return t;
+    });
+    // Facing points off your line, and trailing points back on (turned round, so built to the other hand).
+    const pts = [pointsSet(-1), pointsSet(1)];
+    for (const p of pts) o.add(p);
+    o.visible = false;
+    world.add(o);
+    return { o, pieces, turns, pts };
+  });
+  const updateStationLoops = (g: LocalGame) => {
+    const near = g.loopsP.filter(([a, b]) => zOf(b) < 700 && zOf(a) > -2200);
+    stnLoops.forEach((L, i) => {
+      const r = near[i];
+      L.o.visible = !!r;
+      if (!r) return;
+      const [a, b] = r;
+      // The loop proper, between the two turnouts, in lengths laid end to end.
+      const za = zOf(a + LOOP_TURN);
+      const zb = zOf(b - LOOP_TURN);
+      const len = Math.max(0, za - zb);
+      const count = Math.min(L.pieces.length, Math.ceil(len / LOOP_PIECE));
+      L.o.position.set(0, 0, 0);
+      L.pieces.forEach((p, k) => {
+        p.visible = k < count;
+        // The last piece overlaps the one before rather than running past the turnout.
+        const zc = Math.max(zb + LOOP_PIECE / 2, za - LOOP_PIECE / 2 - k * LOOP_PIECE);
+        p.position.set(STN_LOOP_X, 0, zc);
+      });
+      // Turnouts: from your line at the points across to the loop.
+      const ang = Math.atan2(-STN_LOOP_X, LOOP_TURN);
+      L.turns[0].position.set(STN_LOOP_X / 2, 0, zOf(a + LOOP_TURN / 2));
+      L.turns[0].rotation.y = ang;
+      L.turns[1].position.set(STN_LOOP_X / 2, 0, zOf(b - LOOP_TURN / 2));
+      L.turns[1].rotation.y = -ang;
+      L.pts[0].position.set(0, 0, zOf(a));
+      L.pts[0].rotation.y = 0;
+      L.pts[1].position.set(0, 0, zOf(b));
+      L.pts[1].rotation.y = Math.PI;
+    });
+  };
+
+  // ---- Trains ahead on your line, and the loop a freight pulls into.
+  const LOOP_X = -7.5;
+  const trafficViews = new Map<number, THREE.Object3D>();
+  const loopTrack = new THREE.Group();
+  {
+    const len = 900;
+    const bed = new THREE.Mesh(new THREE.PlaneGeometry(3.8, len, 1, len / 5), ballastMat);
+    bed.rotation.x = -Math.PI / 2;
+    bed.position.set(0, 0.01, -len / 2);
+    bed.receiveShadow = true;
+    loopTrack.add(bed);
+    const loopRail = mergeGeometries([0.072, 0.02, 0.14].map((w, i) => new THREE.BoxGeometry(w, [0.045, 0.1, 0.02][i], len, 1, 1, len / 4).translate(0, [0.1575, 0.085, 0.035][i], -len / 2)), true)!;
+    for (const dx of [-GAUGE, GAUGE]) mesh(loopRail, railMat, loopTrack, dx, 0, 0).castShadow = false;
+    // The turnout: a short angled length from your line into the loop.
+    const turn = new THREE.Group();
+    const tl = Math.hypot(140, LOOP_X);
+    const tb = new THREE.Mesh(new THREE.PlaneGeometry(3.6, tl), ballastMat);
+    tb.rotation.x = -Math.PI / 2;
+    tb.position.set(0, 0.012, -tl / 2);
+    turn.add(tb);
+    turn.rotation.y = Math.atan2(LOOP_X, 140);
+    turn.position.set(-LOOP_X, 0, 140);
+    loopTrack.add(turn);
+    loopTrack.visible = false;
+    world.add(loopTrack);
+  }
+  // Parts taken out of the scene this frame: their GPU buffers are freed together at the end of the frame.
+  const released: THREE.Object3D[] = [];
+  const release = (o: THREE.Object3D) => {
+    o.removeFromParent();
+    released.push(o);
+  };
+  // Passing trains are kept and used again, not built afresh each time one comes into view (that was a hitch).
+  const trainPool = new Map<string, THREE.Object3D[]>();
+  let poolVersion = modelsVersion();
+  const takeTrain = (key: string, build: () => THREE.Object3D) => {
+    if (poolVersion !== modelsVersion()) {
+      poolVersion = modelsVersion();
+      for (const list of trainPool.values()) list.forEach(release);
+      trainPool.clear();
+    }
+    const o = trainPool.get(key)?.pop() ?? build();
+    o.userData.poolKey = key;
+    o.userData.poolVersion = poolVersion;
+    o.rotation.y = 0;
+    o.visible = true;
+    world.add(o);
+    return o;
+  };
+  const putTrain = (o: THREE.Object3D) => {
+    const key = o.userData.poolKey as string | undefined;
+    const list = key ? (trainPool.get(key) ?? []) : [];
+    if (!key || o.userData.poolVersion !== modelsVersion() || list.length >= 2) return release(o);
+    world.remove(o);
+    list.push(o);
+    trainPool.set(key, list);
+  };
+  const trafficModel = (t: TrafficTrain) =>
+    t.kind === "emu"
+      ? takeTrain(`emu|${t.dest}|false`, () => buildTrain(t.dest, false))
+      : t.kind === "freight"
+        ? takeTrain("freight", () => buildFreight(40))
+        : takeTrain(`mail-csmt|${t.dest}`, () => buildRake(PRESETS[0].rake, `CSMT - ${t.dest}`));
+  const updateTraffic = (g: LocalGame) => {
+    const live = new Set<number>();
+    let loopShown = false;
+    for (const t of g.traffic) {
+      if (t.gone) continue;
+      const z = zOf(t.front);
+      const near = z < 700 && z > -1900;
+      if (t.loop) {
+        const lz = zOf(t.loop.from);
+        if (lz < 900 && lz > -2600) {
+          loopTrack.position.set(LOOP_X, 0, lz - 140);
+          loopShown = true;
+        }
+      }
+      if (!near) continue;
+      live.add(t.id);
+      let o = trafficViews.get(t.id);
+      if (!o) {
+        o = trafficModel(t);
+        trafficViews.set(t.id, o);
+      }
+      // Into the loop: the train swings across over the turnout.
+      const across = t.loop ? Math.max(0, Math.min(1, (t.front - t.loop.from) / 140)) : 0;
+      o.position.set(LOOP_X * (across * across * (3 - 2 * across)), 0, z);
+      o.visible = !g.inTunnel(t.front) && (mainSpan(t) !== null || t.inLoop || across > 0);
+    }
+    for (const [id, o] of trafficViews) {
+      if (live.has(id)) continue;
+      putTrain(o);
+      trafficViews.delete(id);
+    }
+    loopTrack.visible = loopShown;
+  };
 
   let skyHills = false;
   const base = { hemi: 1, sun: 2.6, env: 0.45 };
@@ -1973,6 +2504,52 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
     renderer.toneMappingExposure = eve ? 1.25 : 1.05;
     headBeam.intensity = eve ? 60 : 0;
     base.env = scene.environmentIntensity = eve ? 0.25 : 0.45;
+  };
+
+  let devicePixels = 1;
+  let qualityCheck = -9;
+  // Dynamic resolution: when frames run slow for a while, draw fewer pixels (never fewer than the screen
+  // has at 1x), and go back up once it runs smoothly. Models, shadows and scenery stay as Settings has them.
+  let resScale = 1;
+  let frameAvg = 16;
+  let lastFrame = 0;
+  let resCheck = 0;
+  const applyRatio = () => {
+    const top = Math.min(devicePixels, q.ratio);
+    renderer.setPixelRatio(Math.max(Math.min(1, top), top * resScale));
+    renderer.setSize(view.w, view.h, false);
+  };
+  const pace = () => {
+    const now = performance.now();
+    const ft = now - lastFrame;
+    lastFrame = now;
+    // Skip hidden-tab gaps and one-off stalls; they say nothing about the steady frame rate.
+    if (ft <= 0 || ft > 250) return;
+    frameAvg += (Math.min(ft, 80) - frameAvg) * 0.05;
+    if (now - resCheck < 1500) return;
+    resCheck = now;
+    const top = Math.min(devicePixels, q.ratio);
+    if (frameAvg > 24 && top * resScale > 1.01) resScale = Math.max(1 / top, resScale * 0.85);
+    else if (frameAvg < 15 && resScale < 1) resScale = Math.min(1, resScale * 1.1);
+    else return;
+    applyRatio();
+  };
+  /** Applies a graphics level: resolution, shadows, how much forest, how fine the terrain. */
+  const setQuality = (level: 1 | 2 | 3) => {
+    quality = level;
+    q = QUALITY[level];
+    resScale = 1;
+    applyRatio();
+    sun.castShadow = q.shadows;
+    if (sun.shadow.mapSize.x !== q.shadowMap) {
+      sun.shadow.map?.dispose();
+      sun.shadow.map = null;
+      sun.shadow.mapSize.set(q.shadowMap, q.shadowMap);
+    }
+    for (const s of [trees, palmTrunks, palmCrowns]) s.mesh.castShadow = q.treeShadows;
+    land.setDetail(q.fineLand);
+    // Rebuild the land and the trees with the new detail.
+    cityKey = "";
   };
 
   /** World z of a line position. */
@@ -2186,13 +2763,13 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
       if (dry(x, z)) trees.add(x, ground(x, z) + r * 1.3, z, r, r * 1.05, r, tint(k, 405), hash(k, 406) * 6);
     }
     // Forest and groves on the land away from the line, on a world-fixed grid so trees stay put.
-    const CELL = coarse ? 30 : 22;
+    const CELL = q.cell;
     const corridorL = -40;
     const corridorR = right0 + 40;
     for (let kp = Math.floor((pos - 150) / CELL); kp <= Math.floor((pos + 1050) / CELL); kp++) {
       const p = kp * CELL;
       const th = themeAt(p);
-      const dense = th === "ghat" ? 0.62 : th === "konkan" ? 0.4 : th === "plains" ? 0.07 : th === "town" ? 0.04 : 0;
+      const dense = (th === "ghat" ? 0.62 : th === "konkan" ? 0.4 : th === "plains" ? 0.07 : th === "town" ? 0.04 : 0) * q.forest;
       if (!dense || wet(p)) continue;
       const nearStation = stationPs.some((sp) => Math.abs(sp - p) < g.platformLen / 2 + 120);
       for (let kx = -26; kx <= 26; kx++) {
@@ -2251,7 +2828,8 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
         world.add(sv.group);
       }
       sv.group.visible = true;
-      sv.group.position.z = z;
+      // A halt your train is routed into the loop for: its platform is beside the loop line.
+      sv.group.position.set(h && g.loopBlend(g.stopAt(h)) > 0.5 ? STN_LOOP_X : 0, 0, z);
       // The crowd walks to the doors during your dwell; a few are left waiting once you've gone.
       if (h && hi !== undefined && hi === g.next - 1 && g.phase === "dwell") {
         animateCrowd(sv, z, g, clock);
@@ -2268,8 +2846,7 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
       if (near.has(key)) continue;
       sv.group.visible = false;
       if (stations.size > 6) {
-        world.remove(sv.group);
-        disposeTree(sv.group);
+        release(sv.group);
         stations.delete(key);
       }
     }
@@ -2327,8 +2904,11 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
       const s = first < 0 ? undefined : g.signals[i];
       sv.group.visible = !!s;
       if (!s) return;
-      sv.group.position.set(-2.6, 0, zOf(s.pos));
-      showAspect(sv, g.aspect(i));
+      sv.group.position.set(-2.6 + g.loopBlend(s.pos) * STN_LOOP_X, 0, zOf(s.pos));
+      const aspect = g.aspect(i);
+      showAspect(sv, aspect);
+      sv.plate.visible = s.kind === "auto";
+      sv.feather.visible = !!s.loop && aspect !== "R";
       sv.callOn.unit.visible = !!s.callOn;
       const lit = !!s.callOnLit && !s.passed;
       sv.callOn.mat.color.set(lit ? 0xffffff : 0x2a2a2a);
@@ -2386,37 +2966,38 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
     if (fz !== null) bigFalls.position.z = fz;
   };
 
-  const updateOthers = (g: LocalGame, dt: number) => {
-    const moving = g.phase === "run" || g.phase === "dwell";
-    others.forEach((t, i) => {
-      // Mumbai: the three EMUs. Long routes: the express and the freight, one at a time on the single other line.
-      const mine = g.emu ? i < 3 : i >= 3;
-      if (!mine) {
-        t.on = false;
-        t.o.visible = false;
-        return;
+  /** Each timetabled train where its timetable has it now, on its own line. */
+  const updateOthers = (g: LocalGame) => {
+    const live = new Set<number>();
+    const laneX = { down: DOWN_X, "fast-same": FAST_X[0], "fast-other": FAST_X[1] } as const;
+    for (const tr of g.timetable) {
+      const at = otherAt(tr, g.t);
+      if (!at) continue;
+      const z = zOf(at.p);
+      // In view: from beyond the line ahead to a train length behind you.
+      if (z < -1900 || z > 700 + tr.len) continue;
+      live.add(tr.id);
+      let o = otherViews.get(tr.id);
+      if (!o) {
+        const fast = tr.lane !== "down";
+        const preset = tr.kind === "vb" ? VB_INDEX : tr.kind === "passenger" ? MAIL_INDEX : 0;
+        o =
+          tr.kind === "emu"
+            ? takeTrain(`emu|${tr.dest}|${fast}`, () => buildTrain(tr.dest, fast))
+            : tr.kind === "freight"
+              ? takeTrain("freight", () => buildFreight(40))
+              : takeTrain(`rake|${preset}|${tr.dest}`, () => buildRake(PRESETS[preset].rake, `${tr.dest}`));
+        if (tr.dir < 0) o.rotation.y = Math.PI;
+        otherViews.set(tr.id, o);
       }
-      if (!g.emu && !t.on && others.some((o, j) => j >= 3 && j !== i && o.on)) return;
-      if (!t.on) {
-        t.wait -= dt;
-        if (t.wait <= 0 && moving) {
-          t.on = true;
-          // Oncoming trains start far ahead; overtaking fast trains start behind you.
-          t.q = t.dir < 0 ? g.pos + 1300 : g.pos - 420;
-          t.u = t.dir < 0 ? 18 + Math.random() * 8 : Math.max(24, g.v + 6);
-        }
-      }
-      if (t.on) {
-        t.q += t.dir * t.u * dt;
-        const rel = t.q - g.pos;
-        if (rel < -500 - otherLen[i] || rel > 1600) {
-          t.on = false;
-          t.wait = 20 + Math.random() * 40;
-        }
-      }
-      t.o.visible = t.on && !g.inTunnel(t.q);
-      t.o.position.set(t.x, 0, zOf(t.q));
-    });
+      o.position.set(laneX[tr.lane], 0, z);
+      o.visible = !g.inTunnel(at.p) && (tr.lane === "down" || g.routeDef.tracks === 4);
+    }
+    for (const [id, o] of otherViews) {
+      if (live.has(id)) continue;
+      putTrain(o);
+      otherViews.delete(id);
+    }
   };
 
   let hangT = 0;
@@ -2443,10 +3024,10 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
 
   return {
     resize(w, h, pixelRatio) {
+      devicePixels = pixelRatio;
       view.w = w;
       view.h = h;
-      renderer.setPixelRatio(Math.min(pixelRatio, coarse ? 1.25 : 1.5));
-      renderer.setSize(w, h, false);
+      applyRatio();
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
     },
@@ -2455,22 +3036,35 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
       return { x: ((v.x + 1) / 2) * view.w, y: ((1 - v.y) / 2) * view.h, visible: v.z < 1 };
     },
     render(g, clock, dt) {
+      pace();
+      // Graphics (Settings) changed: apply it now.
+      if (clock - qualityCheck > 0.5 || clock < qualityCheck) {
+        qualityCheck = clock;
+        const level = graphicsLevel();
+        if (level !== quality) setQuality(level);
+      }
       // Screenshot scripts (#showroom in the address) reach the game to set up a shot.
-      if (showroom) Object.assign(window, { localGame: g, localScene: scene });
+      if (showroom) Object.assign(window, { localGame: g, localScene: scene, localRes: { resScale, frameAvg: Math.round(frameAvg), ratio: renderer.getPixelRatio() } });
       const portrait = view.w < view.h;
       origin = g.pos;
       const theme = rangeAt(g.routeDef.themes, g.kmAt(g.pos), "plains");
-      setSky(g.start >= 17 * 3600, theme !== "suburban", theme === "plains" || (theme === "town" && g.routeDef.id === "agra"));
+      // The hour of the train's clock: evening colours at dusk and dawn and through the night.
+      const hour = (g.clock / 3600) % 24;
+      setWeather(g);
+      setSky(hour >= 17.2 || hour < 6, theme !== "suburban", theme === "plains" || (theme === "town" && g.routeDef.id === "agra"));
+      applyWeatherSky(g);
 
       const dest = g.route[g.route.length - 1].en.toUpperCase();
       const tk = `${dest}|${g.fast}|${JSON.stringify(g.rake)}|${g.panto}|${modelsVersion()}`;
       if (tk !== trainKey) {
         trainKey = tk;
-        scene.remove(train);
-        disposeTree(train);
+        release(train);
         train = g.emu ? buildTrain(dest, g.fast) : buildRake(g.rake, `${g.route[0].en.toUpperCase()} - ${dest}`, g.panto);
+        followPoints(train);
         scene.add(train);
       }
+      const waiting = modelsWait();
+      train.visible = !waiting;
       // The driver's seat: in the EMU's cab, the electric's cab behind its nose, or the diesel's cab behind the short hood.
       const eye = g.emu ? { y: BODY_Y0 + 1.9, z: 2.1 } : EYE[cabOf(g)];
       const cabSet = g.emu ? emuCab : locoCabs[cabOf(g)];
@@ -2485,14 +3079,14 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
       // Tunnels: dark inside, the headlight on.
       const inside = g.inTunnel(g.pos - 2);
       tunnelDim += ((inside ? 1 : 0) - tunnelDim) * Math.min(1, dt * 5);
-      hemi.intensity = base.hemi * (1 - 0.88 * tunnelDim);
-      sun.intensity = base.sun * (1 - 0.95 * tunnelDim);
-      scene.environmentIntensity = base.env * (1 - 0.85 * tunnelDim);
-      headBeam.intensity = (evening ? 60 : 0) + tunnelDim * 90;
+      hemi.intensity = base.hemi * wx.hemi * (1 - 0.88 * tunnelDim);
+      sun.intensity = base.sun * wx.sun * (1 - 0.95 * tunnelDim);
+      scene.environmentIntensity = base.env * wx.env * (1 - 0.85 * tunnelDim);
+      headBeam.intensity = (evening || g.weather !== "clear" ? (wx.night ? 110 : 60) : 0) + tunnelDim * 90;
       const lampY = g.emu ? BODY_Y0 + BODY_H * (1 - 293 / 464) : EYE[cabOf(g)].lampY;
       const lampZ = g.emu ? 0.05 : EYE[cabOf(g)].lampZ;
       engineGlow.forEach((s, i) => {
-        s.visible = !g.emu && (!!evening || tunnelDim > 0.2);
+        s.visible = !g.emu && (!!evening || g.weather !== "clear" || tunnelDim > 0.2);
         s.position.set((i ? 1 : -1) * (cabOf(g) === "t18" ? 0.72 : 0.26), lampY, lampZ);
       });
       ballastTex.offset.y = (g.pos / SLEEPER_TILE) % 1;
@@ -2511,17 +3105,30 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
       updateWorks(g);
       updateTrackside(g);
       if (othersVersion !== modelsVersion()) {
-        // The passing express, now with the engine and coach models.
         othersVersion = modelsVersion();
-        const t = others[3];
-        const shown = t.o.visible;
-        scene.remove(t.o);
-        t.o = buildRake(PRESETS[0].rake, "PUNE - CSMT");
-        if (t.dir < 0) t.o.rotation.y = Math.PI;
-        t.o.visible = shown;
-        scene.add(t.o);
+        otherViews.forEach(release);
+        otherViews.clear();
       }
-      updateOthers(g, dt);
+      if (!waiting) {
+        updateOthers(g);
+        updateTraffic(g);
+      }
+      updateStationLoops(g);
+      // Through the points into a loop and back: the world slides across under the train.
+      const front = g.loopBlend(g.pos);
+      world.position.x = -STN_LOOP_X * front;
+      // ...and every vehicle behind follows the points as it reaches them.
+      trainShiftStep.value = Math.max(1, (g.trainLen + 20) / (SHIFT_N - 1));
+      for (let i = 0; i < SHIFT_N; i++) trainShift.value[i] = STN_LOOP_X * (g.loopBlend(g.pos - i * trainShiftStep.value) - front);
+      // Wipers sweep in the rain (the loco cabs).
+      const wiping = g.weather === "rain" && g.view === "cab";
+      for (const c of Object.values(locoCabs)) {
+        c.cab.traverse((o) => {
+          if (o.name !== "wiper") return;
+          const sweep = wiping ? 0.55 - 1.5 * Math.abs(Math.sin(clock * 1.6)) : 0.55;
+          o.rotation.set(-(o.userData.lean as number), 0, sweep);
+        });
+      }
       updateHangers(g, clock);
 
       // The live desk in the loco cab: a few repaints a second while you look at it.
@@ -2530,29 +3137,46 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
         const spec = LOCOS[g.rake.loco];
         const sig = g.nextSignal;
         const gauges = g.brakeGauges;
-        drawDesk({
-          kmh: g.kmh,
-          limit: g.limit,
-          notch: g.notch,
-          teKn: g.notch > 0 && g.tractionReady ? (g.notch / 4) * Math.min(spec.te, spec.power / Math.max(0.5, g.v)) : 0,
-          bp: gauges.bp,
-          bc: gauges.bc,
-          mr: gauges.mr,
-          kv: g.panto && g.vcb && !g.diesel ? 25 : 0,
-          panto: g.panto,
-          vcb: g.vcb || g.diesel,
-          sand: g.sanding > 0,
-          slip: g.slipping,
-          head: !!evening || tunnelDim > 0.2,
-          sigText: sig && sig.dist < 1400 ? `${sig.aspect === "G" ? "GREEN" : sig.aspect === "YY" ? "2 YEL" : sig.aspect === "Y" ? "YELLOW" : "RED"} ${Math.round(sig.dist)}m` : "",
-          sigColor: !sig ? "#9fb7c6" : sig.aspect === "G" ? "#2bff6a" : sig.aspect === "R" ? "#ff5a5a" : "#ffd447",
-          clock: fmtClock(g.clock).slice(0, 8),
-          cls: spec.cls,
-          diesel: g.diesel,
-        });
+        const h = g.nextHalt;
+        const kv = g.kavach;
+        drawDesk(
+          locoCabs[cabOf(g)].desk,
+          {
+            kmh: g.kmh,
+            limit: g.limit,
+            notch: g.notch,
+            teKn: g.notch > 0 && g.tractionReady ? (g.notch / 4) * Math.min(spec.te, spec.power / Math.max(0.5, g.v)) : 0,
+            bp: gauges.bp,
+            bc: gauges.bc,
+            mr: gauges.mr,
+            kv: g.panto && g.vcb && !g.diesel ? 25 : 0,
+            panto: g.panto,
+            vcb: g.vcb || g.diesel,
+            sand: g.sanding > 0,
+            slip: g.slipping,
+            head: !!evening || g.weather !== "clear" || tunnelDim > 0.2,
+            sigAspect: sig && sig.dist < 1600 ? sig.aspect : null,
+            sigName: sig && sig.dist < 1600 ? sig.s.name : "",
+            sigDist: sig ? sig.dist : 0,
+            clock: fmtClock(g.clock).slice(0, 8),
+            cls: spec.cls,
+            number: `TRAIN ${g.identity.no}`,
+            diesel: g.diesel,
+            kavachOn: kv.on,
+            kavachState: kv.state,
+            permitted: kv.permitted,
+            target: kv.target ? `${kv.target.kmh} km/h in ${kv.target.dist} m` : "",
+            nextHalt: h ? g.route[h.idx].en : "End of line",
+            haltDist: h ? g.stopAt(h) - g.pos : 0,
+            message: g.banner?.text ?? "",
+          },
+          clock,
+        );
       }
-      cabSet.power.rotation.x = -Math.max(0, g.notch) * 0.18;
-      cabSet.brake.rotation.y = Math.min(0, g.notch) * 0.22;
+      if (g.emu) {
+        cabSet.power.rotation.x = -Math.max(0, g.notch) * 0.18;
+        cabSet.brake.rotation.y = Math.min(0, g.notch) * 0.22;
+      } else poseDesk(locoCabs[cabOf(g)].desk, g.notch);
       sun.position.set(-40, 70, -30);
       sun.target.position.set(0, 0, -30);
 
@@ -2642,8 +3266,8 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
       if (nose) nose.visible = mode !== "cab";
       if (mode !== "track") trackCam = null;
       // Title screen on a wide screen: frame the train to the right of the main menu.
-      // In the showroom, centre it in the space between the menu and the slim panel.
-      if (g.ghost && !portrait && view.w > 820) camera.setViewOffset(view.w, view.h, menuCamera.showroom ? 50 : -view.w * 0.2, 0, view.w, view.h);
+      // In the showroom (full-screen Garage), frame it in the see-through space on the right.
+      if (g.ghost && !portrait && view.w > 820) camera.setViewOffset(view.w, view.h, menuCamera.showroom ? -view.w * 0.3 : -view.w * 0.2, 0, view.w, view.h);
       else if (camera.view) camera.clearViewOffset();
       const k = snap || mode === "cab" || mode === "track" || mode === "window" || mode === "rear" ? 1 : Math.min(1, dt * 4);
       camPos.lerp(want, k);
@@ -2662,6 +3286,30 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
       }
       // Keep the skyline's horizon level with the eye.
       sky.position.set(camPos.x, SKY_H / 2 - SKY_H / 4 + camPos.y * 0.5, camPos.z);
+      // Rain: streaks falling round the camera, slanted by the train's speed; none in tunnels or inside the cab.
+      if (rain.visible) {
+        const tunnel = g.inTunnel(g.pos);
+        const cabView = g.view === "cab";
+        const slant = Math.atan2(g.v, 9);
+        for (let i = 0; i < RAIN; i++) {
+          const d = drops[i];
+          d.y -= 9 * dt;
+          d.z += g.v * dt;
+          if (d.y < 0) d.y += 22;
+          if (d.z > 10) d.z -= 75;
+          const hide = tunnel || (cabView && d.z > -3.5 && Math.abs(d.x) < 3);
+          dropM.position.set(camPos.x + d.x, camPos.y - 6 + d.y, camPos.z + d.z);
+          dropM.rotation.set(-slant, 0, 0);
+          dropM.scale.setScalar(hide ? 0 : 1);
+          dropM.updateMatrix();
+          rain.setMatrixAt(i, dropM.matrix);
+        }
+        rain.instanceMatrix.needsUpdate = true;
+      }
+      if (released.length) {
+        releaseTree(released, [scene, ...[...trainPool.values()].flat()]);
+        released.length = 0;
+      }
       renderer.render(scene, camera);
     },
     dispose() {

@@ -169,7 +169,7 @@ export function TopBar({ ui, coins, coinsTitle, badge, onProfile, onInstallHelp 
         <span className="ym-chip ym-hide-sm" title="Best score">
           Best {ui.best.toLocaleString()}
         </span>
-        {ui.showBack && !installed() && (
+        {ui.showInstall && !installed() && (
           <button type="button" className="ym-install" onClick={() => (ui.canInstall ? ui.install() : onInstallHelp())} aria-label="Install the app">
             ⤓ <b>Install</b>
           </button>
@@ -183,9 +183,10 @@ export function TopBar({ ui, coins, coinsTitle, badge, onProfile, onInstallHelp 
 }
 
 /** narrow: a slim panel at the right, leaving the 3D view beside it (a showroom). */
-export function Panel({ title, sub, onBack, children, narrow }: { title: string; sub?: string; onBack: () => void; children: ReactNode; narrow?: boolean }) {
+/** A menu screen with a back button. showroom: the train shows through on the right (Garage, picking the train). */
+export function Panel({ title, sub, onBack, children, narrow, showroom }: { title: string; sub?: string; onBack: () => void; children: ReactNode; narrow?: boolean; showroom?: boolean }) {
   return (
-    <section className={narrow ? "ym-panel narrow" : "ym-panel"} aria-label={title}>
+    <section className={`ym-panel${narrow ? " narrow" : ""}${showroom ? " showroom" : ""}`} aria-label={title}>
       <div className="ym-panel-head">
         <button type="button" className="ym-back" onClick={onBack} aria-label="Back to the menu">
           ‹

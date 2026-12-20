@@ -19,6 +19,11 @@ import {
   routePref,
   selectedRake,
   servicePref,
+  GRAPHICS,
+  graphicsPref,
+  kavachPref,
+  WEATHERS,
+  weatherPref,
   realisticPref,
   startViewPref,
   voicePref,
@@ -28,7 +33,8 @@ import { ROUTES } from "./routes";
 import { LOCOS, PRESETS } from "./trains";
 import { RouteMap } from "./route-map";
 import { type RouteId } from "./routes";
-import { RakeStrip, short, Yard } from "./yard";
+import { Depot, PresetCards } from "./depot";
+import { RakeStrip, short } from "./yard";
 
 /**
  * Indian Rail Simulator main menu: the player and their coins along the top, the menu down the left, and the live train
@@ -48,6 +54,7 @@ const MENU_PHOTO = { src: "menu-wap7.jpg", alt: "A WAP-7 electric locomotive", c
 const POPULAR: { title: string; sub: string; tag: string; route: string; no?: number; service?: number; preset?: string }[] = [
   { title: "12123 Deccan Queen", sub: "Mumbai → Pune over the Bhor Ghat", tag: "Bankers • 13 tunnels", route: "ghat", no: 12123, preset: "superfast" },
   { title: "22223 Vande Bharat", sub: "Up the Kasara Ghat towards Shirdi", tag: "Semi-high-speed • 1 in 37", route: "nashik", no: 22223, preset: "t18" },
+  { title: "22129 Tulsi Express", sub: "LTT to Prayagraj, Pratapgarh and Sultanpur", tag: "Longest run • Thal Ghat • Ganga", route: "prayagraj", no: 22129, preset: "superfast" },
   { title: "12779 Goa Express", sub: "Across the bridge at the Dudhsagar falls", tag: "Ghat with bankers", route: "dudhsagar", no: 12779, preset: "mail" },
   { title: "12050 Gatimaan Express", sub: "Delhi → Agra flat out", tag: "160 km/h line", route: "agra", no: 12050, preset: "chair" },
   { title: "10103 Mandovi Express", sub: "The Konkan Railway to Goa", tag: "Tunnels • river bridges", route: "konkan", no: 10103, preset: "superfast" },
@@ -169,17 +176,13 @@ function PlayWizard({ step, setStep, start, busy, toGarage }: { step: number; se
           </div>
           {!route.emu && (
             <>
-              <h3 className="ym-sub">Rake</h3>
-              <div className="ym-rakes" role="radiogroup" aria-label="Train">
-                {PRESETS.map((p, i) => (
-                  <button key={p.id} type="button" role="radio" aria-checked={preset === i} className={preset === i ? "on" : ""} onClick={() => pickPreset(i)}>
-                    {p.name}
-                  </button>
-                ))}
-                <button type="button" className="ym-rake-custom" onClick={toGarage}>
-                  Build your own in the Garage ›
-                </button>
-              </div>
+              <h3 className="ym-sub">
+                Train <small>{preset >= 0 && preset < PRESETS.length ? "Ready-made" : "Your own, from the Garage"}</small>
+              </h3>
+              <PresetCards compact onPick={pickPreset} />
+              <button type="button" className="ym-rake-custom" onClick={toGarage}>
+                Choose the engine and every coach in the Garage ›
+              </button>
             </>
           )}
           <RakeStrip rake={sel.rake} />
@@ -261,17 +264,20 @@ function Menu(props: HomeUiProps) {
   const voice = voicePref.useValue() !== 0;
   const realistic = realisticPref.useValue() === 1;
   const startView = Math.round(startViewPref.useValue());
+  const graphics = Math.round(graphicsPref.useValue());
+  const weather = Math.round(weatherPref.useValue());
+  const kavach = kavachPref.useValue() !== 0;
   const go = (t: Tab) => setTab((cur) => (cur === t ? "home" : t));
   const nav: { id: Exclude<Tab, "home">; label: string; hint: string }[] = [
     { id: "play", label: "Play", hint: "Pick your route and train" },
     { id: "garage", label: "Garage", hint: "Engines, liveries and coaches" },
     { id: "routes", label: "Routes", hint: `${ROUTES.length} lines across India` },
     { id: "popular", label: "Popular routes", hint: "Famous trains, one tap" },
-    { id: "settings", label: "Settings", hint: "Sound, voice and camera" },
+    { id: "settings", label: "Settings", hint: "Sound, weather, Kavach and graphics" },
   ];
 
   return (
-    <div className={`ym tab-${tab}${photo === "ok" ? " has-photo" : ""}`}>
+    <div className={`ym tab-${tab}${tab !== "home" ? " full" : ""}${photo === "ok" ? " has-photo" : ""}`}>
       {photo !== "none" && (
         // eslint-disable-next-line @next/next/no-img-element -- static export; also used in the platform bundles
         <img className="ym-photo" src={MENU_PHOTO.src} alt={MENU_PHOTO.alt} onLoad={() => setPhoto("ok")} onError={() => setPhoto("none")} />
@@ -338,19 +344,14 @@ function Menu(props: HomeUiProps) {
       )}
 
       {tab === "play" && (
-        <Panel title="Play" sub={["Pick the line you will drive.", "Pick the train: the real service and its rake.", "Check your duty card and depart."][step]} onBack={() => setTab("home")} narrow={step === 1}>
+        <Panel title="Play" sub={["Pick the line you will drive.", "Pick the train: the real service and its rake.", "Check your duty card and depart."][step]} onBack={() => setTab("home")} showroom={step === 1}>
           <PlayWizard step={step} setStep={setStep} start={props.start} busy={props.busy} toGarage={() => setTab("garage")} />
         </Panel>
       )}
 
       {tab === "garage" && (
-        <Panel title="Garage" sub="A ready-made train, or build your own: engine, livery and every coach." onBack={() => setTab("home")} narrow>
-          <Yard part="train" />
-          <div className="ym-start">
-            <button type="button" className="ym-btn primary big" onClick={props.start} disabled={props.busy}>
-              ▶ Drive this train
-            </button>
-          </div>
+        <Panel title="Garage" sub="Build your train: the engine, its livery, which coaches to attach and how many, and the route." onBack={() => setTab("home")} showroom>
+          <Depot onDrive={props.start} busy={props.busy} />
         </Panel>
       )}
 
@@ -427,6 +428,33 @@ function Menu(props: HomeUiProps) {
               <div className="gx-seg" role="radiogroup" aria-label="Starting camera">
                 {["Cab", "Chase"].map((c, i) => (
                   <button key={c} type="button" role="radio" aria-checked={startView === i} className={startView === i ? "on" : ""} onClick={() => startViewPref.set(i)}>
+                    {c}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <Toggle label="Kavach (train protection)" sub="Shows the speed allowed and brakes the train itself before a red signal or a limit" on={kavach} set={(v) => kavachPref.set(v ? 1 : 0)} />
+            <div className="ym-setting">
+              <span>
+                <b>Weather</b>
+                <small>Auto: monsoon rain on the coast and ghats, morning fog up north, sometimes clear</small>
+              </span>
+              <div className="gx-seg" role="radiogroup" aria-label="Weather">
+                {WEATHERS.map((c, i) => (
+                  <button key={c} type="button" role="radio" aria-checked={weather === i} className={weather === i ? "on" : ""} onClick={() => weatherPref.set(i)}>
+                    {c}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="ym-setting">
+              <span>
+                <b>Graphics</b>
+                <small>High is full detail on every device. Lower it only if the game stutters</small>
+              </span>
+              <div className="gx-seg" role="radiogroup" aria-label="Graphics">
+                {GRAPHICS.map((c, i) => (
+                  <button key={c} type="button" role="radio" aria-checked={graphics === i} className={graphics === i ? "on" : ""} onClick={() => graphicsPref.set(i)}>
                     {c}
                   </button>
                 ))}

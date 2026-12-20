@@ -1,7 +1,8 @@
 import type { RouteId } from "./routes";
 
 /**
- * A schematic map of the Indian Rail Simulator lines: the west coast from Goa to Nashik, with Delhi-Agra in an inset.
+ * A schematic map of the Indian Rail Simulator lines: the west coast from Goa to Nashik, with north and central India
+ * (Delhi-Agra, and Mumbai to Prayagraj and Sultanpur) in an inset.
  * Positions are real latitudes and longitudes of the main stations, simplified; not a survey map.
  */
 
@@ -47,6 +48,25 @@ const LINES: Record<RouteId, LatLon[]> = {
     [19.7, 73.56],
     [19.95, 73.84],
   ],
+  prayagraj: [
+    [19.07, 72.89],
+    [19.235, 73.13],
+    [19.65, 73.47],
+    [19.95, 73.84],
+    [20.25, 74.44],
+    [21.05, 75.79],
+    [21.82, 76.35],
+    [22.61, 77.77],
+    [23.27, 77.41],
+    [24.17, 78.19],
+    [25.44, 78.55],
+    [25.31, 79.85],
+    [25.48, 80.33],
+    [25.06, 81.09],
+    [25.45, 81.83],
+    [25.91, 82.0],
+    [26.27, 82.07],
+  ],
 };
 
 const CITIES: { name: string; at: LatLon; dx?: number; dy?: number; anchor?: "start" | "end" }[] = [
@@ -81,10 +101,12 @@ const COAST: LatLon[] = [
 const W = 300;
 const H = 400;
 const main = ([lat, lon]: LatLon) => [((lon - 72.4) / (75.0 - 72.4)) * W, ((20.6 - lat) / (20.6 - 14.6)) * H] as const;
-// Inset for Delhi-Agra: lat 26.9..28.8, lon 76.9..78.3 into a 100 x 120 box at the top right.
+// Inset for north and central India: lat 18.6..29.0, lon 72.4..82.8 into a 100 x 120 box at the top right.
 const IX = 196;
 const IY = 8;
-const inset = ([lat, lon]: LatLon) => [IX + ((lon - 76.9) / (78.3 - 76.9)) * 96, IY + ((28.8 - lat) / (28.8 - 26.9)) * 120] as const;
+const inset = ([lat, lon]: LatLon) => [IX + ((lon - 72.4) / (82.8 - 72.4)) * 96, IY + ((29.0 - lat) / (29.0 - 18.6)) * 120] as const;
+/** Lines drawn in the inset (the rest are on the main map). */
+const NORTH: RouteId[] = ["agra", "prayagraj"];
 
 const path = (pts: LatLon[], proj: (p: LatLon) => readonly [number, number]) => pts.map((p, i) => `${i ? "L" : "M"}${proj(p).map((v) => v.toFixed(1)).join(" ")}`).join(" ");
 
@@ -98,7 +120,7 @@ export function RouteMap({ selected, onPick, names }: { selected: RouteId; onPic
         Arabian Sea
       </text>
       {(Object.keys(LINES) as RouteId[])
-        .filter((id) => id !== "agra")
+        .filter((id) => !NORTH.includes(id))
         .map((id) => (
           <g key={id} className={selected === id ? "ym-map-line on" : "ym-map-line"} onClick={() => onPick(id)}>
             <title>{names[id]}</title>
@@ -117,18 +139,23 @@ export function RouteMap({ selected, onPick, names }: { selected: RouteId; onPic
           </g>
         );
       })}
-      {/* Delhi-Agra, far to the north. */}
+      {/* North and central India: Delhi-Agra, and Mumbai to Prayagraj and Sultanpur. */}
       <rect x={IX - 4} y={IY - 4} width={104} height={128} rx={8} className="ym-map-inset" />
-      <g className={selected === "agra" ? "ym-map-line on" : "ym-map-line"} onClick={() => onPick("agra")}>
-        <title>{names.agra}</title>
-        <path d={path(LINES.agra, inset)} className="hit" />
-        <path d={path(LINES.agra, inset)} />
-      </g>
+      {NORTH.map((id) => (
+        <g key={id} className={selected === id ? "ym-map-line on" : "ym-map-line"} onClick={() => onPick(id)}>
+          <title>{names[id]}</title>
+          <path d={path(LINES[id], inset)} className="hit" />
+          <path d={path(LINES[id], inset)} />
+        </g>
+      ))}
       {(
         [
-          ["Delhi", LINES.agra[0], 6, "start"],
-          ["Mathura", LINES.agra[2], -6, "end"],
-          ["Agra", LINES.agra[3], -6, "end"],
+          ["Delhi", LINES.agra[0], 5, "start"],
+          ["Agra", LINES.agra[3], -5, "end"],
+          ["Mumbai", LINES.prayagraj[0], 5, "start"],
+          ["Jhansi", LINES.prayagraj[10], -5, "end"],
+          ["Prayagraj", LINES.prayagraj[14], -5, "end"],
+          ["Sultanpur", LINES.prayagraj[16], -5, "end"],
         ] as [string, LatLon, number, "start" | "end"][]
       ).map(([name, at, dx, anchor]) => {
         const [x, y] = inset(at);
@@ -142,7 +169,7 @@ export function RouteMap({ selected, onPick, names }: { selected: RouteId; onPic
         );
       })}
       <text x={IX + 48} y={IY + 134} textAnchor="middle" className="ym-map-note">
-        North India
+        North and central India
       </text>
     </svg>
   );

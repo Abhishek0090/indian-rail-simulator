@@ -26,6 +26,23 @@ const ROUTES = {
   konkan: { from: [17.5306, 73.5153], to: [15.2706, 73.9690], fromKm: 128, toKm: 444, via: [[16.9944, 73.3002]] },
   dudhsagar: { from: [15.2706, 73.9690], to: [15.4580, 74.5100], fromKm: 0, toKm: 82 },
   nashik: { from: [19.2355, 73.1306], to: [19.9478, 73.8346], fromKm: 53.9, toKm: 186.5 },
+  // LTT to Sultanpur the way the Tulsi Express runs: over the Thal Ghat, via Itarsi, Bhopal, Jhansi, Banda and
+  // Prayagraj. Too long for one download box: each leg between halts has its own, and the leg lengths give the
+  // chainage of every station (printed, for routes.ts). Station positions from OpenStreetMap.
+  prayagraj: {
+    from: [19.0695, 72.892],
+    to: [26.2652, 82.067],
+    fromKm: 0,
+    toKm: 0,
+    legs: true,
+    via: [
+      [19.1865, 72.9758], [19.2358, 73.1308], [19.6482, 73.4736], [19.6944, 73.5639], [19.9481, 73.8421], [20.2502, 74.4394],
+      [21.0473, 75.7881], [21.3348, 76.1998], [21.8248, 76.3533], [22.339, 77.1016], [22.6086, 77.7671], [23.2209, 77.4394],
+      [23.2665, 77.4131], [24.1712, 78.1852], [24.6879, 78.3957], [25.444, 78.5534], [25.3064, 79.8503], [25.4775, 80.3349],
+      [25.2174, 80.9236], [25.0632, 81.0941], [25.3937, 81.8602], [25.4454, 81.826], [25.469, 81.8675], [25.5257, 81.8671],
+      [25.9116, 82.0008],
+    ],
+  },
 };
 
 const STEP = 100;
@@ -229,17 +246,32 @@ for (const [id, r] of Object.entries(ROUTES)) {
   const pad = 0.08;
   const pts = [r.from, ...(r.via ?? []), r.to];
   const box = [Math.min(...pts.map((p) => p[0])) - pad, Math.min(...pts.map((p) => p[1])) - pad, Math.max(...pts.map((p) => p[0])) + pad, Math.max(...pts.map((p) => p[1])) + pad];
-  console.log(`${id}: downloading track in ${box.map((v) => v.toFixed(2)).join(", ")}`);
+  console.log(`${id}: downloading track in ${r.legs ? "one box per leg" : box.map((v) => v.toFixed(2)).join(", ")}`);
   let path;
   try {
-    const data = await overpass(...box);
+    const data = r.legs ? null : await overpass(...box);
     // Leg by leg through any via stations.
     path = [];
+    let along = 0;
     for (let k = 1; k < pts.length; k++) {
-      const leg = trackPath(data, pts[k - 1], pts[k]);
+      const a = pts[k - 1];
+      const b = pts[k];
+      const lp = 0.12;
+      const legData = data ?? (await overpass(Math.min(a[0], b[0]) - lp, Math.min(a[1], b[1]) - lp, Math.max(a[0], b[0]) + lp, Math.max(a[1], b[1]) + lp));
+      let leg = trackPath(legData, a, b);
       let len = 0;
       for (let i = 1; i < leg.length; i++) len += dist(leg[i - 1], leg[i]);
-      console.log(`  leg ${k}: ${(len / 1000).toFixed(1)} km`);
+      // A gap in the map data sends the path the long way round: more than 1.8 times the straight distance is a
+      // detour, not the line. Use a direct line between the stations for that leg (right length, no curves).
+      const straight = dist(a, b);
+      if (r.legs && len > 1.8 * straight) {
+        console.log(`  leg ${k}: ${(len / 1000).toFixed(1)} km is a detour round a gap in the map (${(straight / 1000).toFixed(1)} km apart): using a direct line`);
+        const n = Math.max(2, Math.ceil(straight / 100));
+        leg = Array.from({ length: n + 1 }, (_, i) => [a[0] + ((b[0] - a[0]) * i) / n, a[1] + ((b[1] - a[1]) * i) / n]);
+        len = straight;
+      }
+      along += len;
+      console.log(`  leg ${k}: ${(len / 1000).toFixed(1)} km${r.legs ? `, station ${k} at km ${(along / 1000).toFixed(1)}` : ""}`);
       path.push(...leg.slice(k > 1 ? 1 : 0));
     }
   } catch (e) {
@@ -249,7 +281,8 @@ for (const [id, r] of Object.entries(ROUTES)) {
   }
   const { total, bearings } = sample(path);
   console.log(`${id}: ${path.length} points, ${(total / 1000).toFixed(1)} km of track (chainage says ${(r.toKm - r.fromKm).toFixed(1)} km), ${bearings.length} bearings`);
-  old[id] = JSON.stringify({ fromKm: r.fromKm, toKm: r.toKm, step: STEP, lengthM: Math.round(total), bearings });
+  const toKm = r.legs ? Math.round(total / 100) / 10 : r.toKm;
+  old[id] = JSON.stringify({ fromKm: r.fromKm, toKm, step: STEP, lengthM: Math.round(total), bearings });
 }
 
 writeFileSync(

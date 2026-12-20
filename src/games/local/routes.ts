@@ -19,7 +19,7 @@ export interface Station {
 
 export type Theme = "suburban" | "town" | "ghat" | "plains" | "konkan";
 export type Lang = "mr" | "hi" | "en";
-export type RouteId = "mumbai" | "ghat" | "agra" | "konkan" | "dudhsagar" | "nashik";
+export type RouteId = "mumbai" | "ghat" | "agra" | "konkan" | "dudhsagar" | "nashik" | "prayagraj";
 
 /** A real end of a train's run, beyond the stretch you drive when it is a through train. */
 export interface End {
@@ -52,6 +52,7 @@ const LTT_END = E("Lokmanya Tilak Terminus", "लोकमान्य तिल
 const NZM_END = E("Hazrat Nizamuddin", "हज़रत निज़ामुद्दीन");
 const MAO_END = E("Madgaon", "मडगांव");
 const GKP_END = E("Gorakhpur", "गोरखपुर");
+const AYC_END = E("Ayodhya Cantonment", "अयोध्या कैंट");
 
 export interface RouteDef {
   id: RouteId;
@@ -262,6 +263,49 @@ const NASHIK_TUNNELS: [number, number][] = [
   [133.0, 133.3],
   [134.2, 134.5],
 ];
+
+/**
+ * LTT to Sultanpur the way the Tulsi Express runs (22129: LTT, Kalyan, the Thal Ghat, Itarsi, Bhopal, Jhansi,
+ * Banda, Manikpur, Prayagraj, Pratapgarh, Sultanpur). Chainage is km from LTT along the real track in
+ * OpenStreetMap (scripts/fetch-route-geometry.mjs, leg by leg between the stations); Prayagraj Jn at 1,513 km
+ * agrees with the 1,503-1,517 km the timetables give. Karwi-Manikpur has a gap in the map data and is taken
+ * as the direct distance there.
+ */
+const PRAYAGRAJ: Station[] = [
+  { en: "Lokmanya Tilak Terminus", mr: "लोकमान्य टिळक टर्मिनस", km: 0, fast: true, big: true, spoken: "Lokmanya Tilak Terminus" },
+  { en: "Thane", mr: "ठाणे", km: 16.7, fast: true, big: true },
+  { en: "Kalyan", mr: "कल्याण", km: 35.4, fast: true, big: true },
+  { en: "Kasara", mr: "कसारा", km: 102.8, fast: false, big: false },
+  { en: "Igatpuri", mr: "इगतपुरी", km: 116.9, fast: true, big: true },
+  { en: "Nashik Road", mr: "नाशिक रोड", km: 167.5, fast: true, big: true },
+  { en: "Manmad", mr: "मनमाड", km: 240.5, fast: true, big: true },
+  { en: "Bhusaval", mr: "भुसावळ", km: 424.6, fast: true, big: true },
+  { en: "Burhanpur", mr: "बुरहानपुर", km: 479.5, fast: false, big: false },
+  { en: "Khandwa", mr: "खंडवा", km: 562.0, fast: true, big: true },
+  { en: "Harda", mr: "हरदा", km: 669.8, fast: false, big: false },
+  { en: "Itarsi", mr: "इटारसी", km: 745.4, fast: true, big: true },
+  { en: "Rani Kamlapati", mr: "रानी कमलापति", km: 830.9, fast: false, big: true },
+  { en: "Bhopal", mr: "भोपाल", km: 837.1, fast: true, big: true },
+  { en: "Bina", mr: "बीना", km: 976.0, fast: true, big: true },
+  { en: "Lalitpur", mr: "ललितपुर", km: 1038.7, fast: false, big: false },
+  { en: "Virangana Lakshmibai Jhansi", mr: "वीरांगना लक्ष्मीबाई झांसी", km: 1129.2, fast: true, big: true, spoken: "Jhansi" },
+  { en: "Mahoba", mr: "महोबा", km: 1267.3, fast: false, big: false },
+  { en: "Banda", mr: "बांदा", km: 1320.0, fast: true, big: true },
+  { en: "Chitrakut Dham Karwi", mr: "चित्रकूट धाम कर्वी", km: 1389.2, fast: false, big: false },
+  { en: "Manikpur", mr: "मानिकपुर", km: 1413.5, fast: true, big: true },
+  { en: "Naini", mr: "नैनी", km: 1506.0, fast: false, big: false },
+  { en: "Prayagraj", mr: "प्रयागराज", km: 1513.4, fast: true, big: true },
+  { en: "Prayag", mr: "प्रयाग", km: 1520.2, fast: false, big: false },
+  { en: "Phaphamau", mr: "फाफामऊ", km: 1526.5, fast: false, big: false },
+  { en: "Pratapgarh", mr: "प्रतापगढ़", km: 1572.5, fast: true, big: true },
+  { en: "Sultanpur", mr: "सुल्तानपुर", km: 1612.8, fast: true, big: true },
+];
+
+/** The Thal Ghat tunnels (as on the Kasara Ghat route) moved to this route's chainage, Kasara to Igatpuri. */
+const PRAYAGRAJ_TUNNELS: [number, number][] = NASHIK_TUNNELS.map(([a, b]) => {
+  const k = (x: number) => 102.8 + ((x - 121.0) / (136.5 - 121.0)) * (116.9 - 102.8);
+  return [Math.round(k(a) * 10) / 10, Math.round(k(b) * 10) / 10];
+});
 
 /** Tunnels on the ghat between Palasdhari and Khandala (spread as on the real incline; not surveyed positions). */
 const GHAT_TUNNELS: [number, number][] = [
@@ -531,7 +575,7 @@ export const ROUTES: RouteDef[] = [
     services: ["Express", "Passenger (all stops)"],
     trains: [
       { no: 11055, back: 11056, en: "Godan Express", hi: "गोदान एक्सप्रेस", from: LTT_END, to: GKP_END, stops: ["Igatpuri"] },
-      { no: 22129, back: 22130, en: "Tulsi Express", hi: "तुलसी एक्सप्रेस", from: LTT_END, to: E("Prayagraj", "प्रयागराज"), stops: ["Igatpuri"] },
+      { no: 22129, back: 22130, en: "Tulsi Express", hi: "तुलसी एक्सप्रेस", from: LTT_END, to: AYC_END, stops: ["Igatpuri"] },
       { no: 22183, back: 22184, en: "Saket Express", hi: "साकेत एक्सप्रेस", from: LTT_END, to: E("Ayodhya Cantonment", "अयोध्या कैंट"), stops: ["Igatpuri"] },
       { no: 20103, back: 20104, en: "LTT Gorakhpur Superfast Express", hi: "एलटीटी गोरखपुर सुपरफ़ास्ट एक्सप्रेस", from: LTT_END, to: GKP_END, stops: [] },
       { no: 15017, back: 15018, en: "LTT Gorakhpur Express", hi: "एलटीटी गोरखपुर एक्सप्रेस", from: LTT_END, to: GKP_END, stops: ["Titwala", "Asangaon", "Igatpuri", "Devlali"] },
@@ -542,6 +586,97 @@ export const ROUTES: RouteDef[] = [
     start: 13 * 3600 + 5 * 60,
   },
 ];
+
+ROUTES.push({
+  id: "prayagraj",
+  name: "Mumbai → Prayagraj",
+  tag: "LTT → Prayagraj → Pratapgarh → Sultanpur",
+  desc: "The Tulsi Express run across India: over the Thal Ghat with bankers, the Narmada at Hoshangabad, the Budni ghat to Bhopal, Jhansi, Bundelkhand, the Yamuna at Naini and the Ganga at Phaphamau, on to Pratapgarh and Sultanpur.",
+  stations: PRAYAGRAJ,
+  langs: ["hi", "en"],
+  emu: false,
+  // About 1,613 km: shortened hard, with more of the Thal Ghat kept, and room between close stations.
+  scale: [
+    [0, 0.08],
+    [36, 0.03],
+    [102, 0.35],
+    [117, 0.03],
+    [826, 0.25],
+    [842, 0.03],
+    [1500, 0.25],
+    [1530, 0.04],
+  ],
+  lineKmh: 110,
+  limits: [
+    [0, 36, 80],
+    [102.8, 116.9, 45],
+    // The Budni ghat climbing to Bhopal (approximate).
+    [776, 798, 75],
+  ],
+  grades: [
+    [103.2, 116.5, 1 / 37],
+    [776, 798, 1 / 100],
+  ],
+  tunnels: [...PRAYAGRAJ_TUNNELS, [784.0, 784.4], [790.2, 790.5]],
+  // Tapti near Bhusaval, Narmada at Hoshangabad, Betwa, Ken near Banda, Yamuna at Naini, Ganga at Phaphamau
+  // (positions approximate).
+  bridges: [
+    [431.5, 432.2],
+    [763.0, 764.3],
+    [1095.0, 1095.6],
+    [1313.0, 1313.5],
+    [1509.3, 1510.3],
+    [1523.2, 1524.4],
+  ],
+  themes: [
+    [0, 36, "suburban"],
+    [36, 100, "plains"],
+    [100, 117.5, "ghat"],
+    [117.5, 164, "plains"],
+    [164, 171, "town"],
+    [171, 237, "plains"],
+    [237, 244, "town"],
+    [244, 421, "plains"],
+    [421, 428, "town"],
+    [428, 559, "plains"],
+    [559, 565, "town"],
+    [565, 742, "plains"],
+    [742, 749, "town"],
+    [749, 776, "plains"],
+    [776, 798, "ghat"],
+    [798, 826, "plains"],
+    [826, 841, "town"],
+    [841, 973, "plains"],
+    [973, 979, "town"],
+    [979, 1126, "plains"],
+    [1126, 1133, "town"],
+    [1133, 1317, "plains"],
+    [1317, 1323, "town"],
+    [1323, 1504, "plains"],
+    [1504, 1528, "town"],
+    [1528, 1570, "plains"],
+    [1570, 1575, "town"],
+    [1575, 1610, "plains"],
+    [1610, 1615, "town"],
+  ],
+  banker: { from: "Kasara", to: "Igatpuri" },
+  platform: 600,
+  tracks: 2,
+  services: ["Express", "Passenger (all stops)"],
+  trains: [
+    {
+      no: 22129,
+      back: 22130,
+      en: "Tulsi Express",
+      hi: "तुलसी एक्सप्रेस",
+      from: LTT_END,
+      to: AYC_END,
+      stops: ["Thane", "Kalyan", "Igatpuri", "Nashik Road", "Manmad", "Bhusaval", "Burhanpur", "Khandwa", "Harda", "Itarsi", "Rani Kamlapati", "Bhopal", "Bina", "Lalitpur", "Virangana Lakshmibai Jhansi", "Mahoba", "Banda", "Chitrakut Dham Karwi", "Manikpur", "Prayagraj", "Prayag", "Pratapgarh"],
+    },
+  ],
+  trainName: "LTT–Sultanpur",
+  start: 6 * 3600,
+});
 
 export const routeById = (id: string | undefined) => ROUTES.find((r) => r.id === id) ?? ROUTES[0];
 

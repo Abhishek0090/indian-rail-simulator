@@ -4,15 +4,24 @@ import { FONT } from "./constants";
 
 /** Shared 3D building blocks: cached materials, runtime canvas textures, and a jointed person rig. */
 
-export function canvasTexture(w: number, h: number, paint: (c: CanvasRenderingContext2D) => void) {
+/**
+ * A texture painted on a canvas. Painted at twice the size asked for (the paint code still draws in w x h), so
+ * boards, signs and liveries stay sharp close up; hd = false for paint code that writes pixels directly.
+ */
+export function canvasTexture(w: number, h: number, paint: (c: CanvasRenderingContext2D) => void, hd = true) {
+  const k = hd ? 2 : 1;
   const canvas = document.createElement("canvas");
-  canvas.width = w;
-  canvas.height = h;
+  canvas.width = w * k;
+  canvas.height = h * k;
   const c = canvas.getContext("2d");
-  if (c) paint(c);
+  if (c) {
+    c.scale(k, k);
+    paint(c);
+  }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
+  // Sharp at grazing angles (boards seen from the cab, the track ahead); the GPU caps it at what it supports.
+  tex.anisotropy = 16;
   return tex;
 }
 
@@ -40,10 +49,10 @@ export function sloganText(c: CanvasRenderingContext2D, str: string, w: number, 
 
 const texCache = new Map<string, THREE.Texture>();
 /** A canvas texture painted once per key. */
-export function cachedTexture(key: string, w: number, h: number, paint: (c: CanvasRenderingContext2D) => void) {
+export function cachedTexture(key: string, w: number, h: number, paint: (c: CanvasRenderingContext2D) => void, hd = true) {
   let t = texCache.get(key);
   if (!t) {
-    t = canvasTexture(w, h, paint);
+    t = canvasTexture(w, h, paint, hd);
     texCache.set(key, t);
   }
   return t;
@@ -93,6 +102,33 @@ export function mesh(geo: THREE.BufferGeometry, material: THREE.Material | THREE
 }
 
 /** Disposes every geometry, material and texture under a root, then clears the shared caches. */
+/**
+ * Frees the GPU buffers of parts taken out of the scene while it runs (passing trains, stations left behind):
+ * only geometry and textures nothing else uses. Unlike disposeTree it never touches the shared caches, so the
+ * rest of the scene keeps its textures and the next build reuses them instead of making and uploading them again.
+ */
+export function releaseTree(roots: THREE.Object3D[], live: THREE.Object3D[]) {
+  const used = new Set<object>([...texCache.values(), ...geoCache.values(), ...matCache.values()]);
+  const note = (o: THREE.Object3D, into: Set<object>) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh && !(o as THREE.Line).isLine && !(o as THREE.Points).isPoints) return;
+    into.add(m.geometry);
+    for (const mm of Array.isArray(m.material) ? m.material : [m.material]) {
+      const map = (mm as THREE.MeshStandardMaterial | undefined)?.map;
+      if (map) into.add(map);
+    }
+  };
+  for (const l of live) l.traverse((o) => note(o, used));
+  const gone = new Set<object>();
+  for (const root of roots) root.traverse((o) => note(o, gone));
+  for (const x of gone) {
+    if (used.has(x)) continue;
+    const r = x as THREE.BufferGeometry | THREE.Texture;
+    if (r.userData?.shared) continue;
+    r.dispose();
+  }
+}
+
 export function disposeTree(root: THREE.Object3D) {
   root.traverse((o) => {
     if (o instanceof THREE.Mesh || o instanceof THREE.InstancedMesh || o instanceof THREE.Line) {

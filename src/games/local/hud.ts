@@ -219,7 +219,10 @@ function signalBox(ctx: Ctx, x: number, y: number, g: LocalGame, clock: number) 
     const name = sig.aspect === "G" ? "GREEN" : sig.aspect === "YY" ? "2 YEL" : sig.aspect === "Y" ? "YELLOW" : "RED";
     txt(ctx, name, x + 54, y + 44, 9, colors[on[0] ?? 1], "center", 900, 34);
     mono(ctx, String(Math.round(sig.dist)), x + 52, y + 66, 14, "#fff", "center");
-    txt(ctx, "m", x + 52, y + 82, 9, DIM, "center", 700);
+    txt(ctx, "m", x + 52, y + 80, 9, DIM, "center", 700);
+    // Its role, or the route indicator when it sends you into the loop.
+    const loop = sig.s.loop && sig.aspect !== "R";
+    txt(ctx, loop ? "LOOP ↗ 30" : sig.s.name, x + 37, y + 104, 8, loop ? "#ffd447" : "#9fb7c6", "center", 900, 70);
   } else txt(ctx, "-", x + 52, y + 56, 14, DIM, "center");
 }
 
@@ -353,8 +356,62 @@ function drawWindow(ctx: Ctx, v: View, g: LocalGame) {
   ctx.restore();
 }
 
+/** How much the HUD is scaled down (short landscape screens); the pause button is not, so room is kept for it. */
+let hudScale = 1;
+
 export function drawLocalHud(ctx: Ctx, v: View, g: LocalGame, clock: number) {
+  // Short landscape screens (a phone on its side): the laptop layout, scaled down evenly so it takes the same
+  // share of the screen.
+  if (v.w > v.h && v.h < 560) {
+    const k = Math.max(0.55, v.h / 640);
+    hudScale = k;
+    ctx.save();
+    ctx.scale(k, k);
+    drawHud(ctx, { ...v, w: v.w / k, h: v.h / k }, g, clock);
+    ctx.restore();
+    return;
+  }
+  hudScale = 1;
+  drawHud(ctx, v, g, clock);
+}
+
+/** Raindrops on the cab windscreen. */
+const glassDrops: { x: number; y: number; r: number }[] = [];
+let dropClock = 0;
+
+/** Rain on the windscreen in the cab view: drops gather, faster at speed, and the wipers clear a sweep. */
+function windscreenRain(ctx: Ctx, v: View, g: LocalGame, clock: number) {
+  if (g.weather !== "rain" || g.view !== "cab" || g.inTunnel() || g.phase === "done") {
+    glassDrops.length = 0;
+    dropClock = clock;
+    return;
+  }
+  const dt = Math.min(0.1, Math.max(0, clock - dropClock));
+  dropClock = clock;
+  const spawn = dt * (30 + g.kmh * 1.2);
+  for (let i = 0; i < spawn || (i === 0 && Math.random() < spawn); i++) {
+    if (glassDrops.length > 260) glassDrops.shift();
+    // On the windscreen only (about the middle of the view from the driver's seat).
+    glassDrops.push({ x: v.w * (0.3 + Math.random() * 0.66), y: v.h * (0.26 + Math.random() * 0.4), r: 1.4 + Math.random() * 3.2 });
+  }
+  // The wiper blade sweeps across and back, as the 3D wipers do.
+  const xs = v.w * (0.3 + 0.66 * Math.abs(Math.sin(clock * 1.6)));
+  for (let i = glassDrops.length - 1; i >= 0; i--) if (Math.abs(glassDrops[i].x - xs) < v.w * 0.035) glassDrops.splice(i, 1);
+  for (const d of glassDrops) {
+    ctx.fillStyle = "rgba(190,210,225,0.32)";
+    ctx.beginPath();
+    ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "rgba(255,255,255,0.55)";
+    ctx.beginPath();
+    ctx.arc(d.x - d.r * 0.3, d.y - d.r * 0.35, d.r * 0.35, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function drawHud(ctx: Ctx, v: View, g: LocalGame, clock: number) {
   if (g.ghost) return;
+  windscreenRain(ctx, v, g, clock);
   if (g.view === "window" && g.phase !== "done") drawWindow(ctx, v, g);
   const small = v.w < 600;
   const pad = 12;
@@ -415,7 +472,8 @@ export function drawLocalHud(ctx: Ctx, v: View, g: LocalGame, clock: number) {
 
   // Clock, passengers, score (left of the pause button).
   const cw = small ? 112 : 150;
-  const cx = v.w - pad - 58 - cw;
+  // Left of the pause button (58 px on screen, whatever the HUD scale).
+  const cx = v.w - pad - 58 / hudScale - cw;
   card(ctx, cx, pad, cw, nh, 16);
   ctx.fillStyle = "#050505";
   ctx.beginPath();
@@ -426,14 +484,16 @@ export function drawLocalHud(ctx: Ctx, v: View, g: LocalGame, clock: number) {
   txt(ctx, `★ ${g.score.toLocaleString()}`, cx + 10, pad + 72, small ? 11 : 13, "#ffd447", "left", 900, cw - 20);
   if (!small) txt(ctx, g.emu ? (g.fast ? "FAST" : "SLOW") : g.vehicles[0].label, cx + cw - 10, pad + 72, 10, g.fast ? "#ff9f1c" : "#2ec4b6", "right", 900);
 
-  // Locomotive trains: the gradient under the train, the bankers, and the tonnage.
-  if (!g.emu && g.phase !== "done") {
+  // The weather; for locomotive trains also the gradient under the train, the bankers, and the tonnage.
+  if (g.phase !== "done") {
     const gr = g.grade;
     const items: [string, string][] = [];
-    if (Math.abs(gr) > 0.0015) items.push([`${gr > 0 ? "▲" : "▼"} 1 in ${Math.round(1 / Math.abs(gr))}`, gr > 0 ? "#ffb870" : "#7ee0d2"]);
+    if (g.weather === "rain") items.push(["RAIN • WET RAIL", "#8fc3ff"]);
+    if (g.weather === "fog") items.push(["FOG • 75 MAX", "#d8dde2"]);
+    if (!g.emu && Math.abs(gr) > 0.0015) items.push([`${gr > 0 ? "▲" : "▼"} 1 in ${Math.round(1 / Math.abs(gr))}`, gr > 0 ? "#ffb870" : "#7ee0d2"]);
     if (g.banker) items.push(["BANKERS PUSHING", "#4cd964"]);
     if (g.inTunnel()) items.push(["TUNNEL", "#cfd6dc"]);
-    items.push([`${Math.round(g.mass)} t`, DIM]);
+    if (!g.emu) items.push([`${Math.round(g.mass)} t`, DIM]);
     ctx.font = `900 11px ${FONT}`;
     let ix = cx + cw;
     const iy = small ? v.h * 0.34 : pad + nh + 8;
@@ -452,7 +512,8 @@ export function drawLocalHud(ctx: Ctx, v: View, g: LocalGame, clock: number) {
   const ry = small ? pad + nh + ordersH + 8 : pad;
   if (rw > 160) routeStrip(ctx, rx, ry, rw, g);
   // On wide screens the cab switches (PANTO, VCB, SAND) sit under the route strip: keep banners below them.
-  const below = small ? ry + 62 : pad + 124;
+  // Shorter screens move the cab switches up a little (CSS): leave them more room.
+  const below = small ? ry + 62 : pad + (v.h < 700 ? 150 : 124);
 
   if (g.banner) {
     const b = g.banner;
@@ -563,6 +624,24 @@ export function drawLocalHud(ctx: Ctx, v: View, g: LocalGame, clock: number) {
     ctx.fill();
     txt(ctx, String(la.lim), pad + 16, chipY + 15, 9, "#111", "center", 900);
     txt(ctx, `LIMIT AHEAD • ${la.dist} m`, pad + 32, chipY + 14, 11, "#ffd447", "left", 900, 118);
+  }
+
+  // Kavach: the speed allowed now and what it is braking towards.
+  const kv = g.kavach;
+  if (kv.on && g.phase === "run") {
+    const kw = 236;
+    const kx = la ? pad + 164 : pad;
+    const ky = (small ? sigY - 3 - 8 : conY) - 34;
+    const col = kv.state === "brake" ? "#ff5d73" : kv.state === "warn" ? "#ffd447" : "#4cd964";
+    card(ctx, kx, ky, kw, 28, 14);
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.arc(kx + 14, ky + 14, 5, 0, Math.PI * 2);
+    ctx.fill();
+    txt(ctx, kv.state === "brake" ? "KAVACH BRAKE" : "KAVACH", kx + 24, ky + 14, 10, col, "left", 900, 86);
+    const tgt = kv.target ? `${kv.target.kmh} in ${kv.target.dist} m` : "line clear";
+    txt(ctx, tgt, kx + 112, ky + 14, 10, "#ffffff", "left", 800, 82);
+    mono(ctx, String(kv.permitted), kx + kw - 12, ky + 15, 13, col, "right");
   }
 
   if (h && g.phase === "run") {

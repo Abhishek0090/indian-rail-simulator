@@ -56,6 +56,7 @@ export const LOCOS: Record<LocoId, LocoSpec> = {
     maxKmh: 140,
     len: 20.6,
     liveries: [
+      { id: "white", name: "White (new livery)" },
       { id: "red", name: "Red & cream" },
       { id: "blue", name: "Blue & white" },
     ],
@@ -294,8 +295,8 @@ export const PRESETS: RakePreset[] = [
   {
     id: "superfast",
     name: "Superfast express",
-    desc: "WAP-7 with 18 LHB coaches: general, sleeper, AC 3-tier and a pantry.",
-    rake: { loco: "wap7", locoLivery: "red", family: "lhb", livery: "red", coaches: ["eog", ...many("gs", 2), ...many("sl", 7), "pc", ...many("3a", 6), "eog"] },
+    desc: "WAP-7 in the new white livery with 18 LHB coaches: general, sleeper, AC 3-tier and a pantry.",
+    rake: { loco: "wap7", locoLivery: "white", family: "lhb", livery: "red", coaches: ["eog", ...many("gs", 2), ...many("sl", 7), "pc", ...many("3a", 6), "eog"] },
   },
   {
     id: "chair",

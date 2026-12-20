@@ -34,7 +34,9 @@ export function mergeStatic<T extends THREE.Object3D>(root: T): T {
     }
     const geo = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
     for (const name of Object.keys(geo.attributes)) if (name !== "position" && name !== "normal" && name !== "uv") geo.deleteAttribute(name);
-    if (!geo.attributes.uv || !geo.attributes.normal) return;
+    // The 3D models (models.ts) have no texture coordinates: give them blank ones so they merge with the rest.
+    if (!geo.attributes.normal) geo.computeVertexNormals();
+    if (!geo.attributes.uv) geo.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count * 2), 2));
     geo.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld));
     const entry = byMat.get(m.material) ?? { geos: [], cast: false };
     entry.geos.push(geo);
@@ -175,7 +177,8 @@ const ELECTRIC = {
 type Electric = keyof typeof ELECTRIC;
 
 function wap7Colors(livery: string) {
-  if (livery === "white") return { main: "#f2f2ee", band: "#1d4f9b", stripe: "#c1272d", lower: "#1d4f9b" };
+  // The new livery: white, a red band low along the side turning orange towards the cab, a grey skirt.
+  if (livery === "white") return { main: "#f2f2ee", band: "#f2f2ee", stripe: "#d32f2f", lower: "#6f757c" };
   if (livery === "prima") return { main: "#30394a", band: "#e9e5dc", stripe: "#f2c200", lower: "#232a36" };
   if (livery === "blue-wag") return { main: "#2b4f86", band: "#efe3c2", stripe: "#efe3c2", lower: "#223f6c" };
   return livery === "blue" ? { main: "#1d4f9b", band: "#f4f4f2", stripe: "#c1272d", lower: "#1d4f9b" } : { main: "#b51f2a", band: "#f1e6c8", stripe: "#f1e6c8", lower: "#8f1820" };
@@ -193,6 +196,16 @@ function wap7SideTex(livery: string, frontLeft: boolean, kind: Electric) {
     c.fillRect(0, 30, 1024, 34);
     c.fillStyle = col.stripe;
     c.fillRect(0, 70, 1024, 5);
+    if (livery === "white") {
+      // A broad red band, running into orange towards the cab end.
+      const g = c.createLinearGradient(frontLeft ? 0 : 1024, 0, frontLeft ? 1024 : 0, 0);
+      g.addColorStop(0, "#f06a1c");
+      g.addColorStop(0.22, "#e2471f");
+      g.addColorStop(0.4, "#d32f2f");
+      g.addColorStop(1, "#d32f2f");
+      c.fillStyle = g;
+      c.fillRect(0, 70, 1024, 18);
+    }
     c.fillStyle = col.lower;
     c.fillRect(0, 128, 1024, 22);
     // Cab door and side window behind the nose.
@@ -221,7 +234,7 @@ function wap7SideTex(livery: string, frontLeft: boolean, kind: Electric) {
     }
     // Number and class.
     c.font = "900 18px system-ui, sans-serif";
-    c.fillStyle = col.band;
+    c.fillStyle = livery === "white" ? "#1b1b1b" : col.band;
     c.textBaseline = "middle";
     c.textAlign = "center";
     c.fillText(`${ELECTRIC[kind].cls}  ${ELECTRIC[kind].no}`, X(560, 0), 100);
@@ -1049,7 +1062,9 @@ function modelElectric(livery0: string, kind: Electric) {
   const livery = kind === "wag9" && livery0 === "blue" ? "blue-wag" : livery0;
   const col = wap7Colors(livery);
   paint(m, "body", col.main);
-  paint(m, "stripe", livery === "red" ? col.band : "#f2c200");
+  paint(m, "stripe", livery === "red" ? col.band : livery === "white" ? col.stripe : "#f2c200");
+  // On the white livery the lettering (भारतीय रेल, the number) is black.
+  if (livery === "white") paint(m, "lettering", "#151515");
   // Kept whole and named like the built-in nose, so the cab view hides it (the cab interior takes over).
   m.name = "nose";
   m.userData.keep = true;

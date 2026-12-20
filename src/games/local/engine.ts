@@ -2,8 +2,9 @@ import { FREE_LIFELINES } from "../shared/constants";
 import { hash, pick, rand } from "../shared/random";
 import type { Action, ArcadeEvents, ArcadeGame, Speech } from "../shared/types";
 
-import { coinsPref, dutiesPref, pickService, realisticPref, selectedRake, selectedRoute, servicePref, startViewPref, voicePref, xpPref } from "./progress";
+import { coinsPref, dutiesPref, kavachPref, pickService, realisticPref, selectedRake, selectedRoute, servicePref, startViewPref, voicePref, weatherPref, xpPref } from "./progress";
 import { type End, LineMap, rangeAt, routeById, type RouteDef, type Service, type Station } from "./routes";
+import { brakeCurve, type KavachInfo, mainSpan, otherAt, type OtherTrain, scheduleRun, type SignalKind, stepTrain, type TrafficTrain, type Weather } from "./traffic";
 import { coachById, coachLabels, coachLen, isFreight, LOCOS, type Rake, rakeLen, rakeMass, rakeMaxKmh } from "./trains";
 
 export type { Station } from "./routes";
@@ -20,6 +21,8 @@ export const PLATFORM_LEN = 260;
 export const CAR_LEN = 20;
 export const CARS = 12;
 export const SIGNAL_GAP = 600;
+/** Length of a turnout into or out of a loop line, metres. */
+export const LOOP_TURN = 150;
 /** The buffer stops at the terminus, past the marker. */
 export const BUFFER = 14;
 
@@ -54,6 +57,12 @@ export interface Crossing {
 
 export interface Signal {
   pos: number;
+  /** Distant, Home, Starter or Automatic. */
+  kind: SignalKind;
+  /** As shown in the cab: "HOME KUDAL", "AUTO 12"... */
+  name: string;
+  /** A home signal routing you into the loop line: never better than yellow, with the route indicator lit. */
+  loop?: boolean;
   /** Seconds this signal stays red once you are near it (0 = clear). */
   hold: number;
   passed: boolean;
@@ -144,6 +153,22 @@ export class LocalGame implements ArcadeGame {
   /** Index into halts of the next stop. */
   next = 1;
   signals: Signal[] = [];
+  /**
+   * Loop lines your train is routed into: [points at the home signal, points back to the main after the station],
+   * as line positions. The train runs across the turnout over LOOP_TURN metres at each end.
+   */
+  loopsP: [number, number][] = [];
+  /** Trains ahead of you on your line. */
+  traffic: TrafficTrain[] = [];
+  /** Timetabled trains on the other lines: coming the other way, and (Mumbai) fast locals overtaking. */
+  timetable: OtherTrain[] = [];
+  /** Signals whose block a train is in (red), recomputed every step. */
+  private occ = new Set<number>();
+  weather: Weather = "clear";
+  private weatherTold = false;
+  /** Kavach (train protection), when switched on in Settings. */
+  kavach: KavachInfo = { on: false, permitted: 0, target: null, state: "normal" };
+  private kavachBeep = 0;
   crossings: Crossing[] = [];
   cautions: Caution[] = [];
   private cautionTold = false;
@@ -379,6 +404,10 @@ export class LocalGame implements ArcadeGame {
     for (const c of this.cautions) if (p >= c.from && p <= c.to + this.trainLen) lim = Math.min(lim, c.lim);
     // After passing a red signal on calling-on: 15 km/h, ready to stop short of anything.
     for (const s of this.signals) if (s.callOnUsed && p >= s.pos && p <= s.pos + 400) lim = Math.min(lim, 15);
+    // Into the loop line: 30 km/h over the points until the whole train is through.
+    for (const s of this.signals) if (s.loop && p >= s.pos && p <= s.pos + 120 + this.trainLen) lim = Math.min(lim, 30);
+    // Dense fog: the fog rule, 75 km/h.
+    if (this.weather === "fog") lim = Math.min(lim, 75);
     return lim;
   }
 
@@ -386,16 +415,33 @@ export class LocalGame implements ArcadeGame {
     return this.limitAt(this.pos);
   }
 
-  /** 4-aspect automatic signalling: a held signal is red, the two before it show yellow and double yellow. */
+  /**
+   * 4-aspect signalling: red while a train is in the block the signal protects (or the platform beyond is held),
+   * yellow when the next block is, double yellow the one after. A home routing you into the loop and the last
+   * signal before the terminus clear only to yellow.
+   */
   aspect(i: number): Aspect {
     const s = this.signals[i];
     if (!s) return "G";
-    if (s.hold > 0) return "R";
-    if ((this.signals[i + 1]?.hold ?? 0) > 0) return "Y";
-    if ((this.signals[i + 2]?.hold ?? 0) > 0) return "YY";
-    // The last signal before the terminus only clears to yellow.
-    if (this.lineEnd - s.pos < SIGNAL_GAP) return "Y";
-    return "G";
+    const red = (j: number) => (this.signals[j]?.hold ?? 0) > 0 || this.occ.has(j);
+    if (red(i)) return "R";
+    const a: Aspect = red(i + 1) ? "Y" : red(i + 2) ? "YY" : "G";
+    if (a !== "Y" && (s.loop || this.lineEnd - s.pos < SIGNAL_GAP)) return "Y";
+    return a;
+  }
+
+  /** Which blocks the trains ahead are in. */
+  private updateOccupancy() {
+    this.occ.clear();
+    const sig = this.signals;
+    for (const t of this.traffic) {
+      const span = mainSpan(t);
+      if (!span) continue;
+      for (let i = 0; i < sig.length; i++) {
+        const end = sig[i + 1]?.pos ?? this.lineEnd + 2000;
+        if (span[0] < end && span[1] > sig[i].pos) this.occ.add(i);
+      }
+    }
   }
 
   get nextSignal() {
@@ -617,6 +663,9 @@ export class LocalGame implements ArcadeGame {
       if (s.pos > this.pos) s.passed = false;
       if (s.pos > this.pos - 5 && s.pos < this.pos + SIGNAL_GAP * 3) s.hold = 0;
     }
+    // During the inquiry the train ahead has moved on.
+    for (const t of this.traffic) if (!t.inLoop && t.front - t.len < this.pos + 4000) t.front = Math.max(t.front, this.pos + 4000 + t.len);
+    this.updateOccupancy();
     // Restarting on the ghat climb: the bankers buffer up again.
     this.banker = this.onBankerStretch();
     this.say("BACK ON DUTY", "Watch the signals and the speed board", "good");
@@ -682,13 +731,7 @@ export class LocalGame implements ArcadeGame {
     this.bridgesP = this.routeDef.bridges.map(toP).filter(([a, b]) => zones.every(([z0, z1]) => b + 25 < z0 || a - 25 > z1));
     this.next = 1;
     this.pos = this.stopAt(this.halts[0]);
-    // A signal every SIGNAL_GAP or so. Some are held red for a while when you get near (a train ahead).
-    this.signals = [];
-    const holdChance = Math.min(0.3, 0.12 + this.duty * 0.04);
-    for (let p = this.pos + 420; p < this.lineEnd - 200; p += SIGNAL_GAP * rand(0.85, 1.15)) {
-      const held = !this.ghost && p > this.pos + 1500 && Math.random() < holdChance;
-      this.signals.push({ pos: p, hold: held ? rand(8, 20) : 0, passed: false });
-    }
+    this.planSignals();
     // Level crossings out in the country, clear of platforms, tunnels and bridges (none on the Mumbai suburban line).
     this.crossings = [];
     if (this.routeDef.id !== "mumbai") {
@@ -716,16 +759,10 @@ export class LocalGame implements ArcadeGame {
       this.cautions.push({ from: a, to: b, lim, why, kmFrom: Math.min(k1, k2), kmTo: Math.max(k1, k2) });
     }
     this.cautions.sort((x, y) => x.from - y.from);
-    // Calling-on: a held home signal before a busy station; the platform is still occupied.
-    for (const s of this.signals) {
-      if (s.hold <= 0) continue;
-      const nearHalt = this.halts.some((h) => h.pos - s.pos > 0 && h.pos - s.pos < 1600);
-      if (nearHalt && Math.random() < 0.6) {
-        s.callOn = true;
-        s.hold = 90;
-        s.waitT = 0;
-      }
-    }
+    this.planTraffic();
+    this.planTimetable();
+    this.planWeather();
+    this.updateOccupancy();
     this.passengers = this.emu ? Math.round(rand(300, 600)) : Math.round(this.seats * rand(0.55, 0.8));
     this.carried = this.duty === 0 ? 0 : this.carried;
     this.announcedApproach = -1;
@@ -734,6 +771,322 @@ export class LocalGame implements ArcadeGame {
   /** Seats and berths on the train. */
   get seats() {
     return this.emu ? 1200 : this.trainset ? 1128 : this.rake.coaches.reduce((n, id) => n + coachById(id).seats, 0);
+  }
+
+  /**
+   * Signals with their roles. At each halt: a Distant about a kilometre before the Home, the Home before the
+   * platform and the Starter off its far end. Between stations, Automatic signals at block spacing. Some homes
+   * route you into the loop line (yellow with the route indicator), and now and then a platform is still
+   * occupied: the home stays red until the calling-on light lets you in.
+   */
+  private planSignals() {
+    const half = this.platformLen / 2;
+    const fixed: Signal[] = [];
+    const add = (pos: number, kind: SignalKind, name: string) => fixed.push({ pos, kind, name, hold: 0, passed: false });
+    const shortName = (i: number) => this.route[i].en.toUpperCase().split(" ")[0].slice(0, 9);
+    this.halts.forEach((h, k) => {
+      if (k > 0) {
+        const home = h.pos - half - 180;
+        // A distant stands in the section before its own station: none where that would put it short of the last one.
+        const prevEnd = this.halts[k - 1].pos + half + 300;
+        if (home - 1100 > prevEnd) add(home - 1100, "distant", `DISTANT ${shortName(h.idx)}`);
+        add(home, "home", `HOME ${shortName(h.idx)}`);
+      }
+      if (k < this.halts.length - 1) add(Math.max(h.pos + half + 40, k === 0 ? this.pos + 80 : 0), "starter", `STARTER ${shortName(h.idx)}`);
+    });
+    fixed.sort((a, b) => a.pos - b.pos);
+    // Keep signals clear of each other and of the start; a distant that would fall behind the last starter goes.
+    const kept: Signal[] = [];
+    for (const s of fixed) {
+      if (s.pos < this.pos + 60 || s.pos > this.lineEnd + half) continue;
+      const prev = kept[kept.length - 1];
+      if (prev && s.pos - prev.pos < 250) {
+        if (s.kind === "distant") continue;
+        if (prev.kind === "distant") kept.pop();
+      }
+      kept.push(s);
+    }
+    // Automatic signals in the long gaps between stations: closer on the Mumbai suburban section.
+    const gap = this.emu ? 900 : 1300;
+    const out: Signal[] = [];
+    let n = 1;
+    // From the start (no signal of its own) through every kept signal.
+    for (let i = -1; i < kept.length; i++) {
+      if (i >= 0) out.push(kept[i]);
+      const a = i >= 0 ? kept[i].pos : this.pos;
+      const b = kept[i + 1]?.pos ?? this.lineEnd - half - 400;
+      const count = Math.floor((b - a) / gap);
+      for (let j = 1; j < count; j++) out.push({ pos: a + ((b - a) * j) / count, kind: "auto", name: `AUTO ${n++}`, hold: 0, passed: false });
+    }
+    this.signals = out.sort((a, b) => a.pos - b.pos);
+    this.loopsP = [];
+    if (this.ghost) return;
+    // Loop routing and occupied platforms at some halts (not the first, which you start from).
+    for (const s of this.signals) {
+      if (s.kind !== "home") continue;
+      const h = this.halts.find((x) => x.pos > s.pos && x.pos - s.pos < 1000);
+      const big = h ? this.route[h.idx].big : false;
+      const r = Math.random();
+      if (!this.emu && h && r < (big ? 0.3 : 0.12)) {
+        s.loop = true;
+        // Through the points just past the home signal, along the loop platform, back to the main beyond the starter.
+        const starter = this.signals.find((x) => x.kind === "starter" && x.pos > h.pos);
+        this.loopsP.push([s.pos + 40, starter ? starter.pos + 60 : this.lineEnd + 800]);
+        // The loop platform is on the outside of the loop.
+        h.left = true;
+      }
+      else if (r > 0.86) {
+        s.hold = 90;
+        s.callOn = true;
+        s.waitT = 0;
+      }
+    }
+  }
+
+  /**
+   * The trains ahead of you on your line. Mumbai: two locals ahead, stopping where you stop. Long routes: a
+   * freight that pulls into a loop between stations to let you pass, or a passenger train stopping everywhere.
+   */
+  private planTraffic() {
+    this.traffic = [];
+    if (this.ghost) return;
+    const stops = this.halts.slice(1).map((h) => this.stopAt(h));
+    let id = 1;
+    const train = (kind: TrafficTrain["kind"], front: number, over: Partial<TrafficTrain> = {}): TrafficTrain => ({
+      id: id++,
+      kind,
+      front,
+      len: kind === "emu" ? CARS * CAR_LEN : kind === "freight" ? 17 + 40 * 10.7 : 20.6 + 18 * 24,
+      v: 0,
+      vmax: kind === "emu" ? 95 / 3.6 : kind === "freight" ? 65 / 3.6 : 105 / 3.6,
+      acc: kind === "emu" ? 0.6 : kind === "freight" ? 0.12 : 0.3,
+      dec: kind === "emu" ? 0.9 : kind === "freight" ? 0.25 : 0.45,
+      stops: stops.filter((p) => p > front + 50),
+      stopIdx: 0,
+      dwellT: kind === "emu" ? rand(15, 40) : rand(20, 60),
+      loop: null,
+      inLoop: false,
+      gone: false,
+      dest: this.route[this.route.length - 1].en.toUpperCase(),
+      ...over,
+    });
+    if (this.emu) {
+      // The locals ahead stand at the next stations, about to leave.
+      const ahead = this.halts.slice(1, 4);
+      if (ahead[0]) this.traffic.push(train("emu", this.stopAt(ahead[0]), { dwellT: rand(20, 45) }));
+      if (ahead[2]) this.traffic.push(train("emu", this.stopAt(ahead[2]), { dwellT: rand(5, 30) }));
+      return;
+    }
+    if (Math.random() < 0.6) {
+      // A freight a few kilometres ahead, with a loop to pull into somewhere clear between stations.
+      const front = this.pos + rand(3200, 4800);
+      const busy = (p: number) =>
+        this.halts.some((h) => Math.abs(h.pos - p) < this.platformLen / 2 + 900) ||
+        this.tunnelsP.some(([a, b]) => p > a - 300 && p < b + 900) ||
+        this.bridgesP.some(([a, b]) => p > a - 300 && p < b + 900) ||
+        this.crossings.some((c) => Math.abs(c.pos - p) < 700);
+      let loop: TrafficTrain["loop"] = null;
+      for (let p = front + 3000; p < this.lineEnd - 2500; p += 250) {
+        if (!busy(p) && !busy(p + 700)) {
+          loop = { from: p, to: p + 650 };
+          break;
+        }
+      }
+      if (loop) this.traffic.push(train("freight", front, { stops: [], loop, dwellT: rand(10, 40), dest: "GOODS" }));
+    } else {
+      // A passenger train stopping everywhere, a station or two ahead.
+      const h = this.halts[Math.min(this.halts.length - 1, 2)];
+      if (h && h.pos > this.pos + 2000) {
+        const all = this.route.map((_, i) => this.stopAt({ idx: i, pos: this.stationPos(i), due: 0, left: false, platform: 1 }));
+        this.traffic.push(train("express", this.stopAt(h), { stops: all.filter((p) => p > this.stopAt(h) + 50), dwellT: rand(20, 50) }));
+      }
+    }
+  }
+
+  /**
+   * The timetable on the other lines for this duty. Long routes: the real services coming the other way (under
+   * their return numbers), all-stops passengers and freights, departing the far end through the duty. Mumbai:
+   * slow and fast locals the other way, and fast locals overtaking on the fast line.
+   */
+  private planTimetable() {
+    this.timetable = [];
+    const end = this.lineEnd;
+    const half = this.platformLen / 2;
+    const st = this.route.map((s, i) => ({ s, p: this.stationPos(i) }));
+    const duty = (this.halts[this.halts.length - 1]?.due ?? 1800) + 300;
+    const speedAt = (p: number) => rangeAt(this.routeDef.limits, this.kmAt(p), this.routeDef.lineKmh) / 3.6;
+    let id = 1;
+    const add = (o: {
+      no: string;
+      name: string;
+      kind: OtherTrain["kind"];
+      dir: 1 | -1;
+      lane: OtherTrain["lane"];
+      dest: string;
+      len: number;
+      dep: number;
+      vmax: number;
+      dwell: number;
+      stopsAt: (x: { s: Station; p: number }) => boolean;
+    }) => {
+      // Its front stops at the far end of the platform, the way it runs.
+      const stops = st.filter(o.stopsAt).map((x) => x.p + o.dir * (half - 8));
+      const from = o.dir < 0 ? end + 600 : -600 - o.len;
+      const to = o.dir < 0 ? -600 - o.len : end + 600;
+      const legs = scheduleRun({ dir: o.dir, dep: o.dep, from, to, stops, vmax: o.vmax, dwell: o.dwell, speedAt });
+      this.timetable.push({ id: id++, no: o.no, name: o.name, kind: o.kind, dir: o.dir, lane: o.lane, dest: o.dest, len: o.len, legs });
+    };
+    // How long a run of the whole line takes, so departures start early enough to be met during the duty.
+    const whole = (vmax: number) => {
+      let t = 0;
+      for (let p = 0; p < end; p += 100) t += 100 / Math.min(vmax, speedAt(p));
+      return t * 1.3;
+    };
+    const first = this.route[0].en.toUpperCase();
+    const last = this.route[this.route.length - 1].en.toUpperCase();
+    if (this.emu) {
+      const emuLen = CARS * CAR_LEN;
+      const all = () => true;
+      const fastOnly = (x: { s: Station }) => x.s.fast;
+      for (let d = -whole(22); d < duty; d += rand(230, 330)) add({ no: "", name: "Slow local", kind: "emu", dir: -1, lane: "down", dest: first, len: emuLen, dep: d, vmax: 22, dwell: 20, stopsAt: all });
+      for (let d = -whole(26); d < duty; d += rand(380, 520)) add({ no: "", name: "Fast local", kind: "emu", dir: -1, lane: "fast-other", dest: first, len: emuLen, dep: d, vmax: 26, dwell: 20, stopsAt: fastOnly });
+      for (let d = rand(60, 200); d < duty; d += rand(420, 600)) add({ no: "", name: "Fast local", kind: "emu", dir: 1, lane: "fast-same", dest: last, len: emuLen, dep: d, vmax: 27, dwell: 20, stopsAt: fastOnly });
+      return;
+    }
+    // The real services of this route coming the other way, each once (as they run once a day), under their numbers
+    // for that direction: your own train's return working among them. Between them, passengers and freights.
+    const services = [...this.routeDef.trains].sort(() => Math.random() - 0.5);
+    let si = 0;
+    let filler = 0;
+    for (let d = -whole(28); d < duty; d += rand(620, 1000)) {
+      // Every other slot a named express while there are any left; the rest goods and all-stops passengers.
+      const svc = filler % 2 === 0 && si < services.length ? services[si++] : undefined;
+      if (!svc) {
+        const goods = filler++ % 3 !== 1;
+        if (goods) add({ no: "", name: "Goods train", kind: "freight", dir: -1, lane: "down", dest: "GOODS", len: 17 + 40 * 10.7, dep: d, vmax: 65 / 3.6, dwell: 0, stopsAt: () => false });
+        else add({ no: "", name: `${this.route[0].en} Passenger`, kind: "passenger", dir: -1, lane: "down", dest: first, len: 20.6 + 14 * 24, dep: d, vmax: 90 / 3.6, dwell: 30, stopsAt: () => true });
+        continue;
+      }
+      filler++;
+      const stops = new Set(svc.stops);
+      const kind = svc.vb ? "vb" : "express";
+      add({
+        no: String(this.up ? svc.back : svc.no),
+        name: svc.en,
+        kind,
+        dir: -1,
+        lane: "down",
+        dest: (this.up ? svc.from.en : svc.to.en).toUpperCase(),
+        len: kind === "vb" ? 16 * 24 : 20.6 + 18 * 24,
+        dep: d,
+        vmax: (kind === "vb" ? 130 : 110) / 3.6,
+        dwell: 40,
+        stopsAt: (x) => stops.has(x.s.en),
+      });
+    }
+  }
+
+  /** The weather for this duty: Settings, or by the season of the line and the hour. */
+  private planWeather() {
+    this.weatherTold = false;
+    const pick = Math.round(weatherPref.get());
+    if (pick === 1) this.weather = "clear";
+    else if (pick === 2) this.weather = "rain";
+    else if (pick === 3) this.weather = "fog";
+    else {
+      const id = this.routeDef.id;
+      const hour = (this.start / 3600) % 24;
+      const wet = id === "konkan" || id === "ghat" || id === "dudhsagar" || id === "nashik" || id === "mumbai";
+      const north = !wet;
+      const r = Math.random();
+      this.weather = north && hour < 10 && r < 0.4 ? "fog" : wet && r < 0.3 ? "rain" : "clear";
+    }
+    if (this.ghost) this.weather = "clear";
+    this.kavach = { on: kavachPref.get() !== 0 && !this.ghost, permitted: 0, target: null, state: "normal" };
+  }
+
+  /**
+   * Kavach: the speed allowed now, from the braking curves to the next red signal (stop 20 m short) and the next
+   * lower limit. Over it by a little: a warning; by more: Kavach brakes the train itself. Returns true while braking.
+   */
+  private updateKavach(dt: number) {
+    const k = this.kavach;
+    if (!k.on || this.phase !== "run") {
+      k.state = "normal";
+      k.target = null;
+      return false;
+    }
+    const a = (this.emu ? 0.75 : this.trainset ? 0.65 : this.freight ? 0.2 : 0.4) * (this.weather === "rain" ? 0.85 : 1);
+    const lim = this.limit;
+    let permitted = lim / 3.6;
+    let target: KavachInfo["target"] = null;
+    // The next lower limit within 2 km.
+    for (let d = 25; d <= 2000; d += 25) {
+      const l = this.limitAt(this.pos + d);
+      if (l < lim) {
+        const v = brakeCurve(l / 3.6, d - 10, a);
+        if (v < permitted) permitted = v;
+        target = { kmh: l, dist: d, what: "limit" };
+        break;
+      }
+    }
+    // The next red signal within 3 km (the calling-on light lets you up to it at 15).
+    for (let i = 0; i < this.signals.length; i++) {
+      const s = this.signals[i];
+      const d = s.pos - this.pos;
+      if (d < 0) continue;
+      if (d > 3000) break;
+      if (this.aspect(i) !== "R") continue;
+      // Calling-on lit: up to the red signal and past it under 15 km/h (Kavach aims at 12, leaving a margin).
+      const vT = s.callOnLit ? 12 / 3.6 : 0;
+      const v = brakeCurve(vT, s.callOnLit ? d : d - 20, a);
+      if (v < permitted) {
+        permitted = v;
+        target = { kmh: Math.round(vT * 3.6), dist: Math.round(d), what: "signal" };
+      }
+      break;
+    }
+    k.permitted = Math.round(permitted * 3.6);
+    k.target = target;
+    const over = this.kmh - k.permitted;
+    const was = k.state;
+    // Past a red signal on calling-on the rule is 15 km/h: no margin there.
+    const margin = target?.what === "signal" && target.kmh > 0 && target.dist < 400 ? 1.5 : 6;
+    if (was === "brake" ? over > -3 : over > margin) {
+      k.state = "brake";
+      if (was !== "brake") {
+        this.points -= 60;
+        this.say("KAVACH BRAKE", `Over the braking curve: ${Math.round(this.kmh)} with ${k.permitted} allowed. −60`, "bad");
+        this.ev.onSound?.("brake");
+        if (this.notch > 0) this.notch = 0;
+      }
+    } else if (over > 2) {
+      k.state = "warn";
+      this.kavachBeep -= dt;
+      if (this.kavachBeep <= 0) {
+        this.kavachBeep = 1;
+        this.ev.onSound?.("clank");
+      }
+    } else k.state = "normal";
+    return k.state === "brake";
+  }
+
+  /** How far across onto a loop line the train is at p: 0 on the main, 1 in the loop. */
+  loopBlend(p = this.pos) {
+    for (const [a, b] of this.loopsP) {
+      if (p <= a || p >= b) continue;
+      const k = (x: number) => {
+        const t = Math.max(0, Math.min(1, x / LOOP_TURN));
+        return t * t * (3 - 2 * t);
+      };
+      return Math.min(k(p - a), k(b - p));
+    }
+    return 0;
+  }
+
+  /** How loud the rain is, 0 to 1 (for the sound). */
+  get rainLevel() {
+    return this.weather === "rain" && this.status === "running" && this.phase !== "done" ? (this.inTunnel() ? 0.1 : 0.7) : 0;
   }
 
   /** Name of the service, for banners and announcements. */
@@ -834,6 +1187,7 @@ export class LocalGame implements ArcadeGame {
       konkan: { sf: 12977, pass: 50105, t18: 22239 },
       dudhsagar: { sf: 17311, pass: 57271, t18: 22245 },
       nashik: { sf: 11061, pass: 51153, t18: 22223 },
+      prayagraj: { sf: 22129, pass: 51187, t18: 22427 },
       mumbai: { sf: 0, pass: 0, t18: 0 },
     };
     const t = this.service;
@@ -846,6 +1200,7 @@ export class LocalGame implements ArcadeGame {
     if (this.routeDef.id === "agra") return { no, en: "Yamuna Superfast Express", hi: "यमुना सुपरफ़ास्ट एक्सप्रेस", mr: "यमुना सुपरफास्ट एक्सप्रेस" };
     if (this.routeDef.id === "konkan") return { no, en: "Konkan Coast Superfast Express", hi: "कोंकण कोस्ट सुपरफ़ास्ट एक्सप्रेस", mr: "कोकण कोस्ट सुपरफास्ट एक्सप्रेस" };
     if (this.routeDef.id === "dudhsagar") return { no, en: "Dudhsagar Express", hi: "दूधसागर एक्सप्रेस", mr: "दूधसागर एक्सप्रेस" };
+    if (this.routeDef.id === "prayagraj") return { no, en: "Tulsi Express", hi: "तुलसी एक्सप्रेस", mr: "तुलसी एक्सप्रेस" };
     return { no, en: "Ghat Rani Superfast Express", hi: "घाट रानी सुपरफ़ास्ट एक्सप्रेस", mr: "घाट राणी सुपरफास्ट एक्सप्रेस" };
   }
 
@@ -938,7 +1293,23 @@ export class LocalGame implements ArcadeGame {
     this.t += dt;
     if (this.ghost) this.autopilot();
 
-    const n = this.emergency > 0 ? -5 : this.notch;
+    // The trains ahead move on; the blocks they are in set the signals.
+    for (let i = 0; i < this.traffic.length; i++) {
+      const t = this.traffic[i];
+      const leader = this.traffic.slice(i + 1).find((o) => mainSpan(o) && o.front > t.front);
+      stepTrain(t, dt, (p) => this.limitAt(p), leader ? leader.front - leader.len : null, this.lineEnd);
+    }
+    this.updateOccupancy();
+    for (const tr of this.timetable) {
+      if (tr.told || tr.dir > 0 || !tr.no) continue;
+      const at = otherAt(tr, this.t);
+      if (at && Math.abs(at.p - this.pos) < 40) {
+        tr.told = true;
+        if (!this.banner && !this.ghost) this.say(`CROSSING: ${tr.no} ${tr.name.toUpperCase()}`, `On the other line, bound for ${tr.dest.charAt(0) + tr.dest.slice(1).toLowerCase()}`, "info");
+      }
+    }
+    const kavachBrake = this.updateKavach(dt);
+    const n = this.emergency > 0 ? -5 : kavachBrake ? Math.min(this.notch, -4) : this.notch;
     // Air brakes: the brake handle sets a target, the brake cylinders fill and empty over seconds (faster with the
     // EMU's electro-pneumatic brakes, slower down a long freight's brake pipe). 1 = full service, 1.7 = emergency.
     // Realistic mode: the compressors fill the main reservoir once the loco is powered; below 6 kg/cm² the
@@ -963,6 +1334,11 @@ export class LocalGame implements ArcadeGame {
       const c = this.cautions[0];
       this.say(`CAUTION ORDER${this.cautions.length > 1 ? ` (1 OF ${this.cautions.length})` : ""}`, `${c.lim} km/h between km ${c.kmFrom.toFixed(1)} and ${c.kmTo.toFixed(1)}: ${c.why}`, "info");
     }
+    if (!this.weatherTold && this.weather !== "clear" && this.phase === "dwell" && !this.banner && !this.ghost && this.cautionTold) {
+      this.weatherTold = true;
+      if (this.weather === "rain") this.say("MONSOON RAIN", "Wet rails: the wheels slip sooner and the brakes need longer. Brake early", "info");
+      else this.say("DENSE FOG", "Fog rule: 75 km/h. Signals show up late: trust the cab display", "info");
+    }
     if (this.realistic && !this.startupTip && this.phase === "dwell" && !this.banner) {
       this.startupTip = true;
       this.say("START-UP", this.diesel ? "Start the engine (U), wait for air, then power up" : "Raise the pantograph (U), close the VCB (B), wait for air", "info");
@@ -972,7 +1348,8 @@ export class LocalGame implements ArcadeGame {
     this.brakeFrac += Math.max(-rate * dt, Math.min(rate * dt, want - this.brakeFrac));
     const bf = this.brakeFrac;
     /** Deceleration from the brakes as they are now, between full service and emergency. */
-    const braking = (full: number, emerg: number) => Math.min(bf, 1) * full + (Math.max(0, bf - 1) / 0.7) * (emerg - full);
+    const wet = this.weather === "rain" ? 0.9 : 1;
+    const braking = (full: number, emerg: number) => (Math.min(bf, 1) * full + (Math.max(0, bf - 1) / 0.7) * (emerg - full)) * wet;
     let a = 0;
     if (this.emu) {
       // EMU: traction fades with speed; full service brakes about 1.2 m/s².
@@ -992,7 +1369,7 @@ export class LocalGame implements ArcadeGame {
         // sand helps. The engine's own weight presses its wheels on the rail.
         if (this.realistic && !this.trainset) {
           // Modern locos have slip control: about 0.38 on dry rail, less climbing a ghat or in a damp tunnel.
-          const mu = (this.inTunnel() ? 0.29 : this.grade > 0.012 ? 0.33 : 0.38) + (this.sanding > 0 ? 0.08 : 0);
+          const mu = (this.inTunnel() ? 0.29 : this.grade > 0.012 ? 0.33 : 0.38) * (this.weather === "rain" && !this.inTunnel() ? 0.78 : 1) + (this.sanding > 0 ? 0.08 : 0);
           const grip = spec.mass * G * mu;
           if (f > grip) {
             this.slipping = true;
