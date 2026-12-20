@@ -1,7 +1,7 @@
 import { FONT } from "../shared/constants";
 import type { View } from "../shared/scene";
 
-import { type Aspect, fmtClock, type LocalGame, type Notch, VIEW_NAMES, VIEWS } from "./engine";
+import { type Aspect, fmtClock, type LocalGame, VIEW_NAMES, VIEWS } from "./engine";
 
 type Ctx = CanvasRenderingContext2D;
 
@@ -123,40 +123,6 @@ function speedo(ctx: Ctx, cx: number, cy: number, r: number, g: LocalGame, clock
   ctx.fill();
   mono(ctx, String(Math.round(g.kmh)), cx, cy + r * 0.4, r * 0.36, over && Math.sin(clock * 14) > 0 ? "#ff3b5c" : "#ffffff", "center");
   txt(ctx, "km/h", cx, cy + r * 0.68, 10, DIM, "center", 700);
-}
-
-const NOTCHES: [Notch, string][] = [
-  [4, "P4"],
-  [3, "P3"],
-  [2, "P2"],
-  [1, "P1"],
-  [0, "N"],
-  [-1, "B1"],
-  [-2, "B2"],
-  [-3, "B3"],
-  [-4, "B4"],
-  [-5, "EB"],
-];
-
-/** Master controller: power notches, neutral, brake steps, emergency. */
-function notchStrip(ctx: Ctx, x: number, y: number, h: number, g: LocalGame) {
-  const w = 38;
-  ctx.fillStyle = "rgba(0,0,0,0.35)";
-  ctx.beginPath();
-  ctx.roundRect(x, y, w, h, 10);
-  ctx.fill();
-  const step = (h - 12) / NOTCHES.length;
-  NOTCHES.forEach(([n, label], i) => {
-    const cy = y + 6 + step * (i + 0.5);
-    const on = g.notch === n;
-    if (on) {
-      ctx.fillStyle = n > 0 ? "#2ec4b6" : n === 0 ? "#8892a0" : n === -5 ? "#ff3b5c" : "#ff9f1c";
-      ctx.beginPath();
-      ctx.roundRect(x + 4, cy - step / 2 + 1, w - 8, step - 2, 5);
-      ctx.fill();
-    }
-    txt(ctx, label, x + w / 2, cy, Math.min(11, step * 0.62), on ? "#0b0f16" : n > 0 ? "#7ee0d2" : n === 0 ? "#cfd6dc" : "#ffb870", "center", 900);
-  });
 }
 
 /** Air brake gauges: brake pipe (5 released) and brake cylinder pressure, kg/cm², as bars with readings. */
@@ -567,7 +533,8 @@ function drawHud(ctx: Ctx, v: View, g: LocalGame, clock: number) {
   const r = small ? 48 : 64;
   const colGap = 10;
   const speedW = r * 2 + 20;
-  const notchW = 38;
+  // The controller notch is shown by the lever beside the view (def.ts), not in this panel.
+  const notchW = 0;
   const sigW = 74;
   const brakeW = 96;
   const conH = r * 2 + 44;
@@ -590,8 +557,6 @@ function drawHud(ctx: Ctx, v: View, g: LocalGame, clock: number) {
   txt(ctx, String(g.limit), bx, by + 1, g.limit >= 100 ? 10 : 12, "#111", "center", 900);
   sectionLabel(ctx, "SPEED", pad + 14, conY + 14);
   const nx = pad + speedW + colGap;
-  divider(ctx, nx - colGap / 2, conY + 12, conH - 24);
-  notchStrip(ctx, nx, conY + 10, conH - 20, g);
   let sigX: number;
   let sigY: number;
   if (small) {

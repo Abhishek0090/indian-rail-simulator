@@ -22,7 +22,8 @@ const BINARY = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".woff
 const isBinary = (p, data) => BINARY.has(extname(p).toLowerCase()) || data.includes(0) || !isUtf8(data);
 /** Files from older versions to delete when updating. Add paths here when you remove or rename a file. */
 const OBSOLETE = [
-  // None yet. Add paths here when you remove or rename a file.
+  // Moved to public/sounds/station-pa.mp3.
+  "arunangshubanerjee-indian-railway-train-arriving-announcement-333043.mp3",
 ];
 /** Drawn by scripts/generate-icons.mjs on the target machine instead of being embedded (keeps the script small). */
 const GENERATED = [

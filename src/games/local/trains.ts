@@ -24,8 +24,8 @@ export interface LocoSpec {
   liveries: { id: string; name: string }[];
   /** How it sounds: three-phase electric, tap-changer electric, Alco or EMD diesel, EMU, trainset. */
   sound: "3phase" | "tap" | "alco" | "emd" | "emu" | "trainset";
-  /** Its horn: two-tone air horn, EMD three-chime, Vande Bharat electronic, EMU. */
-  horn: "air" | "emd" | "vb" | "emu";
+  /** Its horn: two-tone air horn, the Alco's lower one, EMD three-chime, Vande Bharat electronic, EMU. */
+  horn: "air" | "alco" | "emd" | "vb" | "emu";
 }
 
 export const LOCOS: Record<LocoId, LocoSpec> = {
@@ -115,7 +115,7 @@ export const LOCOS: Record<LocoId, LocoSpec> = {
       { id: "blue", name: "Blue & cream" },
     ],
     sound: "alco",
-    horn: "air",
+    horn: "alco",
   },
   wap5: {
     id: "wap5",

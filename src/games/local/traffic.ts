@@ -113,6 +113,8 @@ export interface OtherTrain {
   legs: { t0: number; t1: number; p0: number; p1: number }[];
   /** Crossed you already (for the note on passing). */
   told?: boolean;
+  /** Has sounded its horn coming past you. */
+  horned?: boolean;
 }
 
 /** Where a timetabled train is at duty time t: its front, and whether it is moving; null when not on the line. */

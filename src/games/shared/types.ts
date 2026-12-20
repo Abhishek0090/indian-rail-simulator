@@ -34,6 +34,9 @@ export type Sound =
   | "tick"
   /** The station's PA recording, quiet in the background (Station Chaiwala). */
   | "pa"
+  | "passhorn"
+  /** WDM-3A (Alco) diesel horn. */
+  | "alcohorn"
   /** Air brakes releasing as a train stops. */
   | "airbrake"
   /** Level-crossing warning bell. */
@@ -79,6 +82,29 @@ export interface LocoSound {
   powered: boolean;
   /** The compressor is filling the main reservoir. */
   compressor: boolean;
+  /** Heard from the cab (muffled, close) rather than from outside. */
+  inside?: boolean;
+  inTunnel?: boolean;
+  onBridge?: boolean;
+  /** Axle positions behind the front of the train, metres: each wheelset clacks over a joint or points in turn. */
+  axles?: number[];
+  /** The last few rail joints and points the front of the train ran over (see TrackHit.seq). */
+  hits?: TrackHit[];
+  /** The nearest other train: metres to the nearest part of it (0 alongside), and how fast it closes (m/s). */
+  passing?: { dist: number; closing: number } | null;
+  /** 0 out on the line to 1 alongside the platform of the next or current halt. */
+  platform?: number;
+}
+
+/** The front of the train running over a rail joint or a set of points. */
+export interface TrackHit {
+  /** Counts up; the sound plays each hit once. */
+  seq: number;
+  kind: "joint" | "points";
+  /** Through the turnout's curve (into or out of a loop): louder, with flange squeal. */
+  diverge: boolean;
+  /** Train speed at the time, m/s. */
+  v: number;
 }
 
 export interface ArcadeEvents {
@@ -191,6 +217,21 @@ export interface Meter {
  * Everything the shell needs to run one game: how to create and draw it, and the texts around it.
  * Methods (not arrow properties) so a GameDef<RunnerGame> is assignable to GameDef<ArcadeGame>.
  */
+/** One notch of an on-screen controller lever (GameDef.lever). */
+export interface LeverStop {
+  value: number;
+  label: string;
+  tone: "power" | "neutral" | "brake" | "emergency";
+}
+
+/** A driver's controller lever on screen, for touch and mouse: notches from the top (full power) down. */
+export interface LeverDef<G extends ArcadeGame = ArcadeGame> {
+  label: string;
+  stops: LeverStop[];
+  get(g: G): number;
+  set(g: G, value: number): void;
+}
+
 export interface GameDef<G extends ArcadeGame = ArcadeGame> {
   id: string;
   title: string;
@@ -253,6 +294,8 @@ export interface GameDef<G extends ArcadeGame = ArcadeGame> {
   buttons?: { action: Action; label: string; keys: string[]; touch?: boolean }[];
   /** Dashboard switches (indicators, lights...): a row of small toggle buttons while playing, plus their keys. */
   dash?: DashSwitch[];
+  /** A controller lever beside the play view (touch and mouse); its buttons can then be keyboard-only. */
+  lever?: LeverDef<G>;
   /** Where the dashboard switches sit: bottom left (default) or top centre (Indian Rail Simulator, whose HUD owns the corners). */
   dashAt?: "bottom" | "top";
   /** Title-screen panel drawn in place of the setup chips (a garage, mission cards...). */

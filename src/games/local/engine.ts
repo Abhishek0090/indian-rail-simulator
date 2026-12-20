@@ -1,6 +1,6 @@
 import { FREE_LIFELINES } from "../shared/constants";
 import { hash, pick, rand } from "../shared/random";
-import type { Action, ArcadeEvents, ArcadeGame, Speech } from "../shared/types";
+import type { Action, ArcadeEvents, ArcadeGame, Speech, TrackHit } from "../shared/types";
 
 import { coinsPref, dutiesPref, kavachPref, pickService, realisticPref, selectedRake, selectedRoute, servicePref, startViewPref, voicePref, weatherPref, xpPref } from "./progress";
 import { type End, LineMap, rangeAt, routeById, type RouteDef, type Service, type Station } from "./routes";
@@ -23,6 +23,8 @@ export const CARS = 12;
 export const SIGNAL_GAP = 600;
 /** Length of a turnout into or out of a loop line, metres. */
 export const LOOP_TURN = 150;
+/** Rail joints, for their sound: short-welded rail, three 13 m rails welded to a length. */
+const JOINT = 39;
 /** The buffer stops at the terminus, past the marker. */
 export const BUFFER = 14;
 
@@ -158,6 +160,14 @@ export class LocalGame implements ArcadeGame {
    * as line positions. The train runs across the turnout over LOOP_TURN metres at each end.
    */
   loopsP: [number, number][] = [];
+  /** Points on your line, for their sound: the loop turnouts (through the curve) and the big stations' crossovers. */
+  turnoutsP: { pos: number; diverge: boolean }[] = [];
+  /** Rail joints and points the front has just run over, newest last (LocoSound.hits). */
+  private hits: TrackHit[] = [];
+  private hitSeq = 0;
+  private axleCache: { of: Vehicle[]; list: number[] } | null = null;
+  /** The halt whose platform announcement has been heard on the way in. */
+  private paHalt = -1;
   /** Trains ahead of you on your line. */
   traffic: TrafficTrain[] = [];
   /** Timetabled trains on the other lines: coming the other way, and (Mumbai) fast locals overtaking. */
@@ -482,6 +492,13 @@ export class LocalGame implements ArcadeGame {
       load: this.tractionReady ? Math.max(0, this.notch) / 4 : 0,
       powered: this.tractionReady,
       compressor: this.tractionReady && this.mr < 9.4,
+      inside: this.view === "cab",
+      inTunnel: this.inTunnel(),
+      onBridge: this.bridgesP.some(([a, b]) => this.pos >= a && this.pos <= b),
+      axles: this.axleOffsets,
+      hits: this.hits,
+      passing: this.passingNow(),
+      platform: this.platformNear(),
     };
   }
 
@@ -587,7 +604,7 @@ export class LocalGame implements ArcadeGame {
   /** Sounds the horn; it counts for any level crossing whose whistle board you have passed. */
   private horn() {
     const h = this.emu ? "emu" : LOCOS[this.rake.loco].horn;
-    this.ev.onSound?.(h === "emd" ? "airhorn3" : h === "vb" ? "vbhorn" : h === "emu" ? "emuhorn" : "airhorn");
+    this.ev.onSound?.(h === "emd" ? "airhorn3" : h === "vb" ? "vbhorn" : h === "emu" ? "emuhorn" : h === "alco" ? "alcohorn" : "airhorn");
     for (const c of this.crossings) if (!c.passed && c.pos > this.pos && c.pos - this.pos < WHISTLE + 60) c.horn = true;
   }
 
@@ -638,6 +655,12 @@ export class LocalGame implements ArcadeGame {
     this.zoom = Math.max(0.45, Math.min(3, this.zoom * factor));
   }
 
+
+  /** The on-screen controller lever: straight to a notch (-5 emergency ... 4 full power). */
+  notchTo(n: number) {
+    if (this.status !== "running" || this.phase === "done" || this.ghost) return;
+    this.setNotch(n);
+  }
 
   private setNotch(n: number) {
     const was = this.notch;
@@ -841,6 +864,89 @@ export class LocalGame implements ArcadeGame {
         s.waitT = 0;
       }
     }
+    this.planTurnouts();
+  }
+
+  /** Where the wheels run over points: into and out of each loop you are routed into, and the crossovers at both ends of big stations. */
+  private planTurnouts() {
+    const out: { pos: number; diverge: boolean }[] = [];
+    for (const [a, b] of this.loopsP) out.push({ pos: a, diverge: true }, { pos: b - LOOP_TURN, diverge: true });
+    if (!this.emu) {
+      this.route.forEach((st, i) => {
+        if (!st.big || i === this.route.length - 1) return;
+        const c = this.stationPos(i);
+        for (const d of [-1, 1]) out.push({ pos: c + d * (this.platformLen / 2 + 70), diverge: false });
+      });
+    }
+    this.turnoutsP = out.sort((x, y) => x.pos - y.pos);
+  }
+
+  /** The front ran from `before` to here: rail joints every JOINT metres, and any points. */
+  private trackHits(before: number) {
+    if (this.ghost || this.pos <= before || this.pos - before > 60) return;
+    const add = (kind: TrackHit["kind"], diverge: boolean) => {
+      this.hits.push({ seq: ++this.hitSeq, kind, diverge, v: this.v });
+      if (this.hits.length > 12) this.hits.shift();
+    };
+    for (const t of this.turnoutsP) if (before < t.pos && this.pos >= t.pos) add("points", t.diverge);
+    if (Math.floor(before / JOINT) !== Math.floor(this.pos / JOINT)) add("joint", false);
+  }
+
+  /**
+   * Where each wheelset is, metres behind the front: Co-Co locos on two three-axle bogies, coaches and EMU cars
+   * on two two-axle bogies, each bogie about a sixth of the vehicle in from its end.
+   */
+  private get axleOffsets() {
+    if (this.axleCache?.of !== this.vehicles) {
+      const list: number[] = [];
+      let z = 0;
+      for (const v of this.vehicles) {
+        const three = v.kind === "loco" && v.id !== "t18";
+        const wheelbase = three ? 2 : 2.56;
+        for (const c of [v.len * 0.17, v.len * 0.83]) {
+          const axles = three ? [-wheelbase, 0, wheelbase] : [-wheelbase / 2, wheelbase / 2];
+          for (const a of axles) list.push(z + c + a);
+        }
+        z += v.len;
+      }
+      this.axleCache = { of: this.vehicles, list };
+    }
+    return this.axleCache.list;
+  }
+
+  /** The nearest other train, for its sound: metres to it (0 alongside your cab) and how fast that closes. */
+  private passingNow(): { dist: number; closing: number } | null {
+    let best: { dist: number; closing: number } | null = null;
+    const me = this.pos;
+    const consider = (front: number, len: number, dir: number, vo: number) => {
+      const a = dir > 0 ? front - len : front;
+      const b = dir > 0 ? front : front + len;
+      const dist = me < a ? a - me : me > b ? me - b : 0;
+      if (dist > 600 || (best && best.dist <= dist)) return;
+      const closing = dist === 0 ? Math.abs(this.v - vo) : me < a ? this.v - vo : vo - this.v;
+      best = { dist, closing };
+    };
+    for (const tr of this.timetable) {
+      const at = otherAt(tr, this.t);
+      if (!at) continue;
+      const later = otherAt(tr, this.t + 0.5);
+      consider(at.p, tr.len, tr.dir, later ? (later.p - at.p) * 2 : 0);
+    }
+    for (const t of this.traffic) if (!t.gone) consider(t.front, t.len, 1, t.v);
+    return best;
+  }
+
+  /** 0 out on the line to 1 alongside a platform (any station, stopping or not). */
+  private platformNear() {
+    if (this.ghost) return 0;
+    const half = this.platformLen / 2;
+    let level = 0;
+    for (let i = 0; i < this.route.length; i++) {
+      const c = this.stationPos(i);
+      const d = Math.max(0, Math.abs(this.pos - c) - half);
+      if (d < 500) level = Math.max(level, 1 - d / 500);
+    }
+    return level;
   }
 
   /**
@@ -1301,11 +1407,28 @@ export class LocalGame implements ArcadeGame {
     }
     this.updateOccupancy();
     for (const tr of this.timetable) {
+      // Trains coming the other way sound their horn as they near you (most of them, as drivers do).
+      if (tr.dir < 0 && !tr.horned && !this.ghost) {
+        const at = otherAt(tr, this.t);
+        if (at && at.p > this.pos && at.p - this.pos < 350) {
+          tr.horned = true;
+          if (hash(tr.id, 71) < 0.75) this.ev.onSound?.("passhorn");
+        }
+      }
       if (tr.told || tr.dir > 0 || !tr.no) continue;
       const at = otherAt(tr, this.t);
       if (at && Math.abs(at.p - this.pos) < 40) {
         tr.told = true;
         if (!this.banner && !this.ghost) this.say(`CROSSING: ${tr.no} ${tr.name.toUpperCase()}`, `On the other line, bound for ${tr.dest.charAt(0) + tr.dest.slice(1).toLowerCase()}`, "info");
+      }
+    }
+    // The platform speakers as you run in to a halt: every big station, about half the small ones.
+    const nh = this.nextHalt;
+    if (nh && !this.ghost && this.phase === "run" && this.next !== this.paHalt && this.next > 0) {
+      const togo = this.stopAt(nh) - this.pos;
+      if (togo > 0 && togo < 700) {
+        this.paHalt = this.next;
+        if (this.route[nh.idx].big || hash(nh.idx, this.duty + 3) < 0.5) this.ev.onSound?.("pa");
       }
     }
     const kavachBrake = this.updateKavach(dt);
@@ -1404,6 +1527,7 @@ export class LocalGame implements ArcadeGame {
     }
     const before = this.pos;
     this.pos += this.v * dt;
+    this.trackHits(before);
 
     this.checkSignals(before, dt);
     if (this.status !== "running") return;

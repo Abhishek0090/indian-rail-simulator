@@ -95,6 +95,25 @@ Node.js 20.9 or newer.
 - **Sound:** all synthesised (Web Audio), per engine class: three-phase whine, tap-changer growl, Alco and EMD
   diesels, horns, brakes, start-up sounds and station chimes.
 
+## Sound
+
+Recordings go in `public/sounds/` under fixed slot names (horns, loco hum and motors, diesel idle and full,
+rolling wheels, rail joint, points, squeals, air, pass-by, platform crowd, platform announcement). The full
+list, with what to record and how to cut loops, is in `public/sounds/README.md`; the code is
+`src/games/shared/samples.ts` and `audio.ts`. Any slot without a file plays the game's synthesised sound.
+`npm run dev` / `npm run build` write `public/sounds/index.json` (`npm run sounds` does it by hand).
+
+- **Wheels over joints and points** are timed per axle: the engine reports each rail joint (every 39 m) and each
+  set of points (loop turnouts, crossovers at big stations) the front reaches, and every wheelset of the rake
+  sounds in turn at the train's speed: loud under the cab, fading down the train. Through a turnout's curve the
+  flanges squeal.
+- **Heard from the cab** everything is muffled; outside it is full. Tunnels add an echo; bridges a hollow boom.
+- **Other trains** rush past with their pitch rising as they come and falling as they go, and most sound their
+  horn as they near you.
+- **Stations:** the platform announcement recording plays from the platform speakers as you run in to big
+  stations and about half the small ones, louder as you reach the platform; the crowd murmur rises alongside.
+  The game's own announcements use the device's best voice (the "Natural" and Google voices first).
+
 ## Controls
 
 | Keys | Action |
@@ -109,7 +128,10 @@ Node.js 20.9 or newer.
 | Q E / mouse drag | Look around |
 | P / Esc | Pause |
 
-On phones: POWER and BRAKE buttons, swipe to change view, drag the right side to look, pinch to zoom.
+The **controller lever** at the bottom right (every screen, finger or mouse) is the master controller: drag the
+handle through P4 ... P1, the N gate, B1 ... B4 and EB; it clicks into each notch (a short buzz on phones). On
+phones: HORN and VIEW buttons, drag anywhere on the view to look around (it eases after your finger), pinch to
+zoom.
 
 ## Checks and release
 
@@ -150,6 +172,9 @@ to pick one), colours materials by name, simplifies heavy parts and scales each 
 The game loads them in the background; trains stay hidden until every model has arrived or failed (at most
 6 s), so a built-in stand-in never flashes up first. Painted copies share one material per colour, and each
 train and station is merged into a few draws (`mergeStatic`), which keeps a long rake cheap to draw.
+
+**Sharp on phones and tablets:** the 3D view renders at the screen's density up to 2x and only steps down
+while frames run slow, never below 1.5x on 2x-3x screens (1x elsewhere), and steps back up when they recover.
 
 **Smooth running:** passing trains are kept in a pool and reused, parts left behind free only their own GPU
 buffers (`releaseTree`; the shared texture caches stay), and if frames run slow for a while the 3D view draws

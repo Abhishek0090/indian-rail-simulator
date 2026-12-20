@@ -4499,3 +4499,173 @@ button.dp-veh:hover i {
   white-space: normal;
   line-height: 1.2;
 }
+
+/* The driver's controller lever (GameDef.lever): bottom right, on every screen; dragged by finger or mouse. */
+.lever {
+  position: absolute;
+  right: calc(var(--safe-right) + 14px);
+  bottom: calc(var(--safe-bottom) + 16px);
+  width: 86px;
+  height: min(54vh, 320px);
+  min-height: 190px;
+  padding: 8px 8px 10px;
+  display: flex;
+  flex-direction: column;
+  border-radius: 16px;
+  background: linear-gradient(180deg, rgba(28, 31, 38, 0.86), rgba(12, 14, 18, 0.9));
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: ns-resize;
+  z-index: 3;
+}
+
+.lever-title {
+  font-size: 8px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  overflow: hidden;
+  color: rgba(255, 255, 255, 0.6);
+  text-align: center;
+  margin-bottom: 6px;
+}
+
+.lever-body {
+  position: relative;
+  flex: 1;
+}
+
+.lever-track {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* The gate: a dark slot down the right half, the notch labels beside it. */
+.lever-track::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  right: 18px;
+  width: 8px;
+  border-radius: 4px;
+  background: #050607;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.9), 0 0 0 1px rgba(255, 255, 255, 0.07);
+}
+
+.lever-stop {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: rgba(255, 255, 255, 0.45);
+  border-bottom: 1px dashed rgba(255, 255, 255, 0.06);
+}
+
+.lever-stop span {
+  width: 28px;
+  text-align: center;
+}
+
+.lever-stop.tone-power {
+  color: rgba(110, 231, 160, 0.75);
+}
+
+.lever-stop.tone-neutral {
+  color: #fff;
+  border-top: 2px solid rgba(255, 255, 255, 0.3);
+  border-bottom: 2px solid rgba(255, 255, 255, 0.3);
+}
+
+.lever-stop.tone-brake {
+  color: rgba(253, 200, 90, 0.8);
+}
+
+.lever-stop.tone-emergency {
+  color: #ff6b6b;
+}
+
+.lever-stop.on {
+  color: #fff;
+  text-shadow: 0 0 8px currentColor;
+}
+
+.lever-stop.on.tone-power span {
+  color: #6ee7a0;
+}
+
+.lever-stop.on.tone-brake span {
+  color: #fdc85a;
+}
+
+.lever-stop.on.tone-emergency span {
+  color: #ff6b6b;
+}
+
+/* The handle: a T-grip across the slot, steel with a coloured cap for the zone it is in. */
+.lever-handle {
+  position: absolute;
+  right: 4px;
+  width: 36px;
+  height: 18px;
+  margin-top: -9px;
+  border-radius: 6px;
+  background: linear-gradient(180deg, #d9dde2, #8a9098 55%, #5d636b);
+  box-shadow: 0 3px 6px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+  transition: top 0.08s ease-out;
+  pointer-events: none;
+}
+
+.lever-handle i {
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  top: 5px;
+  height: 8px;
+  border-radius: 4px;
+  background: #e5e7eb;
+}
+
+.lever-handle.tone-power i {
+  background: #22c55e;
+}
+
+.lever-handle.tone-brake i {
+  background: #f59e0b;
+}
+
+.lever-handle.tone-emergency i {
+  background: #ef4444;
+}
+
+/* Touch buttons sit beside the lever, not under it. */
+.action-pad.with-lever {
+  right: calc(var(--safe-right) + 14px + 86px + 12px);
+  grid-template-rows: 68px;
+}
+
+/* Short landscape phones: a slimmer lever. */
+@media (max-height: 430px) {
+  .lever {
+    width: 74px;
+    padding: 6px 6px 8px;
+    height: min(58vh, 240px);
+  }
+
+  .lever-stop {
+    font-size: 10px;
+  }
+
+  .action-pad.with-lever {
+    right: calc(var(--safe-right) + 14px + 74px + 10px);
+    grid-template-columns: repeat(2, 58px);
+    grid-template-rows: 58px;
+  }
+}

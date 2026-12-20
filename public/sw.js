@@ -1,14 +1,25 @@
 // Indian Rail Simulator service worker: caches the game so it installs and plays offline.
-const CACHE = "indian-train-yatra-v12";
+const CACHE = "indian-train-yatra-v13";
 const CORE = ["/", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png", "/previews/local.jpg"];
 /** The 3D models: cached at install so the trains look right offline. */
 const MODELS = ["wag9", "lhb", "dd", "building1", "building2", "building3", "building4", "person"].map((m) => `/models/${m}.glb`);
 
-/** The page, the app files and the models. */
+/** The recordings listed in sounds/index.json (scripts/sound-list.mjs). */
+async function soundUrls() {
+  try {
+    const list = await (await fetch("/sounds/index.json", { cache: "no-store" })).json();
+    return ["/sounds/index.json", ...list.map((f) => `/sounds/${f}`)];
+  } catch {
+    return [];
+  }
+}
+
+/** The page, the app files, the models and the recordings. */
 async function precache() {
   const cache = await caches.open(CACHE);
   await cache.addAll(CORE);
-  await Promise.all(MODELS.map((u) => cache.add(u).catch(() => {})));
+  const extra = [...MODELS, ...(await soundUrls())];
+  await Promise.all(extra.map((u) => cache.add(u).catch(() => {})));
 }
 
 self.addEventListener("install", (event) => {

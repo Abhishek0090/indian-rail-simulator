@@ -5,8 +5,11 @@
   "description": "Indian Train Yatra: an Indian train simulator for the browser (Next.js + Three.js)",
   "author": "Abhishek Pal",
   "scripts": {
+    "predev": "node scripts/sound-list.mjs",
     "dev": "next dev",
+    "prebuild": "node scripts/sound-list.mjs",
     "build": "next build",
+    "sounds": "node scripts/sound-list.mjs",
     "start": "npx serve@latest out",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",

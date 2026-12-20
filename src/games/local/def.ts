@@ -38,7 +38,8 @@ export const localDef: GameDef<LocalGame> = {
     ["POWER ▲", "notch up"],
     ["BRAKE ▼", "brake"],
     ["Swipe ← →", "change view"],
-    ["Drag right side", "look around"],
+    ["Drag the controller", "power / brake notch"],
+    ["Drag the view", "look around"],
     ["Pinch", "zoom in / out"],
   ],
   hud: "minimal",
@@ -51,10 +52,29 @@ export const localDef: GameDef<LocalGame> = {
     { id: "vcb", label: "VCB", title: "Main circuit breaker (VCB)", keys: ["KeyB"] },
     { id: "sand", label: "SAND", title: "Sand the rails", keys: ["KeyN"] },
   ],
+  // The master controller: traction notches above the neutral gate, brake steps and emergency below it.
+  lever: {
+    label: "CONTROLLER",
+    stops: [
+      { value: 4, label: "P4", tone: "power" },
+      { value: 3, label: "P3", tone: "power" },
+      { value: 2, label: "P2", tone: "power" },
+      { value: 1, label: "P1", tone: "power" },
+      { value: 0, label: "N", tone: "neutral" },
+      { value: -1, label: "B1", tone: "brake" },
+      { value: -2, label: "B2", tone: "brake" },
+      { value: -3, label: "B3", tone: "brake" },
+      { value: -4, label: "B4", tone: "brake" },
+      { value: -5, label: "EB", tone: "emergency" },
+    ],
+    get: (g) => g.notch,
+    set: (g, v) => g.notchTo(v),
+  },
   buttons: [
-    { action: "up", label: "POWER ▲", keys: [] },
+    // Arrow keys and W / S also step the controller (the lever on screen does it by touch and mouse).
+    { action: "up", label: "POWER ▲", keys: [], touch: false },
     { action: "kick", label: "HORN", keys: ["KeyH"] },
-    { action: "down", label: "BRAKE ▼", keys: [] },
+    { action: "down", label: "BRAKE ▼", keys: [], touch: false },
     { action: "grab", label: "VIEW", keys: ["KeyC", "KeyV"] },
     // Space / Enter: start the duty, depart after the bell, next duty. Keyboard only.
     { action: "punch", label: "GO", keys: ["Space", "Enter", "NumpadEnter"], touch: false },

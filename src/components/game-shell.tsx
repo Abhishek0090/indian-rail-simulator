@@ -26,6 +26,7 @@ import {
 } from "@/platform/host";
 
 import { ArcadeMenu } from "./arcade-menu";
+import { Lever } from "./lever";
 import { useInstallPrompt } from "./pwa";
 
 type Screen = "home" | "playing" | "paused" | "crashed" | "over";
@@ -43,6 +44,8 @@ interface Hud {
   meter: Meter | null;
   /** Which dashboard switches are on, in GameDef.dash order. */
   dash: boolean[];
+  /** Where the game's controller lever stands (GameDef.lever). */
+  lever: number;
 }
 
 interface Result {
@@ -75,6 +78,32 @@ function soundOff() {
   return (!PLAYABLES_BUILD && mutedPref.get() === 1) || !hostAudioEnabled();
 }
 
+/**
+ * How good a voice sounds for a station announcement: the neural "Natural" and online voices (Edge's Swara,
+ * Google's) are far less robotic than the older offline ones, and the platform voice is a woman's.
+ */
+function voiceScore(v: SpeechSynthesisVoice) {
+  const n = v.name.toLowerCase();
+  let score = 0;
+  if (/natural|neural|online/.test(n)) score += 4;
+  if (n.includes("google")) score += 3;
+  if (!v.localService) score += 1;
+  if (/swara|neerja|kalpana|heera|aarohi|ananya|female/.test(n)) score += 2;
+  if (/madhur|prabhat|hemant|ravi|male/.test(n) && !n.includes("female")) score -= 1;
+  return score;
+}
+
+/** The best voice for a language, Hindi standing in for Marathi when there is no Marathi voice. */
+function bestVoice(voices: SpeechSynthesisVoice[], lang: string) {
+  const base = lang.slice(0, 2);
+  const pick = (list: SpeechSynthesisVoice[]) => list.sort((a, b) => voiceScore(b) - voiceScore(a))[0];
+  return (
+    pick(voices.filter((v) => v.lang.replace("_", "-") === lang)) ??
+    pick(voices.filter((v) => v.lang.startsWith(base))) ??
+    (base === "mr" ? pick(voices.filter((v) => v.lang.startsWith("hi"))) : undefined)
+  );
+}
+
 function speak(lines: Speech[]) {
   if (typeof window === "undefined" || !window.speechSynthesis || soundOff()) return;
   const synth = window.speechSynthesis;
@@ -83,18 +112,18 @@ function speak(lines: Speech[]) {
   for (const line of lines) {
     const base = line.lang.slice(0, 2);
     // No Marathi voice? A Hindi one reads Devanagari fine.
-    const voice =
-      voices.find((v) => v.lang === line.lang) ?? voices.find((v) => v.lang.startsWith(base)) ?? (base === "mr" ? voices.find((v) => v.lang.startsWith("hi")) : undefined);
+    const voice = bestVoice(voices, line.lang);
     if (!voice && base !== "en") continue;
     const u = new SpeechSynthesisUtterance(line.text);
     u.lang = voice?.lang ?? line.lang;
     if (voice) u.voice = voice;
-    u.rate = 0.92;
-    u.pitch = 1.05;
+    // Platform announcements are slow and even.
+    u.rate = voice && voiceScore(voice) >= 4 ? 0.9 : 0.88;
+    u.pitch = 1;
     synth.speak(u);
   }
 }
-const EMPTY_HUD: Hud = { menu: null, tick: 0, score: 0, coins: 0, distance: 0, lifelines: 1, chase: false, meter: null, dash: [] };
+const EMPTY_HUD: Hud = { menu: null, tick: 0, score: 0, coins: 0, distance: 0, lifelines: 1, chase: false, meter: null, dash: [], lever: 0 };
 /** Pixels of drag for full speed on the floating joystick. */
 const STICK_PX = 56;
 
@@ -226,6 +255,7 @@ export function GameShell({ def }: { def: GameDef }) {
       chase: g.chaseT > 0,
       meter: def.meter?.(g) ?? null,
       dash: def.dash?.map((d) => !!g.dashOn?.(d.id)) ?? [],
+      lever: def.lever?.get(g) ?? 0,
     }),
     [def],
   );
@@ -432,9 +462,10 @@ export function GameShell({ def }: { def: GameDef }) {
     }
     demoRef.current = def.create({}, true);
 
-    // 3D render resolution: the screen's pixel density up to 2x on every device (phones included), stepping down
-    // automatically only if the device can't keep up. The HUD canvas is cheap: always at the full pixel density,
-    // so its text stays crisp.
+    // 3D render resolution: the screen's pixel density up to 2x on every device (phones included). A 3D scene
+    // paces itself (scene3d.ts: it steps down when frames run slow and back up when they recover, never below
+    // the screen's own pixels); only 2D games step down here. The HUD canvas is cheap: always at the full pixel
+    // density, so its text stays crisp.
     let scale = Math.min(window.devicePixelRatio || 1, 2);
     const hudScale = () => Math.min(window.devicePixelRatio || 1, 3);
     let slowFrames = 0;
@@ -471,7 +502,7 @@ export function GameShell({ def }: { def: GameDef }) {
       const live = (s === "home" || s === "playing") && !adRef.current;
 
       // Every 90 animated frames: if most ran slower than ~45 fps, drop the resolution one step.
-      if (live && !document.hidden && elapsed < 250) {
+      if (live && !scene3d && !document.hidden && elapsed < 250) {
         sampled++;
         if (elapsed > 22) slowFrames++;
         if (sampled >= 90) {
@@ -711,8 +742,9 @@ export function GameShell({ def }: { def: GameDef }) {
       return;
     }
     // 360° look: a mouse drag anywhere, or a touch on the right of the screen (one look finger at a time).
-    if (def.look3d && !lookRef.current && (e.pointerType === "mouse" || e.clientX > window.innerWidth * 0.55)) {
+    if (def.look3d && !lookRef.current && (e.pointerType === "mouse" || !stick || e.clientX > window.innerWidth * 0.55)) {
       lookRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
+      (e.currentTarget as Element | null)?.setPointerCapture?.(e.pointerId);
       return;
     }
     swipesRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY, done: false, t: performance.now() });
@@ -866,8 +898,21 @@ export function GameShell({ def }: { def: GameDef }) {
             </div>
           </div>
           {hud.chase && def.hud !== "minimal" && <div className="chase-banner">{def.chaseText}</div>}
+          {def.lever && (
+            <Lever
+              def={def.lever}
+              value={hud.lever}
+              onSet={(v) => {
+                const g = gameRef.current;
+                if (!g || !def.lever) return;
+                def.lever.set(g, v);
+                setHud(readHud(g));
+                setHint(false);
+              }}
+            />
+          )}
           {def.buttons && (
-            <div className={def.pad ? `action-pad pad-${def.pad}` : "action-pad"} role="group" aria-label="Moves">
+            <div className={`${def.pad ? `action-pad pad-${def.pad}` : "action-pad"}${def.lever ? " with-lever" : ""}`} role="group" aria-label="Moves">
               {def.buttons.filter((b) => b.touch !== false).map((b) => (
                 <button
                   key={b.action}
@@ -927,7 +972,7 @@ export function GameShell({ def }: { def: GameDef }) {
           {hint && (
             <div className="swipe-hint" aria-hidden>
               <div className="swipe-hand" />
-              <p>{def.hint ? def.hint : def.control === "tap" ? "Tap to play" : def.pad === "drive" ? "Steer with ◀ ▶, drive with the pedals" : def.look3d ? (stick ? "Left thumb: move • Right thumb: look • Use both at once" : "Swipe left side • Drag right side to look around") : stick ? "One thumb drags to move • Tap with the other" : "Swipe anywhere, with one or two thumbs"}</p>
+              <p>{def.hint ? def.hint : def.control === "tap" ? "Tap to play" : def.pad === "drive" ? "Steer with ◀ ▶, drive with the pedals" : def.look3d ? (stick ? "Left thumb: move • Right thumb: look • Use both at once" : def.lever ? "Drag the controller to power and brake • Drag the view to look around" : "Drag to look around") : stick ? "One thumb drags to move • Tap with the other" : "Swipe anywhere, with one or two thumbs"}</p>
               <ul>
                 {def.gestures.map(([g, t]) => (
                   <li key={g}>

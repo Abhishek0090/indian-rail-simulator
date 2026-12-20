@@ -1,8 +1,12 @@
-import type { Sound, LocoSound } from "./types";
+import { LoopVoice, SampleBank, type SlotId } from "./samples";
+import type { LocoSound, Sound, TrackHit } from "./types";
 
 /**
- * Tiny Web Audio synth for game sounds. The one recording is the railway station chime, embedded in the code
- * (chime-data.ts) and decoded the first time audio is unlocked.
+ * Web Audio for the game. Recordings in public/sounds/ (see samples.ts for the slots) play where they are
+ * present; every other sound is synthesised here. The station chime is embedded in the code (chime-data.ts).
+ *
+ * The train's own sounds (loco, wheels, track) go through one bus: muffled when heard from the cab, with an
+ * echo in tunnels. Each wheelset sounds over every rail joint and set of points in turn, timed by the speed.
  */
 export class Sfx {
   private ctx: AudioContext | null = null;
@@ -14,6 +18,22 @@ export class Sfx {
   private paLoading = false;
   private paNode: { src: AudioBufferSourceNode; gain: GainNode } | null = null;
   private siren: { osc: OscillatorNode; gain: GainNode } | null = null;
+  private bank: SampleBank | null = null;
+  /** The train's own sounds: through the cab filter, with a tunnel echo send. */
+  private trainBus: GainNode | null = null;
+  private cabFilter: BiquadFilterNode | null = null;
+  private tunnelSend: GainNode | null = null;
+  private loops = new Map<SlotId, LoopVoice>();
+  /** A short burst of noise: the synthesised click of a wheel over a joint or points. */
+  private clickBuf: AudioBuffer | null = null;
+  private hitSeq = 0;
+  /** Recorded wheels are playing: the synthesised rumble steps back. */
+  private rollRecorded = false;
+  /** Flange squeal through a turnout's curve, until this audio time. */
+  private flangeUntil = 0;
+  private passNoise: { gain: GainNode; bp: BiquadFilterNode } | null = null;
+  private passClosing = 0;
+  private platformLevel = 0;
   private sirenOn = false;
   muted = false;
 
@@ -27,6 +47,8 @@ export class Sfx {
       this.master = this.ctx.createGain();
       this.master.gain.value = this.muted ? 0 : 0.5;
       this.master.connect(this.ctx.destination);
+      this.buildBuses(this.ctx, this.master);
+      this.bank = new SampleBank(this.ctx);
       this.loadChime();
     }
     if (this.ctx.state === "suspended") void this.ctx.resume();
@@ -43,7 +65,7 @@ export class Sfx {
       if (this.paLoading) return;
       this.paLoading = true;
       const ctx = this.ctx;
-      fetch("station-pa.mp3")
+      fetch("sounds/station-pa.mp3")
         .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(String(r.status)))))
         .then((b) => ctx.decodeAudioData(b))
         .then((buf) => {
@@ -74,7 +96,7 @@ export class Sfx {
     back.gain.value = 0.28;
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0, ctx.currentTime);
-    gain.gain.linearRampToValueAtTime(0.2, ctx.currentTime + 0.6);
+    gain.gain.linearRampToValueAtTime(this.paLevel(), ctx.currentTime + 0.6);
     src.connect(hp).connect(lp).connect(gain);
     lp.connect(echo).connect(back).connect(echo);
     back.connect(gain);
@@ -85,6 +107,205 @@ export class Sfx {
     src.onended = () => {
       if (this.paNode === node) this.paNode = null;
     };
+  }
+
+  /** The platform speakers: faint from out on the line, clear alongside the platform. */
+  private paLevel() {
+    return 0.05 + this.platformLevel * 0.3;
+  }
+
+  private buildBuses(ctx: AudioContext, master: GainNode) {
+    const bus = ctx.createGain();
+    const lp = ctx.createBiquadFilter();
+    lp.type = "lowpass";
+    lp.frequency.value = 16000;
+    lp.Q.value = 0.4;
+    bus.connect(lp).connect(master);
+    // Tunnel: a 1.6 s decaying echo, sent from the train bus only while inside.
+    const conv = ctx.createConvolver();
+    const len = Math.floor(ctx.sampleRate * 1.6);
+    const ir = ctx.createBuffer(2, len, ctx.sampleRate);
+    for (let c = 0; c < 2; c++) {
+      const d = ir.getChannelData(c);
+      for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2.6);
+    }
+    conv.buffer = ir;
+    const send = ctx.createGain();
+    send.gain.value = 0;
+    bus.connect(send).connect(conv).connect(master);
+    this.trainBus = bus;
+    this.cabFilter = lp;
+    this.tunnelSend = send;
+    const click = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 0.07), ctx.sampleRate);
+    const d = click.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / d.length, 3);
+    this.clickBuf = click;
+  }
+
+  /** A recorded loop on the train bus (or another output). */
+  private loop(id: SlotId, out?: AudioNode) {
+    let v = this.loops.get(id);
+    if (!v && this.ctx && this.bank) {
+      v = new LoopVoice(this.ctx, this.bank, id, out ?? this.trainBus ?? this.master!);
+      this.loops.set(id, v);
+    }
+    return v ?? null;
+  }
+
+  /** Plays a recording once; false when it is not there (the caller synthesises instead). */
+  private sample(id: SlotId, o: { vol?: number; rate?: number; at?: number; out?: AudioNode } = {}): boolean {
+    if (!this.ctx || !this.master || !this.bank) return false;
+    const buf = this.bank.get(id);
+    if (!buf) return false;
+    if (this.muted) return true;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = o.rate ?? 1;
+    const g = this.ctx.createGain();
+    g.gain.value = o.vol ?? 0.5;
+    src.connect(g).connect(o.out ?? this.master);
+    src.start(Math.max(this.ctx.currentTime, o.at ?? 0));
+    return true;
+  }
+
+  /** A horn: the recording if there is one, else the synthesised one. Other trains' horns shift with their speed. */
+  private hornOf(id: SlotId, synth: (pitch: number, vol: number) => void, pitch = 1, vol = 1) {
+    if (this.sample(id, { vol: 0.7 * vol, rate: pitch })) return;
+    synth(pitch, vol);
+  }
+
+  /** One wheelset over a joint or points, at audio time `at`. */
+  private wheelHit(kind: TrackHit["kind"], at: number, vol: number, diverge: boolean, bridge: boolean) {
+    if (!this.ctx || !this.trainBus || this.muted || vol < 0.004) return;
+    const rate = (bridge ? 0.8 : 1) * (0.93 + Math.random() * 0.14);
+    if (this.sample(kind, { vol: vol * (kind === "points" && diverge ? 1.3 : 1), rate, at, out: this.trainBus })) return;
+    const ctx = this.ctx;
+    const src = ctx.createBufferSource();
+    src.buffer = this.clickBuf;
+    src.playbackRate.value = rate;
+    const bp = ctx.createBiquadFilter();
+    bp.type = "bandpass";
+    bp.frequency.value = kind === "points" ? 1700 : bridge ? 260 : 420;
+    bp.Q.value = kind === "points" ? 2.2 : 0.9;
+    const g = ctx.createGain();
+    g.gain.value = vol * (kind === "points" ? 2.2 : 2.6);
+    src.connect(bp).connect(g).connect(this.trainBus);
+    src.start(at);
+    // The wheel's weight landing: a low thump under the click.
+    const o = ctx.createOscillator();
+    o.type = "sine";
+    o.frequency.setValueAtTime(bridge ? 70 : 95, at);
+    o.frequency.exponentialRampToValueAtTime(45, at + 0.08);
+    const og = ctx.createGain();
+    og.gain.setValueAtTime(vol * 0.7, at);
+    og.gain.exponentialRampToValueAtTime(0.0001, at + 0.1);
+    o.connect(og).connect(this.trainBus);
+    o.start(at);
+    o.stop(at + 0.12);
+    if (kind === "points") {
+      // Steel ringing off the switch blades and the crossing nose.
+      const r = ctx.createOscillator();
+      r.type = "triangle";
+      r.frequency.value = 1150 + Math.random() * 300;
+      const rg = ctx.createGain();
+      rg.gain.setValueAtTime(vol * 0.12, at);
+      rg.gain.exponentialRampToValueAtTime(0.0001, at + 0.18);
+      r.connect(rg).connect(this.trainBus);
+      r.start(at);
+      r.stop(at + 0.2);
+    }
+  }
+
+  /** The axles of the train over a joint or points the front has just reached, one after another. */
+  private axleRun(h: TrackHit, axles: number[], inside: boolean, bridge: boolean) {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const v = Math.max(0.5, h.v);
+    const base = h.kind === "points" ? (h.diverge ? 0.5 : 0.36) : 0.24;
+    const speed = Math.min(1, 0.35 + v / 25);
+    for (const o of axles) {
+      const dt = o / v;
+      if (o > 180 || dt > 8) break;
+      // Close under the cab, fading down the train (heard from outside, the train is more even).
+      const fall = inside ? Math.max(0.05, Math.exp(-o / 28)) : Math.max(0.1, Math.exp(-o / 70));
+      this.wheelHit(h.kind, now + dt, base * speed * fall, h.diverge, bridge);
+    }
+    if (h.kind === "points" && h.diverge) this.flangeUntil = now + Math.min(9, 150 / v);
+  }
+
+  /** The train's surroundings and the wheels: called from setLoco every frame. */
+  private trackSounds(s: LocoSound | null) {
+    if (!this.ctx || !this.master) return;
+    const t = this.ctx.currentTime;
+    const inside = !!s?.inside;
+    this.cabFilter?.frequency.setTargetAtTime(inside ? 2400 : 16000, t, 0.3);
+    this.tunnelSend?.gain.setTargetAtTime(s?.inTunnel && !this.muted ? 0.55 : 0, t, 0.4);
+    // Wheels: recorded rolling loops, the slow one fading into the fast one.
+    const kmh = s?.kmh ?? 0;
+    const rolling = this.muted || !s ? 0 : Math.min(1, kmh / 25) * 0.5 * (s.onBridge ? 1.5 : 1);
+    const mix = Math.max(0, Math.min(1, (kmh - 30) / 70));
+    const slow = this.loop("roll-slow")?.set(rolling * (1 - mix), Math.max(0.5, Math.min(1.6, kmh / 30)));
+    const fast = this.loop("roll-fast")?.set(rolling * mix, Math.max(0.6, Math.min(1.5, kmh / 100)));
+    this.rollRecorded = !!(slow || fast);
+    // Joints and points: each new hit, once, for every axle.
+    if (s?.hits && s.axles) {
+      const top = s.hits.reduce((m, h) => Math.max(m, h.seq), -1);
+      // A new duty counts from the start again.
+      if (top < this.hitSeq) this.hitSeq = top;
+      for (const h of s.hits) {
+        if (h.seq <= this.hitSeq) continue;
+        this.axleRun(h, s.axles, inside, !!s.onBridge);
+      }
+      this.hitSeq = Math.max(this.hitSeq, top);
+    }
+    // Flange squeal through a turnout.
+    const flange = !this.muted && s && t < this.flangeUntil && kmh > 5 ? 0.12 : 0;
+    this.loop("flange-squeal")?.set(flange, 1, 0.25);
+    // Another train going by on the next line: louder as it nears, pitch up coming, down going.
+    const p = s?.passing ?? null;
+    const near = p && p.dist < 400 ? 1 / (1 + (p.dist / 18) ** 2) : 0;
+    const closing = p?.closing ?? 0;
+    this.passClosing = p && p.dist > 0 ? closing : 0;
+    const doppler = p && p.dist > 0 ? 343 / (343 - Math.max(-120, Math.min(120, closing))) : 1;
+    const passVol = this.muted ? 0 : near * Math.min(1, 0.25 + Math.abs(closing) / 20) * (inside ? 0.6 : 1);
+    if (!this.loop("pass-by")?.set(passVol * 0.8, doppler, 0.1)) this.passSynth(passVol, doppler);
+    else this.passSynth(0, 1);
+    // The platform: crowd murmur, and the speakers' announcement louder as you draw in.
+    this.platformLevel = s?.platform ?? 0;
+    this.loop("station-crowd", this.master)?.set(this.muted ? 0 : this.platformLevel * (inside ? 0.18 : 0.35), 1, 0.6);
+    if (this.paNode) this.paNode.gain.gain.setTargetAtTime(this.muted ? 0 : this.paLevel(), t, 0.5);
+  }
+
+  /** Synthesised pass-by: a wide band of rushing noise. */
+  private passSynth(vol: number, doppler: number) {
+    if (!this.ctx || !this.trainBus) return;
+    const ctx = this.ctx;
+    if (!this.passNoise) {
+      if (vol <= 0.001) return;
+      const len = ctx.sampleRate * 2;
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const d = buf.getChannelData(0);
+      let last = 0;
+      for (let i = 0; i < len; i++) {
+        last = last * 0.9 + (Math.random() * 2 - 1) * 0.1;
+        d[i] = last * 3;
+      }
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      const bp = ctx.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.Q.value = 0.6;
+      bp.frequency.value = 500;
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      src.connect(bp).connect(gain).connect(this.trainBus);
+      src.start();
+      this.passNoise = { gain, bp };
+    }
+    const t = ctx.currentTime;
+    this.passNoise.gain.gain.setTargetAtTime(vol * 0.5, t, 0.12);
+    this.passNoise.bp.frequency.setTargetAtTime(500 * doppler, t, 0.12);
   }
 
   /** Fades the background PA out (the game's own announcement, a pause, leaving the game). */
@@ -195,6 +416,7 @@ export class Sfx {
     },
     // Brake application: air exhausting from the brake pipe.
     brake: () => {
+      if (this.sample("brake-apply", { vol: 0.4 })) return;
       this.noise(0.3, 0.18, 2400);
       this.hiss(0.8, 0.05, 3200, 1600, 0.05);
     },
@@ -271,21 +493,29 @@ export class Sfx {
     tick: () => this.tone("square", 1900, 1700, 0.018, 0.05),
     // A long falling hiss of air.
     airbrake: () => {
+      if (this.sample("airbrake", { vol: 0.45 })) return;
       this.noise(1.3, 0.16, 3200);
       this.noise(0.5, 0.08, 6000);
     },
     // An electric bell ringing at a level crossing.
-    airhorn: () => this.airHorn(),
+    airhorn: () => this.hornOf("horn-wap7", (p, v) => this.airHorn([311 * p, 392 * p], 0.95, 2.4, 0.1 * v)),
+    // Alco: lower and rougher than the electrics' horn.
+    alcohorn: () => this.hornOf("horn-alco", (p, v) => this.airHorn([262 * p, 330 * p], 1.0, 3.0, 0.1 * v)),
     // EMD three-chime: higher, three notes, less distortion.
-    airhorn3: () => this.airHorn([370, 466, 554], 1.0, 1.6, 0.09),
-    vbhorn: () => this.vbHorn(),
+    airhorn3: () => this.hornOf("horn-emd", (p, v) => this.airHorn([370 * p, 466 * p, 554 * p], 1.0, 1.6, 0.09 * v)),
+    vbhorn: () => this.hornOf("horn-vb", () => this.vbHorn()),
     // EMU: one shorter, higher reed.
-    emuhorn: () => this.airHorn([494], 0.6, 2.0, 0.08),
-    panto: () => this.pantoUp(),
-    vcb: () => this.vcbClose(),
+    emuhorn: () => this.hornOf("horn-emu", (p, v) => this.airHorn([494 * p], 0.6, 2.0, 0.08 * v)),
+    // A train on the other line sounding its horn as it comes: further off, pitched up by its approach.
+    passhorn: () => {
+      const doppler = 343 / (343 - Math.max(-120, Math.min(120, this.passClosing)));
+      this.hornOf("horn-wap7", (p, v) => this.airHorn([311 * p, 392 * p], 1.1, 2.4, 0.1 * v), doppler, 0.45);
+    },
+    panto: () => this.sample("panto", { vol: 0.5 }) || this.pantoUp(),
+    vcb: () => this.sample("vcb", { vol: 0.5 }) || this.vcbClose(),
     crank: () => this.crank(),
     // Air rushing back into the brake pipe as the brakes come off.
-    brakerelease: () => this.hiss(1.4, 0.07, 900, 2600),
+    brakerelease: () => this.sample("brake-release", { vol: 0.4 }) || this.hiss(1.4, 0.07, 900, 2600),
     // Tap changer stepping: a relay clack and the motor whirr.
     tapchange: () => {
       this.shaped("square", 140, 120, 0, 0.06, 0.06, 800);
@@ -334,6 +564,8 @@ export class Sfx {
 
   private rumbleNode: { src: AudioBufferSourceNode; gain: GainNode; filter: BiquadFilterNode; hum: OscillatorNode; humGain: GainNode } | null = null;
   private lastClack = 0;
+  /** The game reports each joint and points (LocoSound.hits): the timed clacks below are not needed. */
+  private trackDriven = false;
 
   /** Electric local train: motor hum and wheel rumble that rise with speed, plus clacks over rail joints. Call every frame. */
   setRumble(level: number) {
@@ -356,27 +588,27 @@ export class Sfx {
       filter.frequency.value = 300;
       const gain = ctx.createGain();
       gain.gain.value = 0;
-      src.connect(filter).connect(gain).connect(this.master);
+      src.connect(filter).connect(gain).connect(this.trainBus ?? this.master);
       src.start();
       const hum = ctx.createOscillator();
       hum.type = "sawtooth";
       hum.frequency.value = 90;
       const humGain = ctx.createGain();
       humGain.gain.value = 0;
-      hum.connect(humGain).connect(this.master);
+      hum.connect(humGain).connect(this.trainBus ?? this.master);
       hum.start();
       this.rumbleNode = { src, gain, filter, hum, humGain };
     }
     const r = this.rumbleNode;
     if (!r) return;
     const t = ctx.currentTime;
-    r.gain.gain.setTargetAtTime(this.muted ? 0 : level * 0.55, t, 0.3);
+    r.gain.gain.setTargetAtTime(this.muted ? 0 : level * (this.rollRecorded ? 0.15 : 0.55), t, 0.3);
     r.filter.frequency.setTargetAtTime(180 + level * 520, t, 0.3);
     r.hum.frequency.setTargetAtTime(70 + level * 180, t, 0.4);
     r.humGain.gain.setTargetAtTime(this.muted ? 0 : level * 0.018, t, 0.3);
     // Wheels over a rail joint: a double clack, faster at speed.
     // Two bogies of two axles each: ta-dak ... ta-dak, as each coach crosses the joint.
-    if (level > 0.25 && t - this.lastClack > 0.9 / level) {
+    if (!this.trackDriven && level > 0.25 && t - this.lastClack > 0.9 / level) {
       this.lastClack = t;
       const gap = 0.16 / Math.max(0.4, level);
       this.tone("square", 120, 70, 0.05, 0.12 * level);
@@ -454,8 +686,10 @@ export class Sfx {
   setLoco(s: LocoSound | null) {
     if (!this.ctx || !this.master) return;
     const ctx = this.ctx;
+    this.trackDriven = !!s?.hits;
+    this.trackSounds(s);
     if (!this.locoNodes && s) {
-      const out = this.master;
+      const out = this.trainBus ?? this.master;
       const gain = () => {
         const g = ctx.createGain();
         g.gain.value = 0;
@@ -544,6 +778,22 @@ export class Sfx {
     const electric = on && s.kind !== "diesel";
     const diesel = on && s.kind === "diesel";
     const variant = s?.variant ?? "3phase";
+    // Recordings, where present, take over from the synthesised parts.
+    const mute = this.muted || !s;
+    const speedRate = (ref: number) => Math.max(0.35, Math.min(2.2, (s?.kmh ?? 0) / ref));
+    const motorId: SlotId = variant === "emu" ? "emu-motor" : "loco-motor";
+    const motorOn = electric && s.powered && s.speed > 0.01 && !mute;
+    const recMotor = !!this.loop(motorId)?.set(motorOn ? 0.18 + s.load * 0.4 : 0, speedRate(60));
+    const recHum = !!this.loop("loco-hum")?.set(electric && s.powered && variant !== "emu" && !mute ? 0.3 : 0, 1, 0.5);
+    const emd = variant === "emd";
+    const idleOn = diesel && s.powered && !mute ? 0.18 + (1 - s.load) * 0.25 : 0;
+    const fullOn = diesel && s.powered && !mute ? s.load * 0.55 : 0;
+    const recIdle = !!this.loop(emd ? "emd-idle" : "alco-idle")?.set(idleOn, 1 + (s?.load ?? 0) * 0.5);
+    const recFull = !!this.loop(emd ? "emd-full" : "alco-full")?.set(fullOn, 0.75 + (s?.load ?? 0) * 0.25);
+    const recDiesel = recIdle && recFull;
+    const recComp = !!this.loop("compressor")?.set(on && s.powered && s.compressor && !mute ? 0.3 : 0, 1, 0.3);
+    const squealOn = on && s.brake > 0.3 && s.kmh > 1.5 && s.kmh < 25 && !mute;
+    const recSqueal = !!this.loop("brake-squeal")?.set(squealOn ? 0.12 + Math.min(1, s.brake) * 0.15 : 0, 1, 0.2);
     if (electric) {
       const tap = variant === "tap";
       // Motor whine: pitch follows the wheels. The older DC motors whine lower and louder, with gear growl.
@@ -552,14 +802,14 @@ export class Sfx {
       n.whine2.frequency.setTargetAtTime(f * (tap ? 1.33 : 1.5), t, 0.1);
       n.whineBp.frequency.setTargetAtTime(f * 2.2, t, 0.1);
       const loud = variant === "emu" ? 0.6 : variant === "trainset" ? 0.7 : tap ? 1.4 : 1;
-      set(n.whineGain.gain, s.powered && s.speed > 0.01 ? loud * (0.012 + s.load * 0.05) : 0);
-      set(n.humGain.gain, s.powered ? (tap ? 0.016 : 0.012) + s.load * 0.008 : 0);
-      set(n.blowerGain.gain, s.powered ? 0.02 + s.load * 0.03 : 0, 0.6);
+      set(n.whineGain.gain, !recMotor && s.powered && s.speed > 0.01 ? loud * (0.012 + s.load * 0.05) : 0);
+      set(n.humGain.gain, !recHum && s.powered ? (tap ? 0.016 : 0.012) + s.load * 0.008 : 0);
+      set(n.blowerGain.gain, !recHum && s.powered ? 0.02 + s.load * 0.03 : 0, 0.6);
       // Three-phase inverters "sing" in steps as the train gets going.
       const singing = !tap && variant !== "emu" && s.load > 0 && s.speed > 0.003 && s.speed < 0.32;
       const step = Math.floor((s.speed / 0.32) * 7);
       n.inverter.frequency.setTargetAtTime(330 * Math.pow(2, step / 6) * (1 + ((s.speed / 0.32) * 7 - step) * 0.12), t, 0.04);
-      set(n.inverterGain.gain, singing ? 0.014 * (0.5 + s.load) : 0, 0.08);
+      set(n.inverterGain.gain, singing && !recMotor ? 0.014 * (0.5 + s.load) : 0, 0.08);
       n.growl.frequency.setTargetAtTime(28 + s.speed * 160, t, 0.1);
       set(n.growlGain.gain, tap && s.powered && s.speed > 0.01 ? 0.02 + s.load * 0.03 : 0);
     } else {
@@ -569,9 +819,8 @@ export class Sfx {
       set(n.humGain.gain, 0);
       set(n.blowerGain.gain, diesel && s.powered ? 0.01 : 0, 0.6);
     }
-    set(n.compGain.gain, on && s.powered && s.compressor ? 0.05 : 0, 0.3);
-    if (diesel) {
-      const emd = variant === "emd";
+    set(n.compGain.gain, !recComp && on && s.powered && s.compressor ? 0.05 : 0, 0.3);
+    if (diesel && !recDiesel) {
       // Revs from idle to full with the notch; the beat is the cylinders firing. EMD two-strokes run faster.
       const rpm = s.powered ? 0.3 + s.load * 0.7 : 0;
       const f = emd ? 26 + rpm * 58 : 18 + rpm * 40;
@@ -588,7 +837,9 @@ export class Sfx {
       set(n.turboGain.gain, 0);
     }
     // Brake blocks squeal as the train slows below about 25 km/h with the brakes on.
-    const squealing = on && s.brake > 0.3 && s.kmh > 1.5 && s.kmh < 25;
+    // Flange squeal through a turnout uses the same tones when there is no recording of it.
+    const flanging = on && ctx.currentTime < this.flangeUntil && s.kmh > 5 && !this.bank?.has("flange-squeal");
+    const squealing = (on && !recSqueal && s.brake > 0.3 && s.kmh > 1.5 && s.kmh < 25) || flanging;
     const sq = 2900 + Math.sin(t * 7) * 120;
     n.squeal.frequency.setTargetAtTime(sq, t, 0.05);
     n.squeal2.frequency.setTargetAtTime(sq * 1.023, t, 0.05);

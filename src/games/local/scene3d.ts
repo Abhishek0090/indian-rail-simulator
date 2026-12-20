@@ -2507,16 +2507,21 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
   };
 
   let devicePixels = 1;
+  let lookYaw = 0;
+  let lookPitch = 0;
   let qualityCheck = -9;
-  // Dynamic resolution: when frames run slow for a while, draw fewer pixels (never fewer than the screen
-  // has at 1x), and go back up once it runs smoothly. Models, shadows and scenery stay as Settings has them.
+  // Dynamic resolution: when frames run slow for a while, draw fewer pixels, and go back up once it runs
+  // smoothly. Never below the screen's own pixels, and on phones and tablets (2x-3x screens) never below 1.5x,
+  // so text and edges stay sharp. Models, shadows and scenery stay as Settings has them. Not judged in the
+  // first seconds, while the models load and the shaders compile.
   let resScale = 1;
   let frameAvg = 16;
   let lastFrame = 0;
-  let resCheck = 0;
+  let resCheck = performance.now() + 8000;
+  const floorRatio = (top: number) => Math.min(top, devicePixels >= 2 ? 1.5 : 1);
   const applyRatio = () => {
     const top = Math.min(devicePixels, q.ratio);
-    renderer.setPixelRatio(Math.max(Math.min(1, top), top * resScale));
+    renderer.setPixelRatio(Math.max(floorRatio(top), top * resScale));
     renderer.setSize(view.w, view.h, false);
   };
   const pace = () => {
@@ -2529,7 +2534,7 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
     if (now - resCheck < 1500) return;
     resCheck = now;
     const top = Math.min(devicePixels, q.ratio);
-    if (frameAvg > 24 && top * resScale > 1.01) resScale = Math.max(1 / top, resScale * 0.85);
+    if (frameAvg > 24 && top * resScale > floorRatio(top) + 0.01) resScale = Math.max(floorRatio(top) / top, resScale * 0.85);
     else if (frameAvg < 15 && resScale < 1) resScale = Math.min(1, resScale * 1.1);
     else return;
     applyRatio();
@@ -2539,6 +2544,7 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
     quality = level;
     q = QUALITY[level];
     resScale = 1;
+    resCheck = performance.now() + 4000;
     applyRatio();
     sun.castShadow = q.shadows;
     if (sun.shadow.mapSize.x !== q.shadowMap) {
@@ -3186,6 +3192,10 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
       lastMode = mode;
       cab.visible = mode === "cab" && g.emu;
       for (const k of ["wap7", "wdm3a", "t18"] as const) locoCabs[k].cab.visible = mode === "cab" && !g.emu && cabOf(g) === k;
+      // The look-around eases after the finger or mouse, so a drag glides instead of stepping.
+      const ease = 1 - Math.exp(-Math.min(0.1, dt || 0.016) * 14);
+      lookYaw += (g.camYaw - lookYaw) * ease;
+      lookPitch += (g.camPitch - lookPitch) * ease;
       const shake = Math.min(1, g.kmh / 100);
       const want = new THREE.Vector3();
       const look = new THREE.Vector3();
@@ -3195,55 +3205,55 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
         const sway = Math.sin(clock * 9.3) * 0.012 * shake + Math.sin(clock * 2.1) * 0.02 * shake;
         const bob = Math.abs(Math.sin(clock * 11)) * 0.012 * shake;
         want.set(-0.7 + sway, eye.y + bob, eye.z);
-        const yaw = g.camYaw;
-        const pitch = (g.emu ? -0.04 : -0.1) + g.camPitch;
+        const yaw = lookYaw;
+        const pitch = (g.emu ? -0.04 : -0.1) + lookPitch;
         look.set(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)).multiplyScalar(20).add(want);
         // Zoom in the cab narrows the lens (binoculars for distant signals).
         fov = (portrait ? 82 : 68) / z;
       } else if (mode === "chase") {
-        const a = 0.28 + g.camYaw;
+        const a = 0.28 + lookYaw;
         const D = (portrait ? 30 : 24) / z;
-        want.set(-Math.sin(a) * D, (9 + g.camPitch * 14) / Math.sqrt(z), Math.cos(a) * D - 4);
+        want.set(-Math.sin(a) * D, (9 + lookPitch * 14) / Math.sqrt(z), Math.cos(a) * D - 4);
         look.set(Math.sin(a) * 30, 1.5, -Math.cos(a) * 30 - 10);
         fov = portrait ? 72 : 58;
       } else if (mode === "side") {
-        const a = Math.PI * 0.8 + g.camYaw;
+        const a = Math.PI * 0.8 + lookYaw;
         const D = (portrait ? 22 : 17) / z;
         look.set(0, 2.6, 8);
-        want.set(-Math.sin(a) * D, 1.2 + g.camPitch * 10, Math.cos(a) * D).add(look);
+        want.set(-Math.sin(a) * D, 1.2 + lookPitch * 10, Math.cos(a) * D).add(look);
         fov = portrait ? 72 : 55;
       } else if (mode === "top") {
         // Drone: high above, looking down the line.
-        const a = g.camYaw;
+        const a = lookYaw;
         const H = (portrait ? 70 : 55) / z;
         look.set(-Math.sin(a) * 30, 0, -Math.cos(a) * 30 + 10);
         want.set(Math.sin(a) * H * 0.5 - 8, H, Math.cos(a) * H * 0.5 + 40);
         fov = portrait ? 70 : 55;
       } else if (mode === "front") {
         // Ahead of the cab, looking back at the yellow nose and the rake behind it.
-        const a = g.camYaw;
+        const a = lookYaw;
         const D = (portrait ? 18 : 14) / z;
         look.set(0, 2.4, 6);
-        want.set(-Math.sin(a) * D - 3, 2.4 + g.camPitch * 10, -Math.cos(a) * D - 4);
+        want.set(-Math.sin(a) * D - 3, 2.4 + lookPitch * 10, -Math.cos(a) * D - 4);
         fov = portrait ? 72 : 55;
       } else if (mode === "window") {
         // A window seat a few coaches back, looking out and a little ahead (the HUD draws the window and its bars).
         const zc = g.emu ? CAR_LEN * 2.5 : Math.min(g.trainLen * 0.4, LOCOS[g.rake.loco].len + 30);
         want.set(-(BODY_W / 2 - 0.35), BODY_Y0 + 1.55, zc);
-        const yaw = Math.PI / 2 - 0.3 + g.camYaw;
-        const pitch = -0.06 + g.camPitch;
+        const yaw = Math.PI / 2 - 0.3 + lookYaw;
+        const pitch = -0.06 + lookPitch;
         look.set(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)).multiplyScalar(20).add(want);
         fov = (portrait ? 78 : 62) / z;
       } else if (mode === "rear") {
         // From the last coach, watching the line run away behind.
         want.set(-0.4, 3.3, g.trainLen + 1.2);
-        const yaw = g.camYaw;
-        look.set(Math.sin(yaw) * 30, 1.4 + g.camPitch * 20, g.trainLen + 1.2 + Math.cos(yaw) * 30);
+        const yaw = lookYaw;
+        look.set(Math.sin(yaw) * 30, 1.4 + lookPitch * 20, g.trainLen + 1.2 + Math.cos(yaw) * 30);
         fov = (portrait ? 78 : 60) / z;
       } else if (mode === "track") {
         // A camera on a post by the line: the train runs past it, then it jumps ahead again.
         if (trackCam === null || trackCam < g.pos - g.trainLen - 30 || trackCam > g.pos + 700) trackCam = g.pos + 260 + g.v * 6;
-        want.set(-7 + Math.sin(g.camYaw) * 4, 2.2 + g.camPitch * 8, zOf(trackCam));
+        want.set(-7 + Math.sin(lookYaw) * 4, 2.2 + lookPitch * 8, zOf(trackCam));
         look.set(0, 2.2, Math.min(zOf(trackCam) + 30, Math.max(zOf(trackCam) - 40, 20)));
         fov = (portrait ? 70 : 50) / z;
       } else if (g.ghost && menuCamera.showroom) {
@@ -3254,10 +3264,10 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
         want.set(-Math.sin(a) * D, 2.6, Math.cos(a) * D * 0.8).add(look);
         fov = portrait ? 68 : 46;
       } else {
-        const a = Math.PI * 0.72 + Math.sin(clock * 0.15) * 0.55 + g.camYaw;
+        const a = Math.PI * 0.72 + Math.sin(clock * 0.15) * 0.55 + lookYaw;
         const D = (portrait ? 26 : 20) / z;
         look.set(0, 2.4, 10);
-        want.set(-Math.sin(a) * D, 3.2 + g.camPitch * 10, Math.cos(a) * D).add(look);
+        want.set(-Math.sin(a) * D, 3.2 + lookPitch * 10, Math.cos(a) * D).add(look);
         fov = portrait ? 70 : 55;
       }
       camera.fov = Math.max(14, Math.min(100, fov));
