@@ -110,10 +110,8 @@ export const LOCOS: Record<LocoId, LocoSpec> = {
     te: 270,
     maxKmh: 120,
     len: 17.1,
-    liveries: [
-      { id: "red", name: "Red & ivory" },
-      { id: "blue", name: "Blue & cream" },
-    ],
+    // One livery on the diesel model: orange with a black stripe (older saved red/blue rakes show it too).
+    liveries: [{ id: "orange", name: "Orange & black" }],
     sound: "alco",
     horn: "alco",
   },
@@ -323,7 +321,7 @@ export const PRESETS: RakePreset[] = [
     id: "mail",
     name: "Classic mail (diesel)",
     desc: "WDM-3A diesel with 16 blue ICF coaches, as on the mail trains of the 2000s.",
-    rake: { loco: "wdm3a", locoLivery: "blue", family: "icf", livery: "icf", coaches: ["eog", ...many("gs", 3), ...many("sl", 9), ...many("3a", 2), "eog"] },
+    rake: { loco: "wdm3a", locoLivery: "orange", family: "icf", livery: "icf", coaches: ["eog", ...many("gs", 3), ...many("sl", 9), ...many("3a", 2), "eog"] },
   },
   // Last, so a preset picked on the device keeps its meaning.
   {

@@ -5,11 +5,17 @@ import { type CoachId, COACHES, type LocoId, LOCOS } from "./trains";
  * transparent background; every picture shows the same 6.1 m of height, so they line up at one scale). Engines by
  * livery; coaches by coach livery. The Mumbai local's is its driving car (the WAG-9 body in the local's colours).
  */
+/**
+ * Bumped whenever pictures are rendered again (same file names): browsers and the offline cache then fetch the new
+ * ones instead of keeping the old.
+ */
+const PIC_VERSION = 5;
+
 const LOCO_PICS: Partial<Record<LocoId, string[]>> = {
   wap7: ["white", "red", "blue"],
   wag9: ["blue", "red"],
   t18: ["white", "saffron"],
-  wdm3a: ["red", "blue"],
+  wdm3a: ["orange"],
   wap5: ["white", "red"],
   wap4: ["red", "blue"],
   wag7: ["blue", "red"],
@@ -29,13 +35,13 @@ export function Pic({ src, alt, className }: { src: string; alt: string; classNa
 export function locoPicSrc(id: LocoId, livery: string) {
   const livs = LOCO_PICS[id];
   if (!livs) return null;
-  return `stock-hd/loco-${id}-${livs.includes(livery) ? livery : livs[0]}.webp`;
+  return `stock-hd/loco-${id}-${livs.includes(livery) ? livery : livs[0]}.webp?v=${PIC_VERSION}`;
 }
 
 /** A coach or wagon: its rendered picture in the coach livery. */
 export function CoachArt({ id, livery, className }: { id: CoachId; livery: string; className?: string }) {
   const l = livery === "blue" || livery === "icf" || livery === "rajdhani" ? livery : "red";
-  const src = id === "bcn" ? "stock-hd/coach-bcn.webp" : `stock-hd/coach-${id}-${l}.webp`;
+  const src = id === "bcn" ? `stock-hd/coach-bcn.webp?v=${PIC_VERSION}` : `stock-hd/coach-${id}-${l}.webp?v=${PIC_VERSION}`;
   return <Pic src={src} alt={COACHES.find((c) => c.id === id)?.name ?? id} className={className} />;
 }
 

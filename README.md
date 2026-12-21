@@ -122,12 +122,58 @@ ahead). If you leave part-way, Home shows **Resume duty** (next halt and the tim
 service and time of day are the ones picked; it puts you back where you were: on the line, stopped and ready to go, or at the platform with the stop
 carrying on (the time it had left, doors open, the guard's bell as it was). A completed duty clears it.
 
-**Cabs and crew:** the WAG-9 body (WAP-7, WAG-9 and the Mumbai local's driving cars) has its cabs fitted inside,
+**Cabs and crew in every engine:** the engines built in code (WAP-5, WAP-4, WAG-7, WAG-12B, WDM-3A, WDP-4D, WDG-4)
+have see-through tinted windscreens with a cab room behind (`cabRoom` in `stock3d.ts`: walls, desk, seats, and the
+crew seated in the leading cab; on the WAG-12B only the leading section's). The EMD diesels have their own cab eye
+and headlight positions, with the diesel cab set moved to their cab at the front. The Vande Bharat's nose has its windscreen
+panel cut out (the flat panel along the slope; the rounded corners stay), tinted glass over the opening and the cab
+room behind, crewed in the leading driving car only. **Cabs and crew:** the WAG-9 body (WAP-7, WAG-9 and the Mumbai local's driving cars) has its cabs fitted inside,
 so the windscreens no longer show straight through: walls, floor and ceiling, the control desk with its lamps, two
 seats, and in the leading cab the loco pilot (left) and assistant sitting at the controls (`cabInterior` in
 `stock3d.ts`; the seated figures are built from simple parts, as the person model only stands). The station master
 stands beside the engine's cab at the front of the platform, by the STOP board, in white with a black cap and a
 green flag.
+
+**Diesel models:** the WDM-3A is the ALCO model (`public/models/alco.glb`) in orange with a black stripe, short
+hood first, its four wheelsets turning; the WDP-4D is the GE Evolution model (`public/models/gevo.glb`) in its
+livery, its cab at the front. Both carry the crew in the leading cab, the class plate, and their own smoke stack
+position. The WDG-4 is the WDG-4G model (`public/models/wdg4g.glb`, made from a detailed
+Blender export by `node scripts/convert-wdg4g.mjs "path/to/WDG 4G.glb"`: the parts not seen from outside left out,
+the heavy ones simplified with meshoptimizer, 256,000 triangles down to about 56,000, every part coloured by name).
+In the game its body is painted in each class's livery with the band along the sides and the class plate, scaled
+to the class length, the cab glass see-through with the crew seated in the leading cab. The WDM-3A has one livery
+on it: orange with a black stripe. An exhaust stack on the roof behind the cab is where the smoke comes out, and the
+headlight lenses are lit.
+
+**Electric model and coaches:** the WAP-5 is the WAP-7 body shortened to its length. ICF coaches are the LHB model
+in the ICF blue. Engine and coach pictures carry `?v=PIC_VERSION` (`src/games/local/art.tsx`): bump it when they are
+re-rendered, so browsers fetch the new ones.
+
+**Night lamps:** the headlight glow sprites are sized to the lamps (0.85 m, 0.6 m for the lower ones). The
+electric model's own red tail lamps are unlit, so the leading cab shows white only; the train's tail lamp is on its
+last vehicle.
+
+**Wheels turn:** the twelve wheelsets of the diesel model, and the six-axle bogies of the engines built in code
+(each wheelset its own part with a counterweight on the wheel face), turn with the distance run. Coach wheels stay
+merged (a hundred more parts on a long train).
+
+**Diesels:** every diesel duty opens with the engine being started (the starter grinding, then it catches; in
+realistic mode with ENGINE START), and the stack puffs exhaust: thin and pale at idle, thick and dark under power, a
+burst as the engine catches, left behind as the train runs.
+
+**Passengers in the coaches:** the coach windows are see-through tinted glass with the inside lit (by day too) and
+passengers seated by the windows, fuller in general class, quieter in AC; on the Mumbai local they stand in the
+aisle as well. The seats and people of a coach are merged into one mesh out of the shadows. The LHB model's own
+dark interior (its berths, 1.8-2.6 m up) is taken out when a coach is built: on one side it filled the windows
+black.
+
+**Platform shelters:** beyond each end of a platform's canopy stands a shelter from the station model
+(`public/models/platform.glb`): an umbrella canopy on columns, benches, hanging boards, lamps and clocks.
+
+**Diesel smoke:** dense and dark, a puff every 0.06-0.16 s from the stack, dark grey at idle and black under power.
+
+**Curves:** long station pieces (platform canopies, the train shed at CSMT, the loop rails and their bed) are built
+in sections a few metres long, so they bend with the track; as single long boxes they cut straight across a curve.
 
 ## Engine and coach pictures
 
@@ -279,7 +325,16 @@ Full steps are in `indian-train-yatra-share/HOW-TO-SETUP.md`.
 
 `npm run models` (`scripts/convert-models.mjs`) turns the FBX files in `3models/` into small GLB files in
 `public/models/`. It runs three.js's FBX loader and GLB exporter in a headless Edge or Chrome (`BROWSER=`
-to pick one), colours materials by name, simplifies heavy parts and scales each model to its real length.
+to pick one), colours materials by name, simplifies heavy parts (meshoptimizer) and scales each model to its real
+length. Per model: `budget` (about that many triangles in all), `wheels` (meshes kept apart as turning wheelsets),
+`byMesh` (a mesh under a material of its own, to paint it apart), `keepInside` (only the parts inside a box), `flip`
+(turn it end for end), `partFloor` (the fewest triangles a part keeps under a budget), `removeMaterials`, and
+`quantize` (positions and normals stored as small integers, KHR_mesh_quantization, which three.js reads as is: about
+half the size; `scripts/model-tools/quantize.mjs`). The ALCO uses them to come down to about 50,000 triangles and
+1.7 MB (from 1.48 million triangles and 25 MB), light enough for phones. `--inspect 3models/x/y.fbx` lists a model's meshes, materials and sizes; `--preview id`
+renders a converted model to PNGs in `node_modules/.cache/model-tools/`. The source FBX files are not in the share
+scripts: copy them into `3models/` (`station-platform/railway.fbx`, `wdm3a-alco/ALCO_RS3.fbx`,
+`wdp4-gevo/Gevo.fbx`, and the others listed in the script) before converting again.
 The game loads them in the background; trains stay hidden until every model has arrived or failed (at most
 6 s), so a built-in stand-in never flashes up first. Painted copies share one material per colour, and each
 train and station is merged into a few draws (`mergeStatic`), which keeps a long rake cheap to draw. Plain colours

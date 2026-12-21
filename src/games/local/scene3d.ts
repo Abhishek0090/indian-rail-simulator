@@ -30,7 +30,7 @@ import {
 import { loadModels, model, modelsSettled, modelsVersion, paint } from "./models";
 import { graphicsLevel, graphicsPref, menuCamera } from "./progress";
 import { rangeAt, type Theme } from "./routes";
-import { buildFreight, buildRake, coupling, emuCabModel, mergeStatic, pantograph, TAIL_GLOW, TAIL_LENS } from "./stock3d";
+import { buildFreight, buildRake, coachInside, coupling, emuCabModel, mergeStatic, pantograph, seeThroughGlass, TAIL_GLOW, TAIL_LENS } from "./stock3d";
 import { mainSpan, otherAt, type TrafficTrain } from "./traffic";
 import { coachLen, LOCOS, PRESETS } from "./trains";
 
@@ -1007,6 +1007,9 @@ function buildModelEmu(dest: string, fast: boolean) {
     car.position.z = i * CAR_LEN;
     if (i > 0) coupling(g, i * CAR_LEN, true);
     car.add(m);
+    // Windows you can see into, and the car packed: seated, and standing in the aisle.
+    seeThroughGlass(m);
+    coachInside(car, CAR_LEN, "emu", `emu${i}`);
     const kind = RAKE[i];
     // The suburban livery: a purple band under the windows and a maroon line along the skirt.
     for (const side of [-1, 1]) {
@@ -1760,8 +1763,24 @@ function buildStation(st: Station, left: boolean, terminus: boolean, PLATFORM_LE
     mesh(new THREE.BoxGeometry(0.28, 0.01, PLATFORM_LEN, 1, 1, Math.ceil(PLATFORM_LEN / 5)), mat("#f5c518", 0.6), g, s * (PLAT_EDGE + 0.35), PLAT_Y + 0.006, 0).castShadow = false;
     // Canopy on green pillars over the middle of the platform.
     const roofLen = PLATFORM_LEN * (st.big ? 0.8 : 0.55);
-    mesh(new THREE.BoxGeometry(7, 0.22, roofLen), roof, g, s * (PLAT_EDGE + 5.2), PLAT_Y + 4.6, 0);
+    // In 5 m sections, so it follows the curve like the platform under it (one long box was bent only at its ends
+    // and cut straight across the line on a curve).
+    mesh(new THREE.BoxGeometry(7, 0.22, roofLen, 1, 1, Math.ceil(roofLen / 5)), roof, g, s * (PLAT_EDGE + 5.2), PLAT_Y + 4.6, 0);
     platformLamps(g, s, PLATFORM_LEN, roofLen);
+    // Beyond each end of the canopy, a platform shelter (the station model, public/models/platform.glb: an umbrella
+    // canopy on columns with benches, hanging boards, lamps and clocks, 15.4 m long and 4.7 m across).
+    for (const end of [-1, 1]) {
+      const z = end * (roofLen / 2 + 11);
+      if (Math.abs(z) + 8 > PLATFORM_LEN / 2) continue;
+      const shelter = model("platform");
+      if (!shelter) break;
+      shelter.position.set(s * (PLAT_EDGE + 4.2), PLAT_Y, z);
+      shelter.traverse((o) => {
+        o.castShadow = true;
+        o.receiveShadow = true;
+      });
+      g.add(shelter);
+    }
     for (let z = -roofLen / 2 + 6; z < roofLen / 2; z += 12) mesh(new THREE.CylinderGeometry(0.15, 0.17, 4.6, 10), green, g, s * (PLAT_EDGE + 5.6), PLAT_Y + 2.3, z);
     // Name boards hanging under the canopy, facing the track.
     for (let z = -roofLen / 2 + 15; z < roofLen / 2; z += 38) {
@@ -1843,7 +1862,7 @@ function buildStation(st: Station, left: boolean, terminus: boolean, PLATFORM_LE
     g.add(buf);
     const shedLen = PLATFORM_LEN + 40;
     const arch = new THREE.Mesh(
-      new THREE.CylinderGeometry(16, 16, shedLen, 24, 1, true, -Math.PI / 2, Math.PI),
+      new THREE.CylinderGeometry(16, 16, shedLen, 24, Math.ceil(shedLen / 6), true, -Math.PI / 2, Math.PI),
       new THREE.MeshStandardMaterial({ color: "#7d8b99", roughness: 0.6, metalness: 0.3, side: THREE.DoubleSide, transparent: true, opacity: 0.35, depthWrite: false }),
     );
     arch.rotation.x = Math.PI / 2;
@@ -2847,6 +2866,77 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
   let trainKey = "";
   let train = new THREE.Group();
   /** The local's headlight glows, and the train they were found in. */
+  /**
+   * Diesel exhaust: puffs from the stack, thin and pale at idle, thick and dark under power, a burst as the engine
+   * catches; they rise, spread, fade and are left behind as the train runs. A small pool of sprites, reused.
+   */
+  const SMOKE_N = 72;
+  const smokeTex = cachedTexture("smoke-puff", 64, 64, (c) => {
+    const gr = c.createRadialGradient(32, 32, 2, 32, 32, 32);
+    gr.addColorStop(0, "rgba(255,255,255,1)");
+    gr.addColorStop(0.55, "rgba(255,255,255,0.7)");
+    gr.addColorStop(1, "rgba(255,255,255,0)");
+    c.fillStyle = gr;
+    c.fillRect(0, 0, 64, 64);
+  });
+  const puffs = Array.from({ length: SMOKE_N }, () => {
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: smokeTex, transparent: true, depthWrite: false, opacity: 0, fog: true }));
+    sp.visible = false;
+    sp.userData = { life: 0, max: 1, vy: 0, s0: 1, a: 0.5, grey: 0.5 };
+    scene.add(sp);
+    return sp;
+  });
+  let smokeNext = 0;
+  let smokeI = 0;
+  let wasCranking = false;
+  const puff = (x: number, y: number, z: number, size: number, grey: number, alpha: number, rise: number, life: number) => {
+    const sp = puffs[smokeI++ % SMOKE_N];
+    sp.position.set(x + (Math.random() - 0.5) * 0.15, y, z + (Math.random() - 0.5) * 0.15);
+    Object.assign(sp.userData, { life: 0, max: life, vy: rise, s0: size, a: alpha, grey });
+    sp.visible = true;
+  };
+  const updateSmoke = (g: LocalGame, dt: number, dark: boolean) => {
+    const ls = g.locoSound;
+    const diesel = !!ls && ls.kind === "diesel" && !g.inTunnel(g.pos);
+    // The stack: the WDG-4G body's on the roof behind the cab (its top 4.46 m up, 7.0 m back: see modelDiesel), the
+    // ALCO's on the long hood behind the cab, the Gevo's on the roof halfway back.
+    const stack = g.rake.loco === "wdm3a" ? { y: 4.5, z: 12.0 } : g.rake.loco === "wdp4d" ? { y: 4.5, z: 11.0 } : { y: 4.55, z: 7.0 };
+    const x = trainShift.value[0];
+    if (diesel) {
+      const cranking = g.crankingNow;
+      if (wasCranking && !cranking && ls.powered) for (let i = 0; i < 6; i++) puff(x, stack.y + i * 0.15, stack.z, 0.95 + i * 0.15, 0.07, 0.9, 1.6 + i * 0.25, 2.8);
+      wasCranking = cranking;
+      smokeNext -= dt;
+      if (smokeNext <= 0 && (ls.powered || cranking)) {
+        const load = cranking ? 0.6 : ls.load;
+        // Dense, dark exhaust that shows from every view: a puff every 0.06-0.16 s, dark grey at idle, black under
+        // power, lasting 2.6-4.4 s.
+        smokeNext = 0.16 - 0.1 * load;
+        puff(x, stack.y, stack.z, 0.75 + load * 0.8, 0.16 - load * 0.12, 0.75 + load * 0.22, 1.4 + load * 2.2, 2.6 + load * 1.8);
+      }
+    }
+    for (const sp of puffs) {
+      if (!sp.visible) continue;
+      const u = sp.userData as { life: number; max: number; vy: number; s0: number; a: number; grey: number };
+      u.life += dt;
+      if (u.life >= u.max) {
+        sp.visible = false;
+        continue;
+      }
+      const t = u.life / u.max;
+      // Rising and slowing, left behind by the train, spreading as it thins.
+      sp.position.y += u.vy * dt;
+      u.vy *= Math.max(0, 1 - dt * 0.8);
+      sp.position.z += g.v * dt + dt * 0.3;
+      sp.scale.setScalar(u.s0 + u.life * 1.6);
+      const m = sp.material as THREE.SpriteMaterial;
+      m.opacity = u.a * (1 - t * t) * Math.min(1, u.life * 6);
+      m.color.setScalar(u.grey * (dark ? 0.35 : 1));
+    }
+  };
+  /** The wheelsets of your train that turn (named "wheel"), and the train they were found in. */
+  let wheels: THREE.Object3D[] = [];
+  let wheelsOf: THREE.Object3D | null = null;
   let emuGlows: THREE.Object3D[] = [];
   let emuGlowsOf: THREE.Object3D | null = null;
   /** Platform lamps and coach windows are lit (dusk to dawn). */
@@ -2862,13 +2952,20 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
   scene.add(locoCabs.wap7.cab, locoCabs.wdm3a.cab, locoCabs.t18.cab);
   /** Which cab a train has: the WAG-9 shares the WAP-7's. */
   // The diesels share the WDM-3A cab, the electrics the WAP-7 cab.
+  const eyeOf = (g: LocalGame) => (g.rake.loco === "wdg4" ? EYE.emd : g.rake.loco === "wdp4d" ? EYE.gevo : EYE[cabOf(g)]);
   const cabOf = (g: LocalGame): CabKind => (g.rake.loco === "t18" ? "t18" : LOCOS[g.rake.loco].kind === "diesel" ? "wdm3a" : "wap7");
   /** Driver's eye, and the headlights, per cab. */
   // lampY/lampZ: the headlight (on the WAP-7 it sits above the raked windscreen, about a metre back from the buffers);
   // lowX/lowY/lowZ: the two lower lamps on the nose (lowX 0: none).
-  const EYE: Record<CabKind, { y: number; z: number; lampY: number; lampZ: number; lowX: number; lowY: number; lowZ: number }> = {
+  const EYE: Record<CabKind | "emd" | "gevo", { y: number; z: number; lampY: number; lampZ: number; lowX: number; lowY: number; lowZ: number }> = {
     wap7: { y: 3.35, z: 2.25, lampY: 4.32, lampZ: 1.85, lowX: 0.72, lowY: 1.9, lowZ: 0.3 },
-    wdm3a: { y: 3.55, z: 5.4, lampY: 2.8, lampZ: 0.6, lowX: 0.62, lowY: 1.55, lowZ: 0.5 },
+    // The WDM-3A (the ALCO model): the cab behind the short hood, the headlight on top of the short hood.
+    wdm3a: { y: 3.55, z: 5.4, lampY: 4.1, lampZ: 1.4, lowX: 0, lowY: 0, lowZ: 0 },
+    // The EMD diesels (WDP-4D, WDG-4: the WDG-4G model) share the diesel cab set, but their cab is right at the front,
+    // the headlights low on the nose.
+    emd: { y: 3.35, z: 1.5, lampY: 2.72, lampZ: 0.3, lowX: 0, lowY: 0, lowZ: 0 },
+    // The WDP-4D (the GE Evolution model): its cab at the front, set back behind the short nose.
+    gevo: { y: 3.6, z: 3.2, lampY: 2.9, lampZ: 0.35, lowX: 0, lowY: 0, lowZ: 0 },
     t18: { y: 3.2, z: 4.75, lampY: 1.85, lampZ: 0.35, lowX: 0, lowY: 0, lowZ: 0 },
   };
   const { cab } = emuCab;
@@ -2886,7 +2983,8 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
   let othersVersion = modelsVersion();
   // Night and tunnel lights on the front of your engine: the twin headlight up top and the two lower lamps on the
   // nose. They ride with the train (not bent with the track, and shifted with it into a loop line).
-  const engineGlow = [glow(0xfff2c0, 2.2), glow(0xfff2c0, 2.2), glow(0xfff6dc, 1.5), glow(0xfff6dc, 1.5)];
+  // (Sized to the lamps: at 2.2 m the pair was one white blob over the whole cab front.)
+  const engineGlow = [glow(0xfff2c0, 0.85), glow(0xfff2c0, 0.85), glow(0xfff6dc, 0.6), glow(0xfff6dc, 0.6)];
   for (const s of engineGlow) {
     s.userData.noBend = true;
     scene.add(s);
@@ -2977,7 +3075,7 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
     tex.offset.set(0, 0);
     tex.needsUpdate = true;
     // Under the main lines' bed (and pushed back), so a turnout never covers the line it leaves.
-    const bed = new THREE.Mesh(new THREE.PlaneGeometry(3.6, len), new THREE.MeshStandardMaterial({ map: tex, bumpMap: tex, bumpScale: 2.5, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 }));
+    const bed = new THREE.Mesh(new THREE.PlaneGeometry(3.6, len, 1, Math.ceil(len / 5)), new THREE.MeshStandardMaterial({ map: tex, bumpMap: tex, bumpScale: 2.5, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 }));
     bed.rotation.x = -Math.PI / 2;
     bed.position.y = -0.035;
     bed.receiveShadow = true;
@@ -2998,9 +3096,11 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
     sl.frustumCulled = false;
     t.add(sl);
     for (const dx of [-GAUGE, GAUGE]) {
-      mesh(new THREE.BoxGeometry(0.072, 0.045, len), railMat[0], t, dx, 0.1575, 0).castShadow = false;
-      mesh(new THREE.BoxGeometry(0.02, 0.1, len), railMat[1], t, dx, 0.085, 0).castShadow = false;
-      mesh(new THREE.BoxGeometry(0.14, 0.02, len), railMat[2], t, dx, 0.035, 0).castShadow = false;
+      // In sections, so the rails follow a curve.
+      const seg = Math.ceil(len / 5);
+      mesh(new THREE.BoxGeometry(0.072, 0.045, len, 1, 1, seg), railMat[0], t, dx, 0.1575, 0).castShadow = false;
+      mesh(new THREE.BoxGeometry(0.02, 0.1, len, 1, 1, seg), railMat[1], t, dx, 0.085, 0).castShadow = false;
+      mesh(new THREE.BoxGeometry(0.14, 0.02, len, 1, 1, seg), railMat[2], t, dx, 0.035, 0).castShadow = false;
     }
     return t;
   };
@@ -4002,7 +4102,7 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
       const waiting = modelsWait();
       train.visible = !waiting;
       // The driver's seat: in the EMU's cab, the electric's cab behind its nose, or the diesel's cab behind the short hood.
-      const eye = g.emu ? { y: BODY_Y0 + 1.9, z: 2.1 } : EYE[cabOf(g)];
+      const eye = g.emu ? { y: BODY_Y0 + 1.9, z: 2.1 } : eyeOf(g);
       const cabSet = g.emu ? emuCab : locoCabs[cabOf(g)];
       // Light bounced off the ground takes its colour: red laterite in the Konkan, green in the ghats.
       hemi.groundColor.set(evening ? "#3a3040" : theme === "konkan" ? "#8a5a40" : theme === "ghat" ? "#5f6a45" : theme === "plains" ? "#8f8762" : "#7d7262");
@@ -4021,11 +4121,11 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
       // The headlight: its beam lights the line in the dark (and in tunnels) when HEAD is on.
       const dark = !!evening || g.weather !== "clear" || tunnelDim > 0.2;
       headBeam.intensity = g.headlight ? (dark ? (wx.night ? 110 : 60) : 0) + tunnelDim * 90 : 0;
-      const lampY = g.emu ? BODY_Y0 + BODY_H * (1 - 293 / 464) : EYE[cabOf(g)].lampY;
-      const lampZ = g.emu ? 0.05 : EYE[cabOf(g)].lampZ;
+      const lampY = g.emu ? BODY_Y0 + BODY_H * (1 - 293 / 464) : eyeOf(g).lampY;
+      const lampZ = g.emu ? 0.05 : eyeOf(g).lampZ;
       // Where the front of your train is across: shifted into a loop line with the rest of it.
       const noseX = trainShift.value[0];
-      const lamps = EYE[cabOf(g)];
+      const lamps = eyeOf(g);
       engineGlow.forEach((s, i) => {
         // The lamps glow only in the dark (dusk, night, rain, tunnels): in daylight they were white blobs.
         const lower = i >= 2;
@@ -4046,6 +4146,17 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
         }
         for (const o of emuGlows) o.visible = g.headlight && dark;
       }
+      updateSmoke(g, dt, dark);
+      // The wheels turn with the distance run: once round for every 2 pi r metres.
+      if (wheelsOf !== train) {
+        wheelsOf = train;
+        wheels = [];
+        train.traverse((o) => {
+          // "wheel", or numbered by the model loader (wheel_1...).
+          if (/^wheel/.test(o.name)) wheels.push(o);
+        });
+      }
+      for (const w of wheels) w.rotation.x = -g.pos / ((w.userData.r as number) || 0.55);
       headBeam.position.x = noseX;
       headBeam.target.position.x = noseX;
       ballastTex.offset.y = (g.pos / SLEEPER_TILE) % 1;
@@ -4083,7 +4194,7 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
       // The wipers sweep while the WIPER switch is on (the flasher blinks on the nose, amber).
       const wiping = g.wipers;
       flasher.visible = g.flasher && !g.emu && Math.floor(clock * 2.4) % 2 === 0 && g.view !== "cab";
-      flasher.position.set(0, (g.emu ? BODY_Y0 + BODY_H * 0.92 : EYE[cabOf(g)].lampY + 0.42), g.emu ? 0.05 : EYE[cabOf(g)].lampZ);
+      flasher.position.set(0, (g.emu ? BODY_Y0 + BODY_H * 0.92 : eyeOf(g).lampY + 0.42), g.emu ? 0.05 : eyeOf(g).lampZ);
       // Tail lamps blink red, about once a second, on every train.
       const tailOn = Math.floor(clock * 1.6) % 2 === 0;
       TAIL_LENS.color.set(tailOn ? 0xff2a1a : 0x3a0a08);
@@ -4161,6 +4272,11 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
       lastMode = mode;
       cab.visible = mode === "cab" && g.emu;
       for (const k of ["wap7", "wdm3a", "t18"] as const) locoCabs[k].cab.visible = mode === "cab" && !g.emu && cabOf(g) === k;
+      // The EMD diesels use the WDM-3A cab set, moved to their own cab right at the front.
+      // The diesel cab set, moved to where each diesel's driver sits.
+      const de = eyeOf(g);
+      locoCabs.wdm3a.cab.position.y = de.y - EYE.wdm3a.y;
+      locoCabs.wdm3a.cab.position.z = de.z - EYE.wdm3a.z;
       // The look-around eases after the finger or mouse, so a drag glides instead of stepping.
       const ease = 1 - Math.exp(-Math.min(0.1, dt || 0.016) * 14);
       lookYaw += (g.camYaw - lookYaw) * ease;

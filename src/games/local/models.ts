@@ -7,9 +7,9 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
  * Paths are relative to the game page, so they also work beside index.html in the games-platform bundles.
  */
 
-export type ModelId = "wag9" | "lhb" | "dd" | "building1" | "building2" | "building3" | "building4" | "person";
+export type ModelId = "wag9" | "lhb" | "dd" | "building1" | "building2" | "building3" | "building4" | "person" | "wdg4g" | "alco" | "gevo" | "platform";
 
-export const ALL_MODELS: ModelId[] = ["wag9", "lhb", "dd", "building1", "building2", "building3", "building4", "person"];
+export const ALL_MODELS: ModelId[] = ["wag9", "lhb", "dd", "building1", "building2", "building3", "building4", "person", "wdg4g", "alco", "gevo", "platform"];
 
 const ready = new Map<ModelId, THREE.Object3D>();
 const asked = new Set<ModelId>();

@@ -684,6 +684,11 @@ export class LocalGame implements ArcadeGame {
     return this.panto && (this.vcb || this.diesel) && this.cranking <= 0;
   }
 
+  /** The diesel's starter is turning the engine over (for the scene: a burst of smoke as it catches). */
+  get crankingNow() {
+    return this.cranking > 0;
+  }
+
   get diesel() {
     return LOCOS[this.rake.loco].kind === "diesel";
   }
@@ -1524,6 +1529,12 @@ export class LocalGame implements ArcadeGame {
     this.layout(fast, up);
     this.retime();
     this.startDwell(true);
+    // A diesel duty opens with the engine being started: the starter grinds it over and it catches (a few seconds,
+    // during boarding). In realistic mode the crew starts it with ENGINE START instead.
+    if (this.diesel && !this.realistic && !this.ghost && !this.emu) {
+      this.cranking = 4;
+      this.ev.onSound?.("crank");
+    }
     this.doors = true;
     const r = this.route;
     const first = r[0];

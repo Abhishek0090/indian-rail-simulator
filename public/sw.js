@@ -1,5 +1,5 @@
 // Indian Rail Simulator service worker: caches the game so it installs and plays offline.
-const CACHE = "indian-train-yatra-v43";
+const CACHE = "indian-train-yatra-v49";
 const CORE = ["/", "/loader-train-side.webp", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png", "/previews/local.jpg"];
 /** The 3D models: cached at install so the trains look right offline. */
 const MODELS = ["wag9", "lhb", "dd", "building1", "building2", "building3", "building4", "person"].map((m) => `/models/${m}.glb`);

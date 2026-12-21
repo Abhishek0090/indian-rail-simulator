@@ -107,13 +107,26 @@ const WHEEL = () => mat("#3a3d42", 0.5, 0.8);
 const LAMP = () => new THREE.MeshBasicMaterial({ color: 0xfff4cf, toneMapped: false });
 
 /** A wheelset: two wheels on an axle, across the track. */
-function axle(parent: THREE.Object3D, z: number, r: number, wheel: THREE.Material) {
-  const a = mesh(new THREE.CylinderGeometry(r, r, 1.86, 16), wheel, parent, 0, r, z);
+function axle(parent: THREE.Object3D, z: number, r: number, wheel: THREE.Material, spin = false) {
+  // A wheelset that turns (engines): its own part at the axle, named "wheel" for the scene to spin, with a dark
+  // counterweight on each wheel face so the turning shows. Otherwise merged with the rest.
+  const at = spin ? new THREE.Group() : parent;
+  if (spin) {
+    at.name = "wheel";
+    at.userData.keep = true;
+    at.userData.r = r;
+    at.position.set(0, r, z);
+    parent.add(at);
+  }
+  const y = spin ? 0 : r;
+  const z0 = spin ? 0 : z;
+  const a = mesh(new THREE.CylinderGeometry(r, r, 1.86, 16), wheel, at, 0, y, z0);
   a.rotation.z = Math.PI / 2;
   // Wheel faces show as discs outside the frames.
   for (const x of [-0.84, 0.84]) {
-    const w = mesh(new THREE.CylinderGeometry(r, r, 0.14, 18), wheel, parent, x, r, z);
+    const w = mesh(new THREE.CylinderGeometry(r, r, 0.14, 18), wheel, at, x, y, z0);
     w.rotation.z = Math.PI / 2;
+    if (spin) mesh(new THREE.BoxGeometry(0.03, r * 0.55, r * 0.7), mat("#1a1c1f", 0.6, 0.4), at, x * 1.1, y + r * 0.45, z0);
   }
 }
 
@@ -122,7 +135,8 @@ function bogie(parent: THREE.Object3D, z: number, axles: number, spacing: number
   const wheel = WHEEL();
   const span = (axles - 1) * spacing;
   const steel = STEEL();
-  for (let i = 0; i < axles; i++) axle(parent, z - span / 2 + i * spacing, r, wheel);
+  // Six-axle (Co-Co) engine bogies have wheels that turn; coaches keep theirs merged (a hundred more parts otherwise).
+  for (let i = 0; i < axles; i++) axle(parent, z - span / 2 + i * spacing, r, wheel, axles === 3);
   for (const x of [-1.02, 1.02]) {
     // Side frame with a dropped middle, axle boxes over each wheel and a coil spring nest on each.
     mesh(new THREE.BoxGeometry(0.16, 0.3, span + 1.3), frame, parent, x, r + 0.22, z);
@@ -338,10 +352,12 @@ function wap7ScreenTex(livery: string) {
       c.beginPath();
       c.roundRect(x - 4, 12, 116, 100, 10);
       c.fill();
+      // Tinted glass you can see the cab through, a little darker at the bottom.
+      c.clearRect(x, 16, 108, 92);
       const g = c.createLinearGradient(x, 16, x + 100, 108);
-      g.addColorStop(0, "#58718a");
-      g.addColorStop(0.5, "#16202b");
-      g.addColorStop(1, "#2a3a4a");
+      g.addColorStop(0, "rgba(88,113,138,0.45)");
+      g.addColorStop(0.5, "rgba(22,32,43,0.3)");
+      g.addColorStop(1, "rgba(42,58,74,0.45)");
       c.fillStyle = g;
       c.beginPath();
       c.roundRect(x, 16, 108, 92, 8);
@@ -379,7 +395,7 @@ function wap7NoseTex(livery: string, kind: Electric = "wap7") {
 }
 
 /** WAP-7 style electric: single cab, raked windscreen, twin roof headlights, two pantographs, Co-Co bogies. */
-export function buildWap7(livery0: string, panto: boolean, kind: Electric = "wap7") {
+export function buildWap7(livery0: string, panto: boolean, kind: Electric = "wap7", crew = true) {
   const E = ELECTRIC[kind];
   // Each class: its length, and the WAP-5's long nose pushes the cab back.
   const S = { ...WAP7, len: E.len, nose: E.nose === "aero" ? 1.6 : WAP7.nose };
@@ -401,7 +417,9 @@ export function buildWap7(livery0: string, panto: boolean, kind: Electric = "wap
   // Main body: faces +x, -x, +y, -y, +z (rear end), -z (front, behind the nose).
   // Body up to the shoulders, then the rounded roof edges.
   const R = 0.34;
-  mesh(new THREE.BoxGeometry(S.w, S.roof - R - S.y0, bodyLen), [sideR, sideL, roof, frame, rear, body], g, 0, (S.roof - R + S.y0) / 2, (zA + zB) / 2);
+  // The front face is never seen (the nose, windscreen, cheeks and cap cover it): left open, so the cab room
+  // inside shows through the windscreen.
+  mesh(new THREE.BoxGeometry(S.w, S.roof - R - S.y0, bodyLen), [sideR, sideL, roof, frame, rear, NO_FACE], g, 0, (S.roof - R + S.y0) / 2, (zA + zB) / 2);
   roofShoulders(g, S.w, S.roof, R, zA, zB, roof);
   mesh(new THREE.BoxGeometry(S.w - 2 * R, R, bodyLen), roof, g, 0, S.roof - R / 2, (zA + zB) / 2);
   // Nose: lower front, then the windscreen leaning back up to the roof. Kept apart (not merged) so the cab view
@@ -413,7 +431,9 @@ export function buildWap7(livery0: string, panto: boolean, kind: Electric = "wap
   const noseTop = 2.62;
   mesh(new THREE.BoxGeometry(S.w, noseTop - S.y0, 0.5), [body, body, body, frame, body, new THREE.MeshStandardMaterial({ map: wap7NoseTex(livery, kind), roughness: 0.5 })], nose, 0, (noseTop + S.y0) / 2, zA - 0.25);
   const screenH = Math.hypot(S.screenTop - noseTop, lean);
-  const screen = mesh(new THREE.PlaneGeometry(S.w, screenH), new THREE.MeshStandardMaterial({ map: wap7ScreenTex(livery), roughness: 0.2, metalness: 0.3 }), nose, 0, (S.screenTop + noseTop) / 2, zA - 0.25);
+  const screen = mesh(new THREE.PlaneGeometry(S.w, screenH), new THREE.MeshStandardMaterial({ map: wap7ScreenTex(livery), roughness: 0.2, metalness: 0.3, transparent: true }), nose, 0, (S.screenTop + noseTop) / 2, zA - 0.25);
+  // The cab behind the windscreen, inside the body.
+  cabRoom(nose, { front: zA + 0.03, dir: -1, width: S.w - 0.2, floor: noseTop - 0.8, top: S.roof - R - 0.04, depth: 2.2, deskTop: noseTop - 0.04, crewFloor: noseTop - 0.9, manned: crew });
   // Facing forward (-z) and leaning back towards the cab.
   screen.rotation.set(-Math.atan2(lean, S.screenTop - noseTop), Math.PI, 0, "YXZ");
   // WAP-5: the long sloping nose from the buffer beam up to the windscreen.
@@ -583,9 +603,11 @@ function cabTex(livery: string, side: boolean) {
     for (const [x, y, w, h] of wins) {
       c.fillStyle = "#111";
       c.fillRect(x - 3, y - 3, w + 6, h + 6);
+      // Tinted glass: the cab shows through.
+      c.clearRect(x, y, w, h);
       const gr = c.createLinearGradient(x, y, x + w, y + h);
-      gr.addColorStop(0, "#5a7189");
-      gr.addColorStop(1, "#18222d");
+      gr.addColorStop(0, "rgba(90,113,137,0.45)");
+      gr.addColorStop(1, "rgba(24,34,45,0.35)");
       c.fillStyle = gr;
       c.fillRect(x, y, w, h);
     }
@@ -616,8 +638,13 @@ export function buildWdm3a(livery: string) {
   const sh = { z0: 0.9, z1: 3.5, h: 3.0 };
   mesh(new THREE.BoxGeometry(2.1, sh.h - deckY, sh.z1 - sh.z0), [shortSide, shortSide, top, frame, body, front], g, 0, (sh.h + deckY) / 2, (sh.z0 + sh.z1) / 2);
   const cab = { z0: 3.5, z1: 6.2, h: 4.12 };
-  const cabFront = new THREE.MeshStandardMaterial({ map: cabTex(livery, false), roughness: 0.4 });
-  const cabSide = new THREE.MeshStandardMaterial({ map: cabTex(livery, true), roughness: 0.45 });
+  const cabFront = new THREE.MeshStandardMaterial({ map: cabTex(livery, false), roughness: 0.4, transparent: true });
+  const cabSide = new THREE.MeshStandardMaterial({ map: cabTex(livery, true), roughness: 0.45, transparent: true });
+  // The cab inside: the crew sit high, looking out over the short hood.
+  const room = cabRoom(g, { front: cab.z0 + 0.03, dir: -1, width: 2.7, floor: deckY + 0.02, top: cab.h - 0.08, depth: cab.z1 - cab.z0 - 0.08, deskTop: 2.68, crewFloor: deckY + 0.48, manned: true });
+  // Hidden from the driver's seat (the cab view has its own interior), so named like the electrics' nose.
+  room.name = "nose";
+  room.userData.keep = true;
   mesh(new THREE.BoxGeometry(2.86, cab.h - deckY, cab.z1 - cab.z0), [cabSide, cabSide, mat("#4b4f55", 0.6), frame, body, cabFront], g, 0, (cab.h + deckY) / 2, (cab.z0 + cab.z1) / 2);
   mesh(new THREE.BoxGeometry(3.0, 0.1, cab.z1 - cab.z0 + 0.3), mat("#4b4f55", 0.6), g, 0, cab.h + 0.04, (cab.z0 + cab.z1) / 2);
   const lh = { z0: 6.2, z1: len - 0.9, h: 3.55 };
@@ -658,7 +685,7 @@ export function buildWdm3a(livery: string) {
 export function buildWag12(livery: string, panto: boolean) {
   const g = new THREE.Group();
   const a = buildWap7(livery, panto, "wag12");
-  const b = buildWap7(livery, false, "wag12");
+  const b = buildWap7(livery, false, "wag12", false);
   // The second section is turned round, its cab at the far end. Only the leading nose is hidden in the cab view.
   b.rotation.y = Math.PI;
   b.position.z = 2 * ELECTRIC.wag12.len;
@@ -670,18 +697,176 @@ export function buildWag12(livery: string, panto: boolean) {
 }
 
 function emdColors(livery: string) {
+  // The WDM-3A on the diesel model: orange with a black stripe (and black underframe shields).
+  if (livery === "wdm3a") return { main: "#e2661f", band: "#17181a", lower: "#1d1e20" };
   if (livery === "red") return { main: "#a3202b", band: "#f1e6c8", lower: "#7f1820" };
   if (livery === "brown") return { main: "#5a2a1e", band: "#e9c46a", lower: "#3e1c14" };
   return { main: "#1d4f9b", band: "#f2c200", lower: "#163d78" };
+}
+
+/**
+ * The WDP-4D and WDG-4 from the WDG-4G model (public/models/wdg4g.glb, made by scripts/convert-wdg4g.mjs): its body
+ * in the class's livery with the band along the sides, scaled to the class length, the cab glass see-through with
+ * the loco pilot and assistant seated in the leading cab, and twelve wheelsets that turn. Null until it has loaded.
+ */
+function modelDiesel(livery: string, kind: "wdp4d" | "wdg4" | "wdm3a") {
+  const m = model("wdg4g");
+  if (!m) return null;
+  const col = emdColors(kind === "wdm3a" ? "wdm3a" : livery);
+  for (const part of ["Body", "Outer Cabin", "Cabin Door"]) paint(m, part, col.main);
+  paint(m, "Bottom Frame Shield", col.lower);
+  paint(m, "Bottom Frame Shield.001", col.lower);
+  // See-through cab glass (front and side windows).
+  m.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (mesh.isMesh && !Array.isArray(mesh.material) && /^(Front Glass|Side Glass|Glass)$/.test(mesh.material.name)) mesh.material = EMD_GLASS;
+  });
+  // The headlight lenses: a warm white that shows as a lamp (the glow sprite in scene3d adds the bloom at night).
+  m.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (mesh.isMesh && !Array.isArray(mesh.material) && mesh.material.name === "Front Head Lights") mesh.material = HEAD_LENS;
+  });
+  const size = m.userData.size as THREE.Vector3;
+  const len = LOCOS[kind].len;
+  const k = len / size.z;
+  // The model is centred and 22.6 m long: shortened to the class length, its front cab at z = 0.
+  const g = new THREE.Group();
+  m.scale.z = k;
+  m.position.z = len / 2;
+  g.add(m);
+  // Its wheels turn with the distance run (12 wheelsets of 0.54 m radius).
+  m.traverse((o) => {
+    // The loader numbers repeated names (wheel, wheel_1...).
+    if (/^wheel/.test(o.name)) o.userData.r = 0.54;
+  });
+  // The livery band along the body sides (the model has none), and the class on a plate.
+  const band = mat(col.band, 0.45, 0.2);
+  const z0 = (11.28 - 8.6) * k;
+  const z1 = (11.28 + 8.6) * k;
+  for (const s of [-1, 1]) {
+    mesh(new THREE.BoxGeometry(0.02, kind === "wdm3a" ? 0.32 : 0.22, z1 - z0), band, g, s * 1.395, 2.38, (z0 + z1) / 2).castShadow = false;
+    const plate = cachedTexture(`wdg4g-plate|${kind}|${livery}`, 256, 64, (c) => {
+      c.fillStyle = "#f4f1e6";
+      c.fillRect(0, 0, 256, 64);
+      centreText(c, LOCOS[kind].cls, 128, 34, 30, "#111", 240);
+    });
+    const p = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 0.28), new THREE.MeshStandardMaterial({ map: plate, roughness: 0.5 }));
+    p.position.set(s * 1.4, 3.05, (z0 + z1) / 2);
+    p.rotation.y = s * (Math.PI / 2);
+    g.add(p);
+  }
+  // The exhaust stack on the roof behind the cab (the model has none): a casing with a black mouth and a lip, where
+  // the smoke comes out (scene3d updateSmoke).
+  const stackZ = 7.0;
+  mesh(new THREE.BoxGeometry(0.62, 0.34, 0.9), mat("#2b2e33", 0.7, 0.4), g, 0, 4.25, stackZ);
+  mesh(new THREE.BoxGeometry(0.7, 0.05, 0.98), mat("#1d1f22", 0.6, 0.5), g, 0, 4.43, stackZ);
+  mesh(new THREE.BoxGeometry(0.46, 0.02, 0.72), mat("#050505", 0.95), g, 0, 4.46, stackZ).castShadow = false;
+  // The crew in the leading cab, on the model's chairs (about 9.6 m from its middle, 1.76 m up).
+  for (const [x, shirt] of [
+    [-0.62, "#8fb3d9"],
+    [0.62, "#b9cfe6"],
+  ] as const) {
+    const c = seatedCrew(shirt);
+    c.position.set(x, 1.72, (11.28 - 9.55) * k);
+    g.add(c);
+  }
+  // The cab sits in the body's own shadow: its inside and the crew take none, so they show through the glass.
+  g.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh || Array.isArray(mesh.material)) return;
+    if (/^(Interior Cabin|Cabin Desk|Loco Chair)$/.test(mesh.material.name) || mesh.parent?.parent === g) mesh.receiveShadow = false;
+  });
+  // Kept whole and named "nose", so the cab view hides it (the cab set takes over).
+  g.name = "nose";
+  g.userData.keep = true;
+  return g;
+}
+
+/**
+ * A diesel from a converted model (scripts/convert-models.mjs): the WDM-3A from the ALCO road switcher (orange, a
+ * black stripe), the WDP-4D from the GE Evolution (in its livery). Painted, the windows see-through, the crew seated
+ * in the leading cab, the wheelsets (the ALCO's) turning, the livery band and a class plate along each side.
+ * Null until the model has loaded.
+ */
+function modelLoco(kind: "wdm3a" | "wdp4d", livery: string) {
+  const alco = kind === "wdm3a";
+  const m = model(alco ? "alco" : "gevo");
+  if (!m) return null;
+  const col = emdColors(alco ? "wdm3a" : livery);
+  for (const part of alco ? ["body", "doors"] : ["body", "cab"]) paint(m, part, col.main);
+  m.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh || Array.isArray(mesh.material)) return;
+    // The window panes see-through (the ALCO's "window", the dark glass of both).
+    if (mesh.material.name === "window" || (mesh.material as THREE.MeshStandardMaterial).color?.getHexString() === "1b2733") mesh.material = EMD_GLASS;
+    if (/^wheel/.test(o.name)) o.userData.r = 0.59;
+  });
+  const g = new THREE.Group();
+  g.add(m);
+  const len = LOCOS[kind].len;
+  // The band along each side (the ALCO's black stripe), and the class plate above it.
+  const band = mat(col.band, 0.45, 0.2);
+  const [bandY, bandH, halfW] = alco ? [2.05, 0.34, 1.53] : [2.55, 0.22, 1.58];
+  const plate = cachedTexture(`loco-plate|${kind}`, 256, 64, (c) => {
+    c.fillStyle = "#f4f1e6";
+    c.fillRect(0, 0, 256, 64);
+    centreText(c, LOCOS[kind].cls, 128, 34, 30, "#111", 240);
+  });
+  for (const s of [-1, 1]) {
+    mesh(new THREE.BoxGeometry(0.02, bandH, len - 1.6), band, g, s * halfW, bandY, len / 2).castShadow = false;
+    const p = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 0.28), new THREE.MeshStandardMaterial({ map: plate, roughness: 0.5 }));
+    p.position.set(s * (halfW + 0.01), bandY + bandH / 2 + 0.25, len / 2);
+    p.rotation.y = s * (Math.PI / 2);
+    g.add(p);
+  }
+  // The crew in the leading cab (the ALCO's behind the short hood, the Gevo's at the front), out of the body's shadow.
+  for (const [x, shirt] of [
+    [-0.6, "#8fb3d9"],
+    [0.6, "#b9cfe6"],
+  ] as const) {
+    const c = seatedCrew(shirt);
+    c.position.set(x, alco ? 1.95 : 2.2, alco ? 5.2 : 3.6);
+    c.traverse((o) => (o.receiveShadow = false));
+    g.add(c);
+  }
+  // Kept whole and named "nose", so the cab view hides it (the cab set takes over).
+  g.name = "nose";
+  g.userData.keep = true;
+  return g;
+}
+
+/** The headlight lenses on the diesel model. */
+const HEAD_LENS = new THREE.MeshStandardMaterial({ color: "#fff4d6", emissive: "#fff1c8", emissiveIntensity: 0.9, roughness: 0.2 });
+
+/** See-through windscreen glass of the EMD cabs. */
+const EMD_GLASS = new THREE.MeshStandardMaterial({ color: "#1b2733", roughness: 0.15, metalness: 0.4, transparent: true, opacity: 0.4, depthWrite: false });
+
+/** The EMD cab front as a mask: solid, with the two windscreen openings (1.15 x 0.85 m at +-0.72, 0.75 m below the roof). */
+function emdFrontHoles() {
+  return cachedTexture("emd-front-holes", 305, 270, (c) => {
+    c.fillStyle = "#fff";
+    c.fillRect(0, 0, 305, 270);
+    // Face 3.05 m wide and 2.7 m high: 100 px a metre.
+    for (const x of [-0.72, 0.72]) c.clearRect(Math.round((x + 1.525 - 0.575) * 100), Math.round((0.75 - 0.425) * 100), 115, 85);
+  });
 }
 
 /** A full-width EMD cab: windscreen of two big panes, side windows, a roof with the headlights over the screen. */
 function emdCab(parent: THREE.Object3D, z0: number, z1: number, facing: number, body: THREE.Material, deckY: number, livery: string, cls: string) {
   const w = 3.05;
   const h = 4.15;
-  const glass = mat("#1b2733", 0.15, 0.4);
-  mesh(new THREE.BoxGeometry(w, h - deckY, z1 - z0), body, parent, 0, (h + deckY) / 2, (z0 + z1) / 2);
+  const glass = EMD_GLASS;
+  // The cab front with the two windscreen openings cut out (the panes in front are see-through), the room behind.
+  const bm = body as THREE.MeshStandardMaterial;
+  const holed = new THREE.MeshStandardMaterial({ color: bm.color, roughness: bm.roughness, metalness: bm.metalness, map: emdFrontHoles(), alphaTest: 0.5 });
+  mesh(new THREE.BoxGeometry(w, h - deckY, z1 - z0), [body, body, body, body, facing > 0 ? holed : body, facing < 0 ? holed : body], parent, 0, (h + deckY) / 2, (z0 + z1) / 2);
   const front = facing < 0 ? z0 : z1;
+  const room = cabRoom(parent, { front: front - facing * 0.03, dir: facing < 0 ? -1 : 1, width: w - 0.2, floor: deckY + 0.02, top: h - 0.08, depth: z1 - z0 - 0.1, deskTop: h - 1.2, crewFloor: deckY + 0.62, manned: facing < 0 });
+  // The leading cab's room is hidden from the driver's seat (the cab view has its own interior).
+  if (facing < 0) {
+    room.name = "nose";
+    room.userData.keep = true;
+  }
   // Windscreen panes and the centre pillar, on the end face.
   for (const x of [-0.72, 0.72]) mesh(new THREE.BoxGeometry(1.15, 0.85, 0.04), glass, parent, x, h - 0.75, front + facing * 0.01);
   // Side windows and the cab door.
@@ -1077,7 +1262,7 @@ const T18_NOSE: [number, number][] = [
 ];
 
 /** One car of the set, front at z = 0. Driving cars carry the nose (and the cab). */
-function buildT18Car(livery: string, driving: boolean, label: string, panto: boolean) {
+function buildT18Car(livery: string, driving: boolean, label: string, panto: boolean, crew = true) {
   const g = new THREE.Group();
   const col = t18Colors(livery);
   const w = 3.24;
@@ -1125,16 +1310,57 @@ function buildT18Car(livery: string, driving: boolean, label: string, panto: boo
     }
     geo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
     geo.computeVertexNormals();
-    const nm = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.25, metalness: 0.35 }));
+    // The windscreen opening: the flat panel of the slope between profile points 4 and 5 is left out (the rounded
+    // corners stay), so the cab behind shows through the glass.
+    const [wa, wb] = [T18_NOSE[4], T18_NOSE[5]];
+    const open = (() => {
+      const flat = geo.index ? geo.toNonIndexed() : geo;
+      const p = flat.attributes.position;
+      const keep: number[] = [];
+      const a = new THREE.Vector3();
+      const b = new THREE.Vector3();
+      const c = new THREE.Vector3();
+      const n = new THREE.Vector3();
+      const dz = wb[0] - wa[0];
+      const dy = wb[1] - wa[1];
+      const L = Math.hypot(dz, dy);
+      for (let t = 0; t < p.count / 3; t++) {
+        a.fromBufferAttribute(p, t * 3);
+        b.fromBufferAttribute(p, t * 3 + 1);
+        c.fromBufferAttribute(p, t * 3 + 2);
+        n.crossVectors(b.clone().sub(a), c.clone().sub(a)).normalize();
+        const cz = (a.z + b.z + c.z) / 3;
+        const cy = (a.y + b.y + c.y) / 3;
+        // Distance of the centre from the slope line, and how far along it.
+        const off = Math.abs((cz - wa[0]) * dy - (cy - wa[1]) * dz) / L;
+        const along = ((cz - wa[0]) * dz + (cy - wa[1]) * dy) / (L * L);
+        // The rounded edges push the flat panels about 0.17 m out from the profile line; the panel faces the way the
+        // slope does (up and forward).
+        const facing = n.z * (-dy / L) + n.y * (dz / L);
+        if (!(off < 0.3 && along > 0.02 && along < 0.98 && facing > 0.9 && Math.abs(n.x) < 0.2)) keep.push(t);
+      }
+      const out = new THREE.BufferGeometry();
+      for (const [name, attr] of Object.entries(flat.attributes)) {
+        const src = attr as THREE.BufferAttribute;
+        const arr = new Float32Array(keep.length * 3 * src.itemSize);
+        let k = 0;
+        for (const t of keep) for (let v = 0; v < 3; v++) for (let i = 0; i < src.itemSize; i++) arr[k++] = src.array[(t * 3 + v) * src.itemSize + i];
+        out.setAttribute(name, new THREE.BufferAttribute(arr, src.itemSize));
+      }
+      return out;
+    })();
+    const nm = new THREE.Mesh(open, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.25, metalness: 0.35, side: THREE.DoubleSide }));
     nm.castShadow = true;
     nose.add(nm);
     // Windscreen on the slope, a colour band round the nose, the headlights and the coupler cover.
     const [za, ya] = T18_NOSE[4];
     const [zb, yb] = T18_NOSE[5];
     const slope = Math.atan2(zb - za, yb - ya);
-    const glass = mesh(new THREE.PlaneGeometry(2.2, Math.hypot(zb - za, yb - ya) - 0.1), new THREE.MeshStandardMaterial({ color: "#0d1620", roughness: 0.05, metalness: 0.6 }), nose, 0, (ya + yb) / 2 + 0.12, (za + zb) / 2 - 0.2);
+    // Tinted glass over the opening, a little wider than it, and the cab behind (the car's front wall is its back).
+    const glass = mesh(new THREE.PlaneGeometry(2.7, Math.hypot(zb - za, yb - ya) + 0.06), new THREE.MeshStandardMaterial({ color: "#0d1620", roughness: 0.05, metalness: 0.6, transparent: true, opacity: 0.38, depthWrite: false }), nose, 0, (ya + yb) / 2 + 0.12, (za + zb) / 2 - 0.2);
     glass.rotation.set(-slope, Math.PI, 0, "YXZ");
     glass.castShadow = false;
+    cabRoom(nose, { front: za + 0.08, dir: -1, width: 2.3, floor: 2.02, top: y1 - 0.06, depth: z0 - za - 0.1, deskTop: ya + 0.05, crewFloor: 1.98, manned: crew });
     const band = mat(col.band, 0.35, 0.3);
     for (const s of [-1, 1]) {
       const lamp = mesh(new THREE.BoxGeometry(0.45, 0.09, 0.06), LAMP(), nose, s * 0.72, 1.85, 0.62);
@@ -1152,7 +1378,8 @@ export function buildTrainset(livery: string) {
   for (let i = 0; i < 16; i++) {
     const driving = i === 0 || i === 15;
     const label = driving ? "DTC" : `C${i}`;
-    const car = buildT18Car(livery, driving, label, i === 2 || i === 13);
+    // Crew in the leading cab only; the far driving car's cab is empty.
+    const car = buildT18Car(livery, driving, label, i === 2 || i === 13, i === 0);
     if (i === 15) {
       car.rotation.y = Math.PI;
       car.position.z = 16 * 24;
@@ -1272,6 +1499,47 @@ function seatedCrew(shirt: string) {
 }
 
 /**
+ * A cab room for an engine built in code (WAP-5, WAP-4, WAG-7, WAG-12B, WDM-3A, the EMD diesels): walls, floor and
+ * ceiling facing inwards, the desk under the windows with its lamps, two seats, and in a leading cab the crew seated
+ * at the controls. front: z of the cab's front wall inside; dir -1: the cab faces -z, 1: +z. Merged into a few draws.
+ */
+function cabRoom(parent: THREE.Object3D, o: { front: number; dir: -1 | 1; width: number; floor: number; top: number; depth: number; deskTop: number; crewFloor: number; manned: boolean }) {
+  const g = new THREE.Group();
+  g.position.z = o.front;
+  if (o.dir > 0) g.rotation.y = Math.PI;
+  // Local +z runs into the cab, away from the windows.
+  const shell = new THREE.Mesh(new THREE.BoxGeometry(o.width, o.top - o.floor, o.depth), CAB_WALL);
+  shell.position.set(0, (o.top + o.floor) / 2, o.depth / 2);
+  g.add(shell);
+  mesh(new THREE.BoxGeometry(o.width - 0.2, o.deskTop - o.floor, 0.42), CAB_DESK, g, 0, (o.deskTop + o.floor) / 2, 0.27);
+  const panel = mesh(new THREE.BoxGeometry(o.width - 0.2, 0.06, 0.38), CAB_PANEL, g, 0, o.deskTop + 0.02, 0.3);
+  panel.rotation.x = 0.35;
+  CAB_LAMPS.forEach((lm, i) => {
+    for (const side of [-1, 1]) mesh(new THREE.BoxGeometry(0.06, 0.03, 0.05), lm, g, side * (0.3 + i * 0.11), o.deskTop + 0.06, 0.25);
+  });
+  const x = Math.min(0.62, o.width / 2 - 0.4);
+  for (const [cx, shirt] of [
+    [-x, "#8fb3d9"],
+    [x, "#b9cfe6"],
+  ] as const) {
+    if (o.manned) {
+      // The figure faces -z: in a cab turned round (dir 1) the group's turn faces it the right way too.
+      const p = seatedCrew(shirt);
+      p.position.set(cx, o.crewFloor, 0.85);
+      g.add(p);
+    } else {
+      mesh(new THREE.BoxGeometry(0.52, 0.1, 0.5), CAB_SEAT, g, cx, o.crewFloor + 0.5, 0.85);
+      mesh(new THREE.BoxGeometry(0.5, 0.62, 0.08), CAB_SEAT, g, cx, o.crewFloor + 0.86, 1.11);
+    }
+  }
+  parent.add(mergeStatic(g));
+  return g;
+}
+
+/** A material that draws nothing: the face of a body box behind see-through cab windows. */
+const NO_FACE = new THREE.MeshBasicMaterial({ visible: false });
+
+/**
  * The inside of a cab of the WAG-9 body, so the windscreens no longer show straight through: walls, floor and
  * ceiling facing inwards, the control desk under the windscreens with its lamps, and (in the leading cab) the loco
  * pilot seated at the controls on the left with the assistant on the right, looking ahead. dir -1: a cab facing -z with
@@ -1312,20 +1580,32 @@ export function cabInterior(m: THREE.Object3D, at: number, dir: -1 | 1, manned: 
   m.add(mergeStatic(g));
 }
 
-/** The WAP-7 / WAG-9 from its 3D model (3models/), in the rake's livery; null until the model has loaded. */
+/** A tail lamp switched off: dark red glass. */
+const UNLIT_TAIL = new THREE.MeshStandardMaterial({ name: "tail-lamp", color: "#3a0806", roughness: 0.25, metalness: 0.1 });
+
+/** The WAP-7 / WAG-9 (and the WAP-5, shortened) from the 3D model (3models/), in the rake's livery; null until it has loaded. */
 function modelElectric(livery0: string, kind: Electric) {
   const m = model("wag9");
   if (!m) return null;
-  swapPantographs(m, LOCOS[kind].len);
+  // The model is the WAG-9 body, 20.6 m: built at that length, then (the WAP-5) shortened to the class.
+  const full = LOCOS.wag9.len;
+  swapPantographs(m, full);
   const livery = kind === "wag9" && livery0 === "blue" ? "blue-wag" : livery0;
   const col = wap7Colors(livery);
   paint(m, "body", col.main);
   paint(m, "stripe", livery === "red" ? col.band : livery === "white" ? col.stripe : "#f2c200");
   // On the white livery the lettering (भारतीय रेल, the number) is black.
   if (livery === "white") paint(m, "lettering", "#151515");
+  // The model's red tail lamps glowed at both ends, so the leading cab showed red at night: unlit here (the
+  // train's tail lamp is on its last vehicle, see tailLamp).
+  m.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (mesh.isMesh && !Array.isArray(mesh.material) && mesh.material.name === "tail-lamp") mesh.material = UNLIT_TAIL;
+  });
   // Inside the cabs: the leading one crewed, the far one empty.
   cabInterior(m, 0, -1, true);
-  cabInterior(m, LOCOS[kind].len, 1, false);
+  cabInterior(m, full, 1, false);
+  if (LOCOS[kind].len !== full) m.scale.z = LOCOS[kind].len / full;
   // Kept whole and named like the built-in nose, so the cab view hides it (the cab interior takes over).
   m.name = "nose";
   m.userData.keep = true;
@@ -1401,13 +1681,127 @@ function yellowFront(m: THREE.Object3D) {
   });
 }
 
+/** See-through tinted window glass for the coach model (its own glass is solid dark). */
+const COACH_GLASS = new THREE.MeshStandardMaterial({ color: "#1b2733", roughness: 0.1, metalness: 0.4, transparent: true, opacity: 0.42, depthWrite: false });
+/**
+ * The inside of a coach: walls facing inwards, with the cabin lights on (as they are by day too). It is inside the
+ * coach's own shadow, so it takes no shadows and carries its own soft light.
+ */
+const COACH_INSIDE = new THREE.MeshStandardMaterial({ color: "#cfc6b0", roughness: 0.9, side: THREE.BackSide, emissive: "#5c5546" });
+/** The seats and passengers, merged into one vertex-coloured mesh per coach, lit softly by the cabin lights. */
+const PAX_MAT = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, emissive: "#3a3a3a" });
+const PAX_SHIRTS = ["#9cc3e6", "#f1f1f1", "#f7c9d0", "#cfe8d0", "#e9d8a6", "#b8c6db", "#ff9f43", "#5c6b7a", "#c1272d", "#2a9d8f", "#e63946", "#9b5de5", "#f4a261", "#00bbf9"];
+const PAX_SKINS = ["#f1c27d", "#e0ac69", "#c68642", "#a5694f", "#8d5524"];
+
+/** The coach model's window glass made see-through, door and side windows (merged into one draw for the train). */
+export function seeThroughGlass(m: THREE.Object3D) {
+  m.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh || Array.isArray(mesh.material)) return;
+    // The door glass is named; the side windows are unnamed parts in the same dark glass colour.
+    const mt = mesh.material as THREE.MeshStandardMaterial;
+    if (mt.name === "glass" || mt.color?.getHexString() === "1b2733") mesh.material = COACH_GLASS;
+  });
+}
+
+/** The LHB model's own interior (dark berths, 1.8-2.6 m up, in its "lambert1" part with the underframe), without the underframe. */
+const noInterior = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();
+
+/**
+ * Takes the model's dark interior out of a coach copy: behind the windows on one side it showed black, hiding the
+ * passengers (coachInside builds the inside instead). Its underframe, below 1.3 m, stays.
+ */
+function dropModelInterior(m: THREE.Object3D) {
+  m.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh || Array.isArray(mesh.material) || mesh.material.name !== "lambert1") return;
+    let geo = noInterior.get(mesh.geometry);
+    if (!geo) {
+      const src = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry;
+      const pos = src.getAttribute("position");
+      const keep: number[] = [];
+      for (let t = 0; t < pos.count; t += 3) if ((pos.getY(t) + pos.getY(t + 1) + pos.getY(t + 2)) / 3 < 1.3) keep.push(t, t + 1, t + 2);
+      geo = new THREE.BufferGeometry();
+      for (const [name, attr] of Object.entries(src.attributes)) {
+        const a = attr as THREE.BufferAttribute;
+        const out = new Float32Array(keep.length * a.itemSize);
+        keep.forEach((v, i) => {
+          for (let c = 0; c < a.itemSize; c++) out[i * a.itemSize + c] = a.getComponent(v, c);
+        });
+        geo.setAttribute(name, new THREE.BufferAttribute(out, a.itemSize));
+      }
+      noInterior.set(mesh.geometry, geo);
+    }
+    mesh.geometry = geo;
+  });
+}
+
+/**
+ * The inside of a coach, seen through its windows (1.76-2.51 m up): the walls, rows of seat backs, and passengers
+ * seated by the windows (a general coach fuller, sleeper and AC ones quieter; on the Mumbai local, standing in the
+ * aisle too). Plain colours throughout, so a whole train's interiors merge into a few draws; nothing casts shadows.
+ * seed: the coach's label, so each coach keeps its own passengers.
+ */
+export function coachInside(g: THREE.Object3D, len: number, id: CoachId | "emu", seed: string) {
+  let h = 2166136261;
+  for (let i = 0; i < seed.length; i++) h = Math.imul(h ^ seed.charCodeAt(i), 16777619);
+  const rnd = () => {
+    h = Math.imul(h ^ (h >>> 15), 2246822507);
+    h = Math.imul(h ^ (h >>> 13), 3266489909);
+    return ((h ^= h >>> 16) >>> 0) / 4294967296;
+  };
+  const shell = new THREE.Mesh(new THREE.BoxGeometry(2.72, 1.8, len - 1.4), COACH_INSIDE);
+  shell.position.set(0, 2.05, len / 2);
+  shell.userData.keep = true;
+  g.add(shell);
+  // Seats and people in their own group, merged on their own (not with the coach's outside) so they can skip shadows.
+  const inner = new THREE.Group();
+  const ac = id === "3a" || id === "2a" || id === "1a" || id === "cc";
+  const seatC = ac ? mat("#2f4a7a", 0.8) : id === "emu" ? mat("#8a8f96", 0.6, 0.3) : mat("#6b2a2a", 0.8);
+  const fill = id === "gs" || id === "emu" ? 0.85 : id === "pc" ? 0.15 : ac ? 0.5 : 0.6;
+  const parts: THREE.Mesh[] = [];
+  const person = (x: number, z: number, seated: boolean) => {
+    const top = mat(PAX_SHIRTS[Math.floor(rnd() * PAX_SHIRTS.length)], 0.8);
+    const skin = mat(PAX_SKINS[Math.floor(rnd() * PAX_SKINS.length)], 0.7);
+    const k = 0.92 + rnd() * 0.16;
+    const y = seated ? 1.62 : 1.78;
+    parts.push(mesh(new THREE.BoxGeometry(0.4 * k, (seated ? 0.5 : 0.62) * k, 0.24), top, inner, x, y + 0.25 * k, z));
+    parts.push(mesh(new THREE.SphereGeometry(0.11 * k, 8, 6), skin, inner, x, y + (seated ? 0.62 : 0.7) * k, z));
+    parts.push(mesh(new THREE.SphereGeometry(0.115 * k, 8, 4, 0, Math.PI * 2, 0, Math.PI / 2), mat(rnd() < 0.2 ? "#7a7a7a" : "#16110e", 0.9), inner, x, y + (seated ? 0.65 : 0.73) * k, z));
+  };
+  for (let z = 2.2; z < len - 2; z += id === "emu" ? 1.5 : 1.35) {
+    for (const s of [-1, 1]) {
+      parts.push(mesh(new THREE.BoxGeometry(0.95, 0.72, 0.1), seatC, inner, s * 0.82, 1.72, z + 0.32));
+      for (const x of [0.95, 0.5]) if (rnd() < fill) person(s * x, z, true);
+    }
+    // The local: people standing in the aisle and by the doors as well.
+    if (id === "emu") for (const x of [-0.15, 0.2]) if (rnd() < 0.7) person(x + (rnd() - 0.5) * 0.2, z + 0.7, false);
+  }
+  // One mesh of vertex colours for the whole interior, in the cabin light and out of the shadows.
+  mergeStatic(inner);
+  inner.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh) return;
+    m.material = PAX_MAT;
+    m.castShadow = false;
+    m.receiveShadow = false;
+  });
+  inner.userData.keep = true;
+  g.add(inner);
+}
+
 /** A coach from its 3D model: the LHB coach or the double-decker, painted, with its code plates and boards. */
 function modelCoach(id: CoachId, livery: CoachLivery, label: string, dest: string) {
-  const m = id === "dd" ? model("dd") : livery === "icf" || id === "eog" ? null : model("lhb");
+  // ICF coaches use the LHB model too, in the ICF blue with its cream line (the power car is still built in code).
+  const m = id === "dd" ? model("dd") : id === "eog" ? null : model("lhb");
   if (!m) return null;
   const size = m.userData.size as THREE.Vector3;
   if (id !== "dd") paint(m, "body", LIVERY_COLORS[livery].band);
   // Rajdhani: red doors too, and the gold line along the side.
+  if (livery === "icf" && id !== "dd") {
+    paint(m, "doors", LIVERY_COLORS.icf.band);
+    paint(m, "trim", LIVERY_COLORS.icf.line);
+  }
   if (livery === "rajdhani" && id !== "dd") {
     paint(m, "doors", LIVERY_COLORS.rajdhani.band);
     paint(m, "trim", LIVERY_COLORS.rajdhani.line);
@@ -1419,9 +1813,15 @@ function modelCoach(id: CoachId, livery: CoachLivery, label: string, dest: strin
   m.scale.z = (slot - 0.12) / size.z;
   m.position.z = 0.06;
   g.add(m);
+  // Windows you can see into, and the coach full of passengers (not the double-decker: two floors of windows).
+  if (id !== "dd") {
+    seeThroughGlass(m);
+    dropModelInterior(m);
+    coachInside(g, slot, id, label + dest);
+  }
   const code = codeTex(label, CLASS_NAME[id], livery);
   const board = destTex(dest);
-  const len = coachLen(id, "lhb");
+  const len = slot;
   for (const s of [-1, 1]) {
     for (const z of [2.8, len - 2.8]) sidePlate(g, code, 1.05, 0.35, s * (size.x / 2 + 0.02), 1.75, z, s);
     sidePlate(g, board, 1.6, 0.25, s * (size.x / 2 + 0.02), size.y - 0.75, len / 2, s);
@@ -1471,12 +1871,14 @@ export function buildRake(r: Rake, dest: string, pantoUp = true) {
   if (r.loco === "t18") return buildTrainset(r.locoLivery);
   const loco =
     r.loco === "wdm3a"
-      ? buildWdm3a(r.locoLivery)
-      : r.loco === "wdp4d" || r.loco === "wdg4"
-        ? buildEmd(r.locoLivery, r.loco === "wdp4d")
+      ? (modelLoco("wdm3a", r.locoLivery) ?? modelDiesel(r.locoLivery, "wdm3a") ?? buildWdm3a(r.locoLivery))
+      : r.loco === "wdp4d"
+        ? (modelLoco("wdp4d", r.locoLivery) ?? modelDiesel(r.locoLivery, "wdp4d") ?? buildEmd(r.locoLivery, true))
+        : r.loco === "wdg4"
+          ? (modelDiesel(r.locoLivery, "wdg4") ?? buildEmd(r.locoLivery, false))
         : r.loco === "wag12"
           ? buildWag12(r.locoLivery, pantoUp)
-          : r.loco === "wap7" || r.loco === "wag9"
+          : r.loco === "wap7" || r.loco === "wag9" || r.loco === "wap5"
             ? (modelElectric(r.locoLivery, r.loco) ?? buildWap7(r.locoLivery, pantoUp, r.loco))
             : buildWap7(r.locoLivery, pantoUp, r.loco as Electric);
   g.add(loco);
