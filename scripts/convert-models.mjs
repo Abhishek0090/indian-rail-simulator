@@ -117,11 +117,10 @@ const MODELS = [
     // Short hood forward, as the game's WDM-3A runs.
     flip: true,
     wheels: ["Empty_Mesh_1", "Empty_Mesh_2", "Empty_Mesh_3", "Empty_Mesh_4"],
-    // Light enough for phones: about 25,000 triangles, small parts down to 24, the bolts left out (too small to see).
-    budget: 22000,
-    partFloor: 24,
+    // Clean at every distance: about 85,000 triangles (cut harder, the hoods tore and spiked), the small parts kept
+    // whole, the bolts left out (too small to see). Stored small (quantized), it is about 2.5 MB.
+    budget: 45000,
     removeMaterials: ["bolts"],
-    quantize: true,
     materials: {
       Default: { name: "body", color: "#e2661f", rough: 0.45, metal: 0.25 },
       Doors: { name: "doors", color: "#e2661f", rough: 0.45, metal: 0.25 },
@@ -317,10 +316,11 @@ try {
       console.log(`${m.id}: FAILED ${v?.err ?? JSON.stringify(r).slice(0, 300)}`);
       continue;
     }
-    // quantize: positions and normals stored as small integers (scripts/model-tools/quantize.mjs), about half the size.
+    // Every untextured model is shrunk: positions and normals as small integers (scripts/model-tools/quantize.mjs),
+    // about half the size; the game restores them on loading.
     const raw = Buffer.from(v.glb, "base64");
     writeFileSync(join(tool, `raw-${m.id}.glb`), raw);
-    const buf = m.quantize ? quantizeGlb(raw) : raw;
+    const buf = m.textures ? raw : quantizeGlb(raw);
     writeFileSync(join(OUT, `${m.id}.glb`), buf);
     for (const line of v.log) console.log(`  ${line}`);
     console.log(`${m.id}: ${v.trisIn.toLocaleString()} -> ${v.trisOut.toLocaleString()} triangles, ${(buf.length / 1024).toFixed(0)} KB, ${v.dims.length} x ${v.dims.width} x ${v.dims.height} m, ${((Date.now() - t0) / 1000).toFixed(0)} s`);

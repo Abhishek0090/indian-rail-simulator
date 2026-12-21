@@ -31,6 +31,7 @@ export const localDef: GameDef<LocalGame> = {
     [["U"], "pantograph up / down (diesel: engine start)"],
     [["B"], "VCB, the main circuit breaker"],
     [["N"], "sand the rails (wheel slip)"],
+    [["X"], "reverser: forward / reverse (stopped, power off; 15 km/h back)"],
     [["Q", "E", "Mouse drag"], "look around 360°"],
     [["P", "Esc"], "pause"],
   ],
@@ -54,6 +55,7 @@ export const localDef: GameDef<LocalGame> = {
     { id: "head", label: "HEAD", title: "Headlight on/off", keys: ["KeyL"], group: "right" },
     { id: "flasher", label: "FLASHER", title: "Hazard flasher on/off", keys: ["KeyF"], blink: true, group: "right" },
     { id: "wiper", label: "WIPER", title: "Windscreen wipers on/off", keys: ["KeyR"], group: "right" },
+    { id: "reverse", label: "REVERSE", title: "Reverser: forward or reverse (at a stand, power off)", keys: ["KeyX"], group: "right" },
   ],
   // The master controller: traction notches above the neutral gate, brake steps and emergency below it.
   lever: {

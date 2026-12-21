@@ -37,7 +37,7 @@ interface Paint {
 
 /** Livery colours for the drawings, by engine and livery id. */
 function locoPaint(id: LocoId, livery: string): Paint {
-  if (id === "t18") return livery === "saffron" ? { body: "#f28c28", band: "#3d434c", roof: "#5a6069" } : { body: "#f1f3f6", band: "#1f4fa8", roof: "#9aa3ad" };
+  if (id === "t18") return livery === "saffron" ? { body: "#f2741c", band: "#15171a", roof: "#5a6069" } : { body: "#fbfbfc", band: "#1f4fa8", roof: "#9aa3ad" };
   switch (livery) {
     case "blue":
       return { body: "#1d4f9b", band: "#f1efe8", roof: "#8f979f" };

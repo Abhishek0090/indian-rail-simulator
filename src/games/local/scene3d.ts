@@ -30,7 +30,7 @@ import {
 import { loadModels, model, modelsSettled, modelsVersion, paint } from "./models";
 import { graphicsLevel, graphicsPref, menuCamera } from "./progress";
 import { rangeAt, type Theme } from "./routes";
-import { buildFreight, buildRake, coachInside, coupling, emuCabModel, mergeStatic, pantograph, seeThroughGlass, TAIL_GLOW, TAIL_LENS } from "./stock3d";
+import { buildEmuSet, buildFreight, buildRake, mergeStatic, TAIL_GLOW, TAIL_LENS } from "./stock3d";
 import { mainSpan, otherAt, type TrafficTrain } from "./traffic";
 import { coachLen, LOCOS, PRESETS } from "./trains";
 
@@ -468,94 +468,6 @@ function stationBoardTex(st: Station) {
 
 type CarKind = "general" | "ladies" | "first" | "motor";
 
-/** One side of a coach in the Central line livery: white body, magenta stripes, magenta doors, three open doorways. */
-function coachSideTex(kind: CarKind) {
-  return cachedTexture(`emu-side2|${kind}`, 1024, 176, (c) => {
-    const PINK = "#c2368f";
-    const body = c.createLinearGradient(0, 0, 0, 176);
-    body.addColorStop(0, "#fbfbfc");
-    body.addColorStop(0.7, "#eceef0");
-    body.addColorStop(1, "#d6d9dc");
-    c.fillStyle = body;
-    c.fillRect(0, 0, 1024, 176);
-    // Magenta stripes: a band under the roof, a broad one under the windows, a thin one above the skirt.
-    c.fillStyle = PINK;
-    c.fillRect(0, 14, 1024, 7);
-    c.fillRect(0, 100, 1024, 20);
-    c.fillStyle = "#e08cc0";
-    c.fillRect(0, 124, 1024, 5);
-    c.fillStyle = "#8e9399";
-    c.fillRect(0, 160, 1024, 16);
-    c.strokeStyle = "rgba(0,0,0,0.07)";
-    for (let x = 0; x < 1024; x += 64) {
-      c.beginPath();
-      c.moveTo(x, 22);
-      c.lineTo(x, 158);
-      c.stroke();
-    }
-    const doors = [0.17, 0.5, 0.83].map((u) => u * 1024);
-    for (let x = 22; x < 1000; x += 64) {
-      if (doors.some((d) => Math.abs(d - (x + 20)) < 72)) continue;
-      // Tall windows with rounded corners and grey frames.
-      c.fillStyle = "#9aa0a8";
-      c.beginPath();
-      c.roundRect(x - 3, 30, 46, 66, 8);
-      c.fill();
-      const glass = c.createLinearGradient(0, 33, 0, 93);
-      glass.addColorStop(0, "#c9d6e2");
-      glass.addColorStop(0.35, "#6f8193");
-      glass.addColorStop(1, "#2c3846");
-      c.fillStyle = glass;
-      c.beginPath();
-      c.roundRect(x, 33, 40, 60, 6);
-      c.fill();
-      c.strokeStyle = "rgba(230,235,240,0.7)";
-      c.lineWidth = 2;
-      for (let y = 46; y < 92; y += 11) {
-        c.beginPath();
-        c.moveTo(x + 2, y);
-        c.lineTo(x + 38, y);
-        c.stroke();
-      }
-    }
-    for (const d of doors) {
-      // Magenta door leaves pushed open, the dark doorway, a grab pole in the middle.
-      c.fillStyle = PINK;
-      c.fillRect(d - 46, 22, 92, 138);
-      c.fillStyle = "#0e1217";
-      c.fillRect(d - 34, 26, 68, 134);
-      c.fillStyle = "#2a3038";
-      c.fillRect(d - 34, 146, 68, 14);
-      c.fillStyle = "#d9dee3";
-      c.fillRect(d - 2, 30, 4, 116);
-      c.fillStyle = "#e9a7d0";
-      for (const s of [-1, 1]) c.fillRect(d + s * 40 - 3, 40, 6, 40);
-    }
-    if (kind === "first") {
-      for (let x = 0; x < 1024; x += 28) {
-        c.fillStyle = (x / 28) % 2 ? "#c1272d" : "#f2b705";
-        c.beginPath();
-        c.moveTo(x, 130);
-        c.lineTo(x + 14, 130);
-        c.lineTo(x + 6, 142);
-        c.lineTo(x - 8, 142);
-        c.fill();
-      }
-    }
-    const label = kind === "ladies" ? "LADIES • महिला" : kind === "first" ? "FIRST CLASS • प्रथम श्रेणी" : kind === "motor" ? "MOTOR COACH" : "GENERAL • सामान्य";
-    c.font = "900 14px system-ui, sans-serif";
-    c.textBaseline = "middle";
-    for (const x of [290, 640]) {
-      if (kind === "ladies") {
-        c.fillStyle = "#2a9d3a";
-        c.fillRect(x - 6, 102, c.measureText(label).width + 12, 16);
-      }
-      c.fillStyle = "#ffffff";
-      c.fillText(label, x, 110);
-    }
-  });
-}
-
 /** The cab front: yellow nose, black band with the two windscreens, LED destination, twin headlights, grey skirt. */
 /** A Mumbai local's destination board: the station in orange on black, F for a fast local, S for a slow one. */
 function emuBoardTex(dest: string, fast: boolean) {
@@ -567,76 +479,6 @@ function emuBoardTex(dest: string, fast: boolean) {
     c.textBaseline = "middle";
     c.fillStyle = "#ff8c1a";
     c.fillText(`${dest}  ${fast ? "F" : "S"}`, 180, 42, 330);
-  });
-}
-
-function cabFrontTex(dest: string, fast: boolean) {
-  return cachedTexture(`emu-front2|${dest}|${fast}`, 512, 464, (c) => {
-    const yellow = c.createLinearGradient(0, 0, 0, 464);
-    yellow.addColorStop(0, "#ffe23a");
-    yellow.addColorStop(1, "#f2c500");
-    c.fillStyle = yellow;
-    c.fillRect(0, 0, 512, 464);
-    // Destination board in the black strip above the windscreens.
-    c.fillStyle = "#111";
-    c.beginPath();
-    c.roundRect(40, 22, 432, 44, 10);
-    c.fill();
-    c.font = "900 30px ui-monospace, Consolas, monospace";
-    c.textAlign = "center";
-    c.textBaseline = "middle";
-    c.fillStyle = "#ff8c1a";
-    c.fillText(`${dest}  ${fast ? "F" : "S"}`, 256, 45, 400);
-    // Windscreens.
-    for (const x of [34, 268]) {
-      c.fillStyle = "#111";
-      c.beginPath();
-      c.roundRect(x - 6, 80, 222, 160, 18);
-      c.fill();
-      const g = c.createLinearGradient(x, 86, x + 210, 234);
-      g.addColorStop(0, "#4f6377");
-      g.addColorStop(0.45, "#151d26");
-      g.addColorStop(1, "#24313f");
-      c.fillStyle = g;
-      c.beginPath();
-      c.roundRect(x, 86, 210, 148, 14);
-      c.fill();
-      c.strokeStyle = "rgba(255,255,255,0.16)";
-      c.lineWidth = 7;
-      c.beginPath();
-      c.moveTo(x + 30, 220);
-      c.lineTo(x + 110, 100);
-      c.stroke();
-    }
-    // Black lamp band with twin headlights each side and red markers in the middle.
-    c.fillStyle = "#151515";
-    c.beginPath();
-    c.roundRect(20, 262, 472, 62, 30);
-    c.fill();
-    for (const x of [62, 104, 408, 450]) {
-      c.fillStyle = "#cfd3d6";
-      c.beginPath();
-      c.arc(x, 293, 19, 0, Math.PI * 2);
-      c.fill();
-      c.fillStyle = "#fffbe6";
-      c.beginPath();
-      c.arc(x, 293, 13, 0, Math.PI * 2);
-      c.fill();
-    }
-    c.fillStyle = "#ff2a2a";
-    for (const x of [226, 286]) {
-      c.beginPath();
-      c.arc(x, 284, 6, 0, Math.PI * 2);
-      c.arc(x, 304, 6, 0, Math.PI * 2);
-      c.fill();
-    }
-    // White band and the grey skirt.
-    c.fillStyle = "#f4f4f4";
-    c.fillRect(0, 340, 512, 26);
-    c.fillStyle = "#8d949b";
-    c.fillRect(0, 366, 512, 98);
-    c.fillStyle = "#6b7178";
-    for (let x = 140; x < 380; x += 14) c.fillRect(x, 384, 7, 60);
   });
 }
 
@@ -932,201 +774,12 @@ function haze(c: CanvasRenderingContext2D, H: number, color: string) {
 /** 12-car rake composition, from the leading cab. */
 const RAKE: CarKind[] = ["motor", "ladies", "general", "general", "first", "motor", "general", "first", "ladies", "general", "motor", "general"];
 
-/** A Central line EMU: CARS coaches, front of the train at local z = 0, coaches trailing towards +z. */
 /**
- * The Mumbai local from the coach model (3models/, the same as the LHB coaches): each car scaled to the EMU's
- * 20 m and widened to its body, painted off-white with the suburban purple band, three open doorways a side,
- * pantographs on the motor cars, and the driving cabs at both ends. The front car is the "nose", hidden from the
- * driver's seat where the cab interior takes over.
+ * The Mumbai local, built in code (buildEmuSet in stock3d.ts): CARS cars from the leading cab, front at local z = 0,
+ * the destination and S/F (slow/fast) on the boards at both ends.
  */
-function buildModelEmu(dest: string, fast: boolean) {
-  const g = new THREE.Group();
-  const purple = mat("#6e2a6a", 0.45, 0.2);
-  const maroon = mat("#5a1f2a", 0.5, 0.2);
-  const doorway = mat("#16181c", 0.9, 0);
-  const rail = mat("#c9cdd1", 0.3, 0.8);
-  const ladies = mat("#2f8f4e", 0.5, 0.1);
-  let width = BODY_W;
-  let height = BODY_Y0 + BODY_H;
-  for (let i = 0; i < CARS; i++) {
-    // The driving cars at both ends are the WAG-9's body in the local's colours (the rear one turned round).
-    if (i === 0 || i === CARS - 1) {
-      const cab = emuCabModel(CAR_LEN);
-      if (!cab) return null;
-      const car = new THREE.Group();
-      car.position.z = i * CAR_LEN;
-      if (i > 0) coupling(g, i * CAR_LEN, true);
-      if (i === 0) {
-        cab.position.z = 0.06;
-        car.name = "nose";
-        car.userData.keep = true;
-      } else {
-        cab.rotation.y = Math.PI;
-        cab.position.z = CAR_LEN - 0.06;
-      }
-      car.add(cab);
-      // The yellow front on the sloping part of the nose (1.8 m to 3.33 m up, leaning back 0.5 m); the rear
-      // car's is turned round with it.
-      const end = new THREE.Group();
-      if (i > 0) {
-        end.rotation.y = Math.PI;
-        end.position.z = CAR_LEN;
-      }
-      // A flat panel laid on the nose between two heights (y, z on its slope), a little proud of it.
-      const slab = (y0: number, z0: number, y1: number, z1: number, w: number, m: THREE.Material) => {
-        const lean = Math.atan2(z1 - z0, y1 - y0);
-        const tilt = new THREE.Group();
-        tilt.position.set(0, (y0 + y1) / 2 + Math.sin(lean) * 0.03, (z0 + z1) / 2 - Math.cos(lean) * 0.03);
-        tilt.rotation.x = lean;
-        const face = new THREE.Mesh(new THREE.PlaneGeometry(w, Math.hypot(y1 - y0, z1 - z0)), m);
-        face.rotation.y = Math.PI;
-        tilt.add(face);
-        end.add(tilt);
-      };
-      // The destination board, under the windscreens (the yellow is the model's own front, see emuCabModel).
-      slab(2.12, 0.94, 2.4, 1.01, 1.25, new THREE.MeshStandardMaterial({ map: emuBoardTex(dest, fast), roughness: 0.5 }));
-      car.add(end);
-      g.add(car);
-      continue;
-    }
-    const m = model("lhb");
-    if (!m) return null;
-    const size = m.userData.size as THREE.Vector3;
-    // Each car fills its length; the bellows join it to the next (a 0.5 m gap left the cars looking unattached).
-    const sz = (CAR_LEN - 0.12) / size.z;
-    const sx = BODY_W / size.x;
-    width = size.x * sx;
-    height = size.y;
-    paint(m, "body", "#ebe8e1");
-    paint(m, "roof", "#a9adb2");
-    paint(m, "doors", "#ebe8e1");
-    paint(m, "trim", "#6e2a6a");
-    m.scale.set(sx, 1, sz);
-    m.position.z = 0.06;
-    const car = new THREE.Group();
-    car.position.z = i * CAR_LEN;
-    if (i > 0) coupling(g, i * CAR_LEN, true);
-    car.add(m);
-    // Windows you can see into, and the car packed: seated, and standing in the aisle.
-    seeThroughGlass(m);
-    coachInside(car, CAR_LEN, "emu", `emu${i}`);
-    const kind = RAKE[i];
-    // The suburban livery: a purple band under the windows and a maroon line along the skirt.
-    for (const side of [-1, 1]) {
-      const x = side * (width / 2 + 0.012);
-      mesh(new THREE.BoxGeometry(0.02, 0.28, CAR_LEN - 0.9), kind === "ladies" ? ladies : purple, car, x, 1.55, CAR_LEN / 2);
-      mesh(new THREE.BoxGeometry(0.02, 0.12, CAR_LEN - 0.9), maroon, car, x, 1.2, CAR_LEN / 2);
-      // Three open doorways a side, as on every Mumbai local, with the grab pole in the middle.
-      for (const u of [0.17, 0.5, 0.83]) {
-        const z = 0.3 + (CAR_LEN - 0.6) * (1 - u);
-        mesh(new THREE.BoxGeometry(0.03, 2.05, 1.3), doorway, car, side * (width / 2 + 0.018), BODY_Y0 + 1.1, z);
-        mesh(new THREE.BoxGeometry(0.05, 1.9, 0.05), rail, car, side * (width / 2 + 0.05), BODY_Y0 + 1.1, z);
-      }
-    }
-    // Motor coaches carry the pantograph (animated, as on the locomotives).
-    if (kind === "motor") pantograph(car, 5, height + 0.05, true);
-    if (i === 0) {
-      car.name = "nose";
-      car.userData.keep = true;
-    }
-    g.add(car);
-  }
-  // Headlights at the WAG-9 body's lamps: the roof pair and the pair low on the nose.
-  for (const [x, y, z] of [
-    [-0.26, 4.32, 1.85],
-    [0.26, 4.32, 1.85],
-    [-0.72, 1.9, 0.3],
-    [0.72, 1.9, 0.3],
-  ]) {
-    const hg = glow(0xfff2c0, 1.4);
-    hg.position.set(x, y, z);
-    // Lit only in the dark with HEAD on, like the engines' (see the scene's headlight update).
-    hg.userData.headGlow = true;
-    g.add(hg);
-  }
-  return mergeStatic(g);
-}
-
 function buildTrain(dest: string, fast: boolean) {
-  // With the coach model loaded, the local is built from it; until then (or without it) from shapes.
-  const fromModel = buildModelEmu(dest, fast);
-  if (fromModel) return fromModel;
-  const g = new THREE.Group();
-  const roofMat = mat("#a9adb2", 0.5, 0.5);
-  const under = mat("#25272c", 0.8, 0.3);
-  const endMat = mat("#c9cdd1", 0.6, 0.2);
-  const front = new THREE.MeshStandardMaterial({ map: cabFrontTex(dest, fast), roughness: 0.35, metalness: 0.2 });
-  const bodyGeo = new THREE.BoxGeometry(BODY_W, BODY_H, CAR_LEN - 0.6);
-  const roofGeo = new THREE.CylinderGeometry(BODY_W / 2, BODY_W / 2, CAR_LEN - 0.6, 18);
-  const bogieGeo = new THREE.BoxGeometry(2.5, 0.55, 2.9);
-  const axleGeo = new THREE.CylinderGeometry(0.46, 0.46, 1.9, 14);
-  axleGeo.rotateZ(Math.PI / 2);
-  const boxGeo = new THREE.BoxGeometry(2.6, 0.7, 8);
-  const ventGeo = new THREE.BoxGeometry(0.9, 0.22, 1.4);
-  const steel = mat("#5a5f66", 0.4, 0.8);
-  const sides = new Map<CarKind, THREE.Material>();
-  for (let i = 0; i < CARS; i++) {
-    const cz = i * CAR_LEN + CAR_LEN / 2;
-    const kind = RAKE[i];
-    let side = sides.get(kind);
-    if (!side) {
-      side = new THREE.MeshStandardMaterial({ map: coachSideTex(kind), roughness: 0.4, metalness: 0.25 });
-      sides.set(kind, side);
-    }
-    // Faces: +x, -x, +y, -y, +z (rear), -z (front).
-    mesh(bodyGeo, [side, side, roofMat, under, i === CARS - 1 ? front : endMat, i === 0 ? front : endMat], g, 0, BODY_Y0 + BODY_H / 2, cz);
-    const roof = mesh(roofGeo, roofMat, g, 0, BODY_Y0 + BODY_H, cz);
-    roof.rotation.x = Math.PI / 2;
-    roof.scale.z = 0.2;
-    for (const dz of [-6.6, 6.6]) {
-      mesh(bogieGeo, under, g, 0, 0.62, cz + dz);
-      for (const a of [-1.05, 1.05]) mesh(axleGeo, under, g, 0, 0.46, cz + dz + a);
-    }
-    mesh(boxGeo, under, g, 0, 0.75, cz);
-    for (const dz of [-3, 3]) mesh(ventGeo, roofMat, g, 0, BODY_Y0 + BODY_H + 0.35, cz + dz);
-    if (kind === "motor") {
-      // Pantograph up against the overhead wire.
-      const panto = new THREE.Group();
-      mesh(new THREE.BoxGeometry(1.6, 0.18, 1.4), steel, panto, 0, 0.1, 0);
-      const armA = mesh(new THREE.BoxGeometry(0.06, 0.06, 1.3), steel, panto, 0, 0.55, -0.3);
-      armA.rotation.x = -0.75;
-      const armB = mesh(new THREE.BoxGeometry(0.06, 0.06, 1.1), steel, panto, 0, 0.95, 0.05);
-      armB.rotation.x = 0.85;
-      const top = BODY_Y0 + BODY_H + 0.25;
-      mesh(new THREE.BoxGeometry(1.7, 0.06, 0.12), steel, panto, 0, WIRE_Y - top - 0.04, 0.25);
-      panto.position.set(0, top, cz - 5);
-      g.add(panto);
-    }
-  }
-  // Nose details at both cabs: yellow roof cap, grey skirt, buffers and the coupler.
-  const yellow = mat("#f7d117", 0.45, 0.2);
-  const grey = mat("#7d848b", 0.6, 0.4);
-  for (const [z0, dir] of [
-    [0.3, -1],
-    [CARS * CAR_LEN - 0.3, 1],
-  ] as const) {
-    const cap = mesh(new THREE.CylinderGeometry(BODY_W / 2 + 0.02, BODY_W / 2 + 0.02, 2.4, 18), yellow, g, 0, BODY_Y0 + BODY_H, z0 - dir * 1.2);
-    cap.rotation.x = Math.PI / 2;
-    cap.scale.z = 0.21;
-    mesh(new THREE.BoxGeometry(BODY_W - 0.2, 0.75, 0.5), grey, g, 0, BODY_Y0 - 0.15, z0 + dir * 0.05);
-    for (const x of [-1.2, 1.2]) {
-      const b = mesh(new THREE.CylinderGeometry(0.2, 0.24, 0.5, 14), grey, g, x, BODY_Y0 - 0.1, z0 + dir * 0.45);
-      b.rotation.x = Math.PI / 2;
-      mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.06, 16), mat("#d9dcdf", 0.4, 0.6), g, x, BODY_Y0 - 0.1, z0 + dir * 0.72).rotation.x = Math.PI / 2;
-    }
-    mesh(new THREE.BoxGeometry(0.35, 0.3, 0.7), mat("#33373c", 0.5, 0.6), g, 0, BODY_Y0 - 0.2, z0 + dir * 0.45);
-  }
-  // Twin headlights each side, in the black lamp band.
-  const lampY = BODY_Y0 + BODY_H * (1 - 293 / 464);
-  for (const x of [-1.38, -1.06, 1.06, 1.38]) {
-    mesh(new THREE.CircleGeometry(0.13, 16), new THREE.MeshBasicMaterial({ color: 0xfff6d0 }), g, x, lampY, 0.28).rotation.y = Math.PI;
-  }
-  for (const x of [-1.22, 1.22]) {
-    const hg = glow(0xfff2c0, 1.8);
-    hg.position.set(x, lampY, 0.05);
-    g.add(hg);
-  }
-  return mergeStatic(g);
+  return buildEmuSet(RAKE, CAR_LEN, emuBoardTex(dest, fast));
 }
 
 /** The motorman's cab around the camera: desk with gauges, master controller, windscreen pillars. */
@@ -2904,15 +2557,15 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
     const x = trainShift.value[0];
     if (diesel) {
       const cranking = g.crankingNow;
-      if (wasCranking && !cranking && ls.powered) for (let i = 0; i < 6; i++) puff(x, stack.y + i * 0.15, stack.z, 0.95 + i * 0.15, 0.07, 0.9, 1.6 + i * 0.25, 2.8);
+      if (wasCranking && !cranking && ls.powered) for (let i = 0; i < 6; i++) puff(x, stack.y + i * 0.15, stack.z, 0.6 + i * 0.1, 0.07, 0.9, 1.6 + i * 0.25, 2.4);
       wasCranking = cranking;
       smokeNext -= dt;
       if (smokeNext <= 0 && (ls.powered || cranking)) {
         const load = cranking ? 0.6 : ls.load;
-        // Dense, dark exhaust that shows from every view: a puff every 0.06-0.16 s, dark grey at idle, black under
-        // power, lasting 2.6-4.4 s.
+        // Dense, dark exhaust: a puff every 0.06-0.16 s, dark grey at idle, black under power, lasting 2.2-3.4 s and
+        // spreading to about 3.5 m (the stack's plume, not a cloud over the whole train).
         smokeNext = 0.16 - 0.1 * load;
-        puff(x, stack.y, stack.z, 0.75 + load * 0.8, 0.16 - load * 0.12, 0.75 + load * 0.22, 1.4 + load * 2.2, 2.6 + load * 1.8);
+        puff(x, stack.y, stack.z, 0.5 + load * 0.4, 0.16 - load * 0.12, 0.78 + load * 0.2, 1.4 + load * 2.0, 2.2 + load * 1.2);
       }
     }
     for (const sp of puffs) {
@@ -2927,8 +2580,8 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
       // Rising and slowing, left behind by the train, spreading as it thins.
       sp.position.y += u.vy * dt;
       u.vy *= Math.max(0, 1 - dt * 0.8);
-      sp.position.z += g.v * dt + dt * 0.3;
-      sp.scale.setScalar(u.s0 + u.life * 1.6);
+      sp.position.z += (g.reverse ? -g.v : g.v) * dt + dt * 0.3;
+      sp.scale.setScalar(u.s0 + u.life * 0.75);
       const m = sp.material as THREE.SpriteMaterial;
       m.opacity = u.a * (1 - t * t) * Math.min(1, u.life * 6);
       m.color.setScalar(u.grey * (dark ? 0.35 : 1));
@@ -2952,12 +2605,12 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
   scene.add(locoCabs.wap7.cab, locoCabs.wdm3a.cab, locoCabs.t18.cab);
   /** Which cab a train has: the WAG-9 shares the WAP-7's. */
   // The diesels share the WDM-3A cab, the electrics the WAP-7 cab.
-  const eyeOf = (g: LocalGame) => (g.rake.loco === "wdg4" ? EYE.emd : g.rake.loco === "wdp4d" ? EYE.gevo : EYE[cabOf(g)]);
+  const eyeOf = (g: LocalGame) => (g.rake.loco === "wdg4" ? EYE.emd : g.rake.loco === "wdp4d" ? EYE.gevo : g.rake.loco === "wag12" ? EYE.wag12 : g.rake.loco === "wap4" || g.rake.loco === "wag7" ? EYE.boxcab : EYE[cabOf(g)]);
   const cabOf = (g: LocalGame): CabKind => (g.rake.loco === "t18" ? "t18" : LOCOS[g.rake.loco].kind === "diesel" ? "wdm3a" : "wap7");
   /** Driver's eye, and the headlights, per cab. */
   // lampY/lampZ: the headlight (on the WAP-7 it sits above the raked windscreen, about a metre back from the buffers);
   // lowX/lowY/lowZ: the two lower lamps on the nose (lowX 0: none).
-  const EYE: Record<CabKind | "emd" | "gevo", { y: number; z: number; lampY: number; lampZ: number; lowX: number; lowY: number; lowZ: number }> = {
+  const EYE: Record<CabKind | "emd" | "gevo" | "wag12" | "boxcab", { y: number; z: number; lampY: number; lampZ: number; lowX: number; lowY: number; lowZ: number }> = {
     wap7: { y: 3.35, z: 2.25, lampY: 4.32, lampZ: 1.85, lowX: 0.72, lowY: 1.9, lowZ: 0.3 },
     // The WDM-3A (the ALCO model): the cab behind the short hood, the headlight on top of the short hood.
     wdm3a: { y: 3.55, z: 5.4, lampY: 4.1, lampZ: 1.4, lowX: 0, lowY: 0, lowZ: 0 },
@@ -2966,7 +2619,11 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
     emd: { y: 3.35, z: 1.5, lampY: 2.72, lampZ: 0.3, lowX: 0, lowY: 0, lowZ: 0 },
     // The WDP-4D (the GE Evolution model): its cab at the front, set back behind the short nose.
     gevo: { y: 3.6, z: 3.2, lampY: 2.9, lampZ: 0.35, lowX: 0, lowY: 0, lowZ: 0 },
-    t18: { y: 3.2, z: 4.75, lampY: 1.85, lampZ: 0.35, lowX: 0, lowY: 0, lowZ: 0 },
+    // The WAG-12B (built in code): the cab behind its raked front, a lamp pair high on the cab and one low on the nose.
+    wag12: { y: 3.45, z: 1.75, lampY: 3.72, lampZ: 0.9, lowX: 0.95, lowY: 1.92, lowZ: -0.2 },
+    // The WAP-4 and WAG-7 (built in code): the cab right behind the flat face, the twin lamp pod on the roof edge.
+    boxcab: { y: 3.3, z: 1.0, lampY: 3.92, lampZ: -0.22, lowX: 1.15, lowY: 1.82, lowZ: -0.12 },
+    t18: { y: 3.2, z: 4.75, lampY: 1.3, lampZ: -0.1, lowX: 0, lowY: 0, lowZ: 0 },
   };
   const { cab } = emuCab;
   scene.add(cab);
@@ -3476,10 +3133,14 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
   let frameNo = 0;
   let statsT = 0;
   let resCheck = performance.now() + 8000;
+  // Each level has a pixel budget: High 3.8 million (a phone's 3x screen in full), Medium 2.4 million (2x on a
+  // phone), Low 1.3 million (1.5x on a phone). On a big monitor the budget keeps the level's own ratio; on a small
+  // dense screen it keeps the picture sharp (at 1.25x a 3x phone screen looked soft beside the HUD).
   const topRatio = () => {
-    if (quality !== 3) return Math.min(devicePixels, q.ratio);
-    const budget = Math.sqrt(3.8e6 / Math.max(1, view.w * view.h));
-    return Math.min(devicePixels, Math.max(q.ratio, budget));
+    const area = Math.max(1, view.w * view.h);
+    if (quality === 3) return Math.min(devicePixels, Math.max(q.ratio, Math.sqrt(3.8e6 / area)));
+    const [cap, budget] = quality === 2 ? [2, 2.4e6] : [1.5, 1.3e6];
+    return Math.min(devicePixels, Math.max(q.ratio, Math.min(cap, Math.sqrt(budget / area))));
   };
   // Phones keep 2x for sharp text and edges, unless even the lightest level (lite 3) is too slow: then 1.25x.
   const floorRatio = (top: number) => Math.min(top, devicePixels >= 2 ? (lite >= 3 ? 1.25 : 2) : 1);
@@ -4133,7 +3794,7 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
         s.material.opacity = 1;
         const side = i % 2 ? 1 : -1;
         if (lower) s.position.set(noseX + side * lamps.lowX, lamps.lowY, lamps.lowZ);
-        else s.position.set(noseX + side * (cabOf(g) === "t18" ? 0.72 : 0.26), lampY, lampZ);
+        else s.position.set(noseX + side * (cabOf(g) === "t18" ? 0.36 : 0.26), lampY, lampZ);
       });
       // The local's lamps are part of the train: the same rule, found once per train built.
       if (g.emu) {
@@ -4273,10 +3934,12 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
       cab.visible = mode === "cab" && g.emu;
       for (const k of ["wap7", "wdm3a", "t18"] as const) locoCabs[k].cab.visible = mode === "cab" && !g.emu && cabOf(g) === k;
       // The EMD diesels use the WDM-3A cab set, moved to their own cab right at the front.
-      // The diesel cab set, moved to where each diesel's driver sits.
+      // Each cab set, moved to where this engine's driver sits (the diesels, the WAG-12B).
       const de = eyeOf(g);
-      locoCabs.wdm3a.cab.position.y = de.y - EYE.wdm3a.y;
-      locoCabs.wdm3a.cab.position.z = de.z - EYE.wdm3a.z;
+      for (const k of ["wap7", "wdm3a"] as const) {
+        locoCabs[k].cab.position.y = cabOf(g) === k ? de.y - EYE[k].y : 0;
+        locoCabs[k].cab.position.z = cabOf(g) === k ? de.z - EYE[k].z : 0;
+      }
       // The look-around eases after the finger or mouse, so a drag glides instead of stepping.
       const ease = 1 - Math.exp(-Math.min(0.1, dt || 0.016) * 14);
       lookYaw += (g.camYaw - lookYaw) * ease;

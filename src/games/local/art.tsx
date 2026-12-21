@@ -9,7 +9,7 @@ import { type CoachId, COACHES, type LocoId, LOCOS } from "./trains";
  * Bumped whenever pictures are rendered again (same file names): browsers and the offline cache then fetch the new
  * ones instead of keeping the old.
  */
-const PIC_VERSION = 5;
+const PIC_VERSION = 14;
 
 const LOCO_PICS: Partial<Record<LocoId, string[]>> = {
   wap7: ["white", "red", "blue"],

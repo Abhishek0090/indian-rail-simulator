@@ -3,7 +3,7 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 
 import { cachedTexture, centreText, mat, mesh } from "../shared/rig3d";
 
-import { type CoachId, coachLen, type CoachLivery, coachLabels, LOCOS, type Rake } from "./trains";
+import { type CoachId, coachLen, type CoachLivery, coachLabels, LOCOS, type Rake, WAGON } from "./trains";
 import { model, paint } from "./models";
 
 /**
@@ -36,7 +36,9 @@ export function mergeStatic<T extends THREE.Object3D>(root: T): T {
       parent = parent.parent;
     }
     const geo = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
-    for (const name of Object.keys(geo.attributes)) if (name !== "position" && name !== "normal" && name !== "uv") geo.deleteAttribute(name);
+    // Painted in its vertices (the Vande Bharat's bodies): the colours stay; anything else extra goes.
+    const painted = !!(m.material as THREE.MeshStandardMaterial).vertexColors && !!geo.attributes.color;
+    for (const name of Object.keys(geo.attributes)) if (name !== "position" && name !== "normal" && name !== "uv" && !(painted && name === "color")) geo.deleteAttribute(name);
     // The 3D models (models.ts) have no texture coordinates: give them blank ones so they merge with the rest.
     if (!geo.attributes.normal) geo.computeVertexNormals();
     if (!geo.attributes.uv) geo.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count * 2), 2));
@@ -131,12 +133,13 @@ function axle(parent: THREE.Object3D, z: number, r: number, wheel: THREE.Materia
 }
 
 /** A bogie: side frames, springs and wheelsets. `axles` is 2 (coaches) or 3 (Co-Co locos). */
-function bogie(parent: THREE.Object3D, z: number, axles: number, spacing: number, r: number, frame: THREE.Material, spring: THREE.Material) {
+function bogie(parent: THREE.Object3D, z: number, axles: number, spacing: number, r: number, frame: THREE.Material, spring: THREE.Material, spin = axles === 3) {
   const wheel = WHEEL();
   const span = (axles - 1) * spacing;
   const steel = STEEL();
-  // Six-axle (Co-Co) engine bogies have wheels that turn; coaches keep theirs merged (a hundred more parts otherwise).
-  for (let i = 0; i < axles; i++) axle(parent, z - span / 2 + i * spacing, r, wheel, axles === 3);
+  // Six-axle (Co-Co) engine bogies have wheels that turn (and any asked to: the WAG-12B's); coaches keep theirs
+  // merged (a hundred more parts otherwise).
+  for (let i = 0; i < axles; i++) axle(parent, z - span / 2 + i * spacing, r, wheel, spin);
   for (const x of [-1.02, 1.02]) {
     // Side frame with a dropped middle, axle boxes over each wheel and a coil spring nest on each.
     mesh(new THREE.BoxGeometry(0.16, 0.3, span + 1.3), frame, parent, x, r + 0.22, z);
@@ -681,18 +684,212 @@ export function buildWdm3a(livery: string) {
 
 // ---- WAG-12B (twin section) and the EMD diesels (WDP-4D, WDG-4) ------------------------------------
 
-/** WAG-12B: two Bo-Bo sections coupled back to back, a cab at each outer end. */
+/**
+ * The WAG-12B's section (an Alstom Prima twin-section freight loco), right half from the middle of the underside to
+ * the middle of the roof: the dark frame, the low line, the body colour, the cream band, the upper side with its
+ * cooling grilles, the chamfered roof edge and the roof.
+ */
+type W12Class = "frame" | "line" | "main" | "band" | "upper" | "roof";
+const W12_SECTION: [number, number, W12Class][] = [
+  [0, 1.15, "frame"],
+  [1.5, 1.15, "frame"],
+  [1.55, 1.2, "frame"],
+  [1.55, 1.5, "line"],
+  [1.55, 1.62, "main"],
+  [1.55, 2.35, "band"],
+  [1.55, 2.6, "upper"],
+  [1.55, 3.55, "roof"],
+  [1.47, 3.8, "roof"],
+  [1.25, 3.98, "roof"],
+  [0.7, 4.04, "roof"],
+  [0, 4.06, "roof"],
+];
+const W12_HALF = W12_SECTION.length;
+const W12_W = 1.55;
+const W12_Y0 = 1.15;
+const W12_Y1 = 4.06;
+/** One section's length, and how far back the raked cab front reaches its full section. */
+const W12_LEN = 17.5;
+const W12_NOSE = 1.25;
+/** The front along its depth (u: 0 at the buffer beam face, 1 at the full section): top, half width. */
+const W12_U = [0, 0.28, 0.75, 1];
+const W12_TOP = [2.35, 2.62, 3.62, W12_Y1];
+const W12_SIDE = [1.42, 1.48, 1.53, W12_W];
+const W12_SCREEN: [number, number] = [0.3, 0.82];
+
+function w12Colors(livery: string) {
+  return livery === "red"
+    ? { main: "#b51f2a", band: "#f1e6c8", line: "#f1e6c8", frame: "#8f1820", roof: "#8b9097", front: "#f1e6c8" }
+    : { main: "#30394a", band: "#e9e5dc", line: "#f2c200", frame: "#232a36", roof: "#8b9097", front: "#f2c200" };
+}
+
+/** A section ring at depth u of the cab front (1: the full section): its top and width eased in. */
+function w12Ring(u: number): [number, number][] {
+  const top = vbCurve(W12_U, W12_TOP, u);
+  const half = vbCurve(W12_U, W12_SIDE, u);
+  const right = W12_SECTION.map(([x, y]) => [(x * half) / W12_W, W12_Y0 + ((y - W12_Y0) / (W12_Y1 - W12_Y0)) * (top - W12_Y0)] as [number, number]);
+  const left = right.slice(0, -1).reverse().map(([x, y]) => [-x, y] as [number, number]);
+  return [...right, ...left];
+}
+function w12Class(j: number): W12Class {
+  return W12_SECTION[j < W12_HALF - 1 ? j : 2 * W12_HALF - 3 - j][2];
+}
+
+/** The cooling grilles: vertical louvres in a dark frame. */
+function w12GrilleTex() {
+  return cachedTexture("w12-grille", 256, 128, (c) => {
+    c.fillStyle = "#2a2f36";
+    c.fillRect(0, 0, 256, 128);
+    for (let x = 6; x < 250; x += 9) {
+      const gr = c.createLinearGradient(x, 0, x + 7, 0);
+      gr.addColorStop(0, "#5d646d");
+      gr.addColorStop(0.5, "#9aa1a9");
+      gr.addColorStop(1, "#3b4148");
+      c.fillStyle = gr;
+      c.fillRect(x, 6, 6, 116);
+    }
+    c.strokeStyle = "#15181c";
+    c.lineWidth = 6;
+    c.strokeRect(0, 0, 256, 128);
+  });
+}
+
+const w12Geos = new Map<string, ReturnType<typeof vbSweep> & { caps: THREE.BufferGeometry[] }>();
+
+/** One section's body: the raked cab front lofted into the section, the cab side window cut in. Built once a livery. */
+function w12Body(livery: string) {
+  const hit = w12Geos.get(livery);
+  if (hit) return hit;
+  const col = w12Colors(livery);
+  const us = [0, 0.1, 0.2, 0.3, 0.42, 0.54, 0.66, 0.78, 0.88, 1];
+  const stations = [W12_NOSE, 1.55, 2.45, W12_LEN - 0.08];
+  const rings = [...us.map((u) => ({ z: u * W12_NOSE, pts: w12Ring(u) })), ...stations.slice(1).map((z) => ({ z, pts: w12Ring(1) }))];
+  const made = vbSweep(
+    rings,
+    (i, j, cx, _cy, cz) => {
+      const k = w12Class(j);
+      const u = i < us.length - 1 ? (us[i] + us[i + 1]) / 2 : 1;
+      const half = vbCurve(W12_U, W12_SIDE, u);
+      // The windscreen over the raked front, in its black frame.
+      if (u >= W12_SCREEN[0] && u <= W12_SCREEN[1] && k === "roof") return Math.abs(cx) < 0.8 * half ? "screen" : "#111418";
+      // The cab side window.
+      if (k === "upper" && cz > 1.55 && cz < 2.45) return "hole";
+      return k === "frame" ? col.frame : k === "line" ? col.line : k === "band" ? col.band : k === "roof" ? col.roof : col.main;
+    },
+    W12_HALF,
+  );
+  const out = { ...made, caps: [vbCap(rings[0].pts, 0, -0.06, col.front, W12_HALF), vbCap(w12Ring(1), W12_LEN - 0.08, W12_LEN - 0.04, col.frame, W12_HALF)] };
+  w12Geos.set(livery, out);
+  return out;
+}
+
+/** One section of the WAG-12B, its cab at z = 0. */
+function w12Section(livery: string, panto: boolean, manned: boolean) {
+  const g = new THREE.Group();
+  const col = w12Colors(livery);
+  const b = w12Body(livery);
+  const cab = new THREE.Group();
+  cab.name = "nose";
+  cab.userData.keep = true;
+  g.add(cab);
+  for (const geo of [b.body, ...b.caps]) {
+    const o = new THREE.Mesh(geo, VB_PAINT);
+    o.castShadow = true;
+    o.receiveShadow = true;
+    g.add(o);
+  }
+  const screen = new THREE.Mesh(b.screen, VB_SCREEN_GLASS);
+  cab.add(screen);
+  // The cab: walls, the desk and the crew behind the windscreen; the cab door and its window on each side.
+  cabRoom(cab, { front: 0.95, dir: -1, width: 2.5, floor: 2.0, top: 3.55, depth: 1.6, deskTop: 2.72, crewFloor: 2.0, manned });
+  const glass = EMD_GLASS;
+  const doorMat = mat(col.main, 0.45, 0.25);
+  for (const s of [-1, 1]) {
+    const gl = mesh(new THREE.PlaneGeometry(0.9, 0.95), glass, cab, s * (W12_W - 0.03), 3.07, 2.0);
+    gl.rotation.y = s * (Math.PI / 2);
+    gl.castShadow = false;
+    // The cab door behind the window, its outline and handrails.
+    mesh(new THREE.BoxGeometry(0.03, 1.95, 0.85), doorMat, g, s * (W12_W + 0.01), 2.1, 3.0);
+    mesh(new THREE.BoxGeometry(0.035, 0.45, 0.55), glass, g, s * (W12_W + 0.02), 2.75, 3.0);
+    for (const dz of [-0.48, 0.48]) mesh(new THREE.CylinderGeometry(0.025, 0.025, 1.4, 6), mat("#d9dcdf", 0.35, 0.7), g, s * (W12_W + 0.07), 2.05, 3.0 + dz);
+    // Three cooling grilles along the upper side.
+    for (const z of [5.6, 9.0, 12.4]) {
+      const p = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 0.82), new THREE.MeshStandardMaterial({ map: w12GrilleTex(), roughness: 0.6, metalness: 0.4 }));
+      p.position.set(s * (W12_W + 0.012), 3.06, z);
+      p.rotation.y = s * (Math.PI / 2);
+      g.add(p);
+    }
+  }
+  // Class and number on the cream band.
+  for (const s of [-1, 1]) {
+    const plate = cachedTexture(`w12-plate|${livery}`, 256, 48, (c) => {
+      c.fillStyle = col.band;
+      c.fillRect(0, 0, 256, 48);
+      centreText(c, `${ELECTRIC.wag12.cls}  ${ELECTRIC.wag12.no}`, 128, 26, 24, "#1b1d21", 240);
+    });
+    const p = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 0.32), new THREE.MeshStandardMaterial({ map: plate, roughness: 0.5 }));
+    p.position.set(s * (W12_W + 0.013), 2.475, 8.6);
+    p.rotation.y = s * (Math.PI / 2);
+    g.add(p);
+  }
+  // The front: headlights in a pair high on the cab and a pair low on the nose, marker lamps, the buffer beam.
+  const lampHousing = mat("#15181c", 0.5, 0.3);
+  for (const s of [-1, 1]) {
+    mesh(new THREE.BoxGeometry(0.42, 0.18, 0.08), lampHousing, cab, s * 0.95, 1.92, -0.05);
+    for (const dx of [-0.1, 0.1]) {
+      const l = mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.04, 14), LAMP(), cab, s * 0.95 + dx, 1.92, -0.1);
+      l.rotation.x = Math.PI / 2;
+      l.userData.lamp = true;
+    }
+    mesh(new THREE.BoxGeometry(0.12, 0.08, 0.04), mat("#d11a1a", 0.4), cab, s * 1.25, 2.12, -0.08);
+  }
+  mesh(new THREE.BoxGeometry(0.62, 0.14, 0.1), lampHousing, cab, 0, 3.72, 1.02);
+  for (const dx of [-0.16, 0.16]) {
+    const l = mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.04, 14), LAMP(), cab, dx, 3.72, 0.96);
+    l.rotation.x = Math.PI / 2 + 0.5;
+    l.userData.lamp = true;
+  }
+  const beam = mat("#2b2f35", 0.6, 0.4);
+  mesh(new THREE.BoxGeometry(3.0, 0.45, 0.3), beam, g, 0, 1.15, -0.02);
+  for (const x of [-1.15, 1.15]) {
+    mesh(new THREE.CylinderGeometry(0.17, 0.21, 0.42, 14), beam, g, x, 1.12, -0.32).rotation.x = Math.PI / 2;
+    mesh(new THREE.CylinderGeometry(0.27, 0.27, 0.05, 16), mat("#d9dcdf", 0.4, 0.6), g, x, 1.12, -0.54).rotation.x = Math.PI / 2;
+  }
+  mesh(new THREE.BoxGeometry(0.36, 0.3, 0.6), mat("#33373c", 0.5, 0.6), g, 0, 1.05, -0.3);
+  // A cowcatcher under the buffer beam.
+  mesh(new THREE.BoxGeometry(2.6, 0.35, 0.12), beam, g, 0, 0.62, -0.12);
+  // The roof: the pantograph over the cab end, hatches, insulators and the busbar running to the other section.
+  const roofKit = mat("#6f757c", 0.5, 0.5);
+  pantograph(g, 3.4, W12_Y1 + 0.08, panto);
+  for (const z of [7.2, 10.8]) mesh(new THREE.BoxGeometry(2.2, 0.16, 3.0), roofKit, g, 0, W12_Y1 + 0.02, z);
+  const insulator = mat("#7a4a2a", 0.4, 0.2);
+  for (const z of [5.2, 14.6]) mesh(new THREE.CylinderGeometry(0.07, 0.09, 0.32, 8), insulator, g, 0.4, W12_Y1 + 0.18, z);
+  const bus = mesh(new THREE.CylinderGeometry(0.035, 0.035, 9.4, 6), mat("#c9a24a", 0.3, 0.8), g, 0.4, W12_Y1 + 0.34, 9.9);
+  bus.rotation.x = Math.PI / 2;
+  // Underneath: two Bo-Bo bogies (their wheels turn), the transformer tank, the frame skirt.
+  const frame = DARK();
+  for (const z of [4.1, W12_LEN - 4.1]) bogie(g, z, 2, 2.6, 0.55, frame, frame, true);
+  mesh(new THREE.BoxGeometry(2.5, 0.7, 4.6), mat("#20242a", 0.7, 0.3), g, 0, 0.82, W12_LEN / 2);
+  return g;
+}
+
+/**
+ * WAG-12B: two sections coupled back to back with the bellows between them, a cab at each outer end (the second
+ * section turned round). Only the leading section's pantograph is raised and its cab crewed; only its nose is hidden
+ * in the cab view.
+ */
 export function buildWag12(livery: string, panto: boolean) {
   const g = new THREE.Group();
-  const a = buildWap7(livery, panto, "wag12");
-  const b = buildWap7(livery, false, "wag12", false);
-  // The second section is turned round, its cab at the far end. Only the leading nose is hidden in the cab view.
+  const a = w12Section(livery, panto, true);
+  const b = w12Section(livery, false, false);
   b.rotation.y = Math.PI;
-  b.position.z = 2 * ELECTRIC.wag12.len;
+  b.position.z = 2 * W12_LEN;
   b.traverse((o) => {
     if (o.name === "nose") o.name = "rear-nose";
   });
   g.add(a, b);
+  mesh(new THREE.BoxGeometry(2.4, 2.6, 0.5), mat("#1a1d21", 0.9), g, 0, 2.55, W12_LEN);
+  coupling(g, W12_LEN, false);
   return g;
 }
 
@@ -800,6 +997,8 @@ function modelLoco(kind: "wdm3a" | "wdp4d", livery: string) {
     // The window panes see-through (the ALCO's "window", the dark glass of both).
     if (mesh.material.name === "window" || (mesh.material as THREE.MeshStandardMaterial).color?.getHexString() === "1b2733") mesh.material = EMD_GLASS;
     if (/^wheel/.test(o.name)) o.userData.r = 0.59;
+    // The ALCO's simplified body has a few triangles turned inside out: drawn from both sides, it shows no gaps.
+    if (alco && mesh.material !== EMD_GLASS) mesh.material.side = THREE.DoubleSide;
   });
   const g = new THREE.Group();
   g.add(m);
@@ -1185,60 +1384,460 @@ export function buildCoach(id: CoachId, livery: CoachLivery, label: string, dest
 }
 
 /** A covered freight wagon (BCNA-style box wagon): brown, ribbed, on two bogies. */
-export function buildWagon() {
-  const g = new THREE.Group();
-  const tex = cachedTexture("wagon-side", 256, 96, (c) => {
-    c.fillStyle = "#6b3a26";
-    c.fillRect(0, 0, 256, 96);
-    c.fillStyle = "rgba(0,0,0,0.25)";
-    for (let x = 8; x < 256; x += 22) c.fillRect(x, 0, 5, 96);
-    c.fillStyle = "#f2f2f2";
-    c.font = "800 11px system-ui";
-    c.fillText("BCNA  CR 24081", 12, 86);
+// ---- Shared: bodies swept from a section --------------------------------------------------------------------------
+
+/** A closed ring from a section's right half, scaled across, and above `from` pulled down by k (rounded ends). */
+function sectionRing<C extends string>(sec: [number, number, C][], sx = 1, from = 99, k = 1): [number, number][] {
+  const right = sec.map(([x, y]) => [x * sx, y > from ? from + (y - from) * k : y] as [number, number]);
+  const left = right.slice(0, -1).reverse().map(([x, y]) => [-x, y] as [number, number]);
+  return [...right, ...left];
+}
+/** The class of strip j of a full ring made by sectionRing. */
+function sectionClass<C extends string>(sec: [number, number, C][], j: number): C {
+  const n = sec.length;
+  return sec[j < n - 1 ? j : 2 * n - 3 - j][2];
+}
+const inRanges = (z: number, list: [number, number][]) => list.some(([a, b]) => z > a && z < b);
+
+// ---- WAP-4 and WAG-7: the flat-fronted box-cab electrics -------------------------------------------------------
+
+type BcClass = "frame" | "main" | "line" | "band" | "win" | "roof";
+const BC_SECTION: [number, number, BcClass][] = [
+  [0, 1.1, "frame"],
+  [1.5, 1.1, "frame"],
+  [1.58, 1.18, "frame"],
+  [1.58, 1.5, "main"],
+  [1.58, 1.58, "line"],
+  [1.58, 1.66, "main"],
+  [1.58, 1.98, "band"],
+  [1.58, 2.32, "main"],
+  [1.58, 2.7, "win"],
+  [1.58, 3.35, "main"],
+  [1.58, 3.6, "roof"],
+  [1.46, 3.86, "roof"],
+  [1.2, 4.02, "roof"],
+  [0.62, 4.1, "roof"],
+  [0, 4.12, "roof"],
+];
+const BC_W = 1.58;
+const BC_ROOF = 4.12;
+
+function bcColors(livery: string) {
+  if (livery === "blue-wag") return { main: "#2b4f86", band: "#efe3c2", line: "#efe3c2", frame: "#22262b", roof: "#6f747b" };
+  if (livery === "blue") return { main: "#1d4f9b", band: "#efe3c2", line: "#efe3c2", frame: "#22262b", roof: "#6f747b" };
+  return { main: "#a8222b", band: "#f1e6c8", line: "#f1e6c8", frame: "#2a1b1d", roof: "#6f747b" };
+}
+
+const bcGeos = new Map<string, ReturnType<typeof vbSweep>>();
+
+/** The body: rounded at both ends into the cab faces, cab side windows cut in at both ends. */
+function bcBody(livery: string, len: number) {
+  const key = `${livery}|${len}`;
+  const hit = bcGeos.get(key);
+  if (hit) return hit;
+  const col = bcColors(livery);
+  const win: [number, number][] = [
+    [0.75, 1.55],
+    [len - 1.55, len - 0.75],
+  ];
+  const full = sectionRing(BC_SECTION);
+  const ends = [
+    { z: 0.04, pts: sectionRing(BC_SECTION, 0.965, 3.6, 0.55) },
+    { z: 0.2, pts: sectionRing(BC_SECTION, 0.985, 3.6, 0.82) },
+  ];
+  const stations = [0.45, ...win.flat(), len - 0.45];
+  const rings = [...ends, ...stations.map((z) => ({ z, pts: full })), ...ends.map((e) => ({ z: len - e.z, pts: e.pts })).reverse()];
+  const made = vbSweep(
+    rings,
+    (_i, j, _cx, _cy, cz) => {
+      const k = sectionClass(BC_SECTION, j);
+      if (k === "win" && inRanges(cz, win)) return "glass";
+      return k === "frame" ? col.frame : k === "line" ? col.line : k === "band" ? col.band : k === "roof" ? col.roof : col.main;
+    },
+    BC_SECTION.length,
+  );
+  bcGeos.set(key, made);
+  return made;
+}
+
+/**
+ * A cab end of the box-cab (face at z = 0.04, looking -z): the flat face with two windscreens and the centre pillar,
+ * the livery band and line across it, the number, the sun visor and wipers, the twin headlight pod on the roof edge,
+ * marker lamps (white and red) low down, handrails and footsteps, and the cab behind (crewed or empty).
+ */
+function bcCabEnd(end: THREE.Group, livery: string, kind: "wap4" | "wag7", manned: boolean) {
+  const col = bcColors(livery);
+  const outline = sectionRing(BC_SECTION, 0.965, 3.6, 0.55);
+  const shape = new THREE.Shape(outline.map(([x, y]) => new THREE.Vector2(x, y)));
+  for (const x0 of [-1.4, 0.12]) {
+    const hole = new THREE.Path();
+    hole.moveTo(x0, 2.62);
+    hole.lineTo(x0 + 1.28, 2.62);
+    hole.lineTo(x0 + 1.28, 3.5);
+    hole.lineTo(x0, 3.5);
+    hole.lineTo(x0, 2.62);
+    shape.holes.push(hole);
+  }
+  const face = new THREE.Mesh(new THREE.ShapeGeometry(shape), mat(col.main, 0.45, 0.25));
+  face.position.z = 0.04;
+  face.rotation.y = Math.PI;
+  face.castShadow = true;
+  end.add(face);
+  // The band and line carried across the face, and the number on the band.
+  mesh(new THREE.BoxGeometry(3.05, 0.34, 0.03), mat(col.band, 0.45), end, 0, 2.15, 0.02);
+  mesh(new THREE.BoxGeometry(3.05, 0.08, 0.03), mat(col.line, 0.45), end, 0, 1.54, 0.02);
+  const no = cachedTexture(`bc-no|${kind}|${livery}`, 128, 40, (c) => {
+    c.fillStyle = col.band;
+    c.fillRect(0, 0, 128, 40);
+    centreText(c, ELECTRIC[kind].no, 64, 22, 26, "#1b1d21", 120);
   });
-  const side = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.8 });
-  const brown = mat("#5c3020", 0.8);
-  mesh(new THREE.BoxGeometry(3.1, 2.8, 10.0), [side, side, brown, brown, brown, brown], g, 0, 2.6, 5.35);
-  mesh(new THREE.BoxGeometry(2.4, 0.3, 10.4), DARK(), g, 0, 1.1, 5.35);
+  const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.22), new THREE.MeshStandardMaterial({ map: no, roughness: 0.5 }));
+  plate.position.set(0, 2.15, 0.0);
+  plate.rotation.y = Math.PI;
+  end.add(plate);
+  // Windscreens, frames, the centre pillar, the sun visor, the wipers.
+  const black = mat("#15171a", 0.6, 0.3);
+  for (const x of [-0.76, 0.76]) {
+    const gl = mesh(new THREE.PlaneGeometry(1.28, 0.88), EMD_GLASS, end, x, 3.06, 0.1);
+    gl.rotation.y = Math.PI;
+    gl.castShadow = false;
+    const wp = mesh(new THREE.BoxGeometry(0.03, 0.72, 0.02), mat("#111", 0.5, 0.4), end, x - 0.28, 2.95, 0.02);
+    wp.rotation.z = x < 0 ? 0.45 : -0.45;
+  }
+  mesh(new THREE.BoxGeometry(0.16, 0.9, 0.04), black, end, 0, 3.06, 0.02);
+  mesh(new THREE.BoxGeometry(2.95, 0.06, 0.04), black, end, 0, 2.59, 0.02);
+  mesh(new THREE.BoxGeometry(2.95, 0.06, 0.04), black, end, 0, 3.53, 0.02);
+  const visor = mesh(new THREE.BoxGeometry(2.9, 0.05, 0.3), black, end, 0, 3.6, -0.12);
+  visor.rotation.x = -0.12;
+  // The twin headlight pod on the roof edge.
+  mesh(new THREE.BoxGeometry(0.82, 0.3, 0.42), mat(col.main, 0.45), end, 0, 3.92, 0.12);
+  for (const x of [-0.18, 0.18]) {
+    mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.05, 16), black, end, x, 3.92, -0.1).rotation.x = Math.PI / 2;
+    const l = mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.04, 16), LAMP(), end, x, 3.92, -0.13);
+    l.rotation.x = Math.PI / 2;
+    l.userData.lamp = true;
+  }
+  // Marker lamps: white outboard, red inboard, each in a black ring.
+  for (const s of [-1, 1]) {
+    for (const [dx, c] of [
+      [0, 0xfff4cf],
+      [-0.3, 0xff3b30],
+    ] as [number, number][]) {
+      const x = s * (1.15 + dx);
+      mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.05, 14), black, end, x, 1.82, 0.0).rotation.x = Math.PI / 2;
+      mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.04, 14), new THREE.MeshBasicMaterial({ color: c, toneMapped: false }), end, x, 1.82, -0.03).rotation.x = Math.PI / 2;
+    }
+  }
+  // Handrails beside the windscreens and across the front, footsteps under the buffer beam.
+  const rail = mat("#d9dcdf", 0.3, 0.8);
+  for (const x of [-1.5, 1.5]) mesh(new THREE.BoxGeometry(0.035, 1.0, 0.035), rail, end, x, 2.9, -0.08);
+  mesh(new THREE.BoxGeometry(2.4, 0.035, 0.035), rail, end, 0, 2.47, -0.08);
+  for (const x of [-0.6, 0.6]) mesh(new THREE.BoxGeometry(0.5, 0.05, 0.22), mat("#2b2e33", 0.6, 0.5), end, x, 0.86, -0.5);
+  // The cab: the desk under the windscreens, the crew (or two empty seats).
+  cabRoom(end, { front: 0.1, dir: -1, width: 2.9, floor: 1.85, top: 3.6, depth: 1.8, deskTop: 2.55, crewFloor: 1.85, manned });
+  // Twin horns on the cab roof.
+  for (const x of [-0.9, 0.9]) mesh(new THREE.CylinderGeometry(0.07, 0.03, 0.42, 10), STEEL(), end, x, BC_ROOF + 0.06, 0.6).rotation.x = -Math.PI / 2;
+}
+
+/**
+ * WAP-4 / WAG-7, built in code: the box body rounded into a flat cab face at each end, the cream band and line, cab
+ * side windows, louvred grilles along the machine room, two pantographs with the roof gear between them, Co-Co
+ * bogies whose wheels turn, the frame, transformer tank, buffers and cattle guards. The front cab is the "nose".
+ */
+export function buildBoxCab(livery0: string, panto: boolean, kind: "wap4" | "wag7", crew = true) {
+  const livery = kind === "wag7" && livery0 === "blue" ? "blue-wag" : livery0;
+  const col = bcColors(livery);
+  const len = ELECTRIC[kind].len;
+  const g = new THREE.Group();
+  const b = bcBody(livery, len);
+  for (const [geo, m] of [
+    [b.body, VB_PAINT],
+    [b.glass, EMD_GLASS],
+  ] as const) {
+    const o = new THREE.Mesh(geo, m);
+    o.castShadow = m === VB_PAINT;
+    o.receiveShadow = m === VB_PAINT;
+    g.add(o);
+  }
+  const front = new THREE.Group();
+  front.name = "nose";
+  front.userData.keep = true;
+  bcCabEnd(front, livery, kind, crew);
+  g.add(front);
+  const rear = new THREE.Group();
+  rear.name = "rear-nose";
+  bcCabEnd(rear, livery, kind, false);
+  rear.rotation.y = Math.PI;
+  rear.position.z = len;
+  g.add(rear);
+  // Along the sides: louvred grilles over the machine room, the class plate on the band, cab door handrails.
+  const grilles = 4;
+  const span = len - 5.2;
+  for (const s of [-1, 1]) {
+    for (let k = 0; k < grilles; k++) {
+      const z = 2.6 + ((k + 0.5) * span) / grilles;
+      const p = new THREE.Mesh(new THREE.PlaneGeometry(span / grilles - 0.35, 0.62), new THREE.MeshStandardMaterial({ map: w12GrilleTex(), roughness: 0.6, metalness: 0.4 }));
+      p.position.set(s * (BC_W + 0.012), 3.02, z);
+      p.rotation.y = s * (Math.PI / 2);
+      g.add(p);
+    }
+    const plate = cachedTexture(`bc-plate|${kind}|${livery}`, 256, 48, (c) => {
+      c.fillStyle = col.band;
+      c.fillRect(0, 0, 256, 48);
+      centreText(c, `${ELECTRIC[kind].cls}  ${ELECTRIC[kind].no}`, 128, 26, 24, "#1b1d21", 240);
+    });
+    const p = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 0.3), new THREE.MeshStandardMaterial({ map: plate, roughness: 0.5 }));
+    p.position.set(s * (BC_W + 0.013), 2.15, len / 2);
+    p.rotation.y = s * (Math.PI / 2);
+    g.add(p);
+    for (const z of [1.95, len - 1.95]) mesh(new THREE.BoxGeometry(0.04, 1.4, 0.04), mat("#d9dcdf", 0.3, 0.8), g, s * (BC_W + 0.05), 2.1, z);
+  }
+  // Roof: the two pantographs, the circuit breaker and insulators, the busbar between them.
+  pantograph(g, len * 0.22, BC_ROOF + 0.06, panto);
+  pantograph(g, len * 0.78, BC_ROOF + 0.06, panto);
+  for (const z of [len * 0.42, len * 0.58]) mesh(new THREE.BoxGeometry(1.5, 0.28, 1.7), mat("#8b9097", 0.5, 0.5), g, 0, BC_ROOF + 0.1, z);
+  for (const z of [len * 0.36, len * 0.64]) for (const x of [-0.5, 0.5]) mesh(new THREE.CylinderGeometry(0.08, 0.1, 0.4, 8), mat("#7a4a2a", 0.4, 0.2), g, x, BC_ROOF + 0.24, z);
+  mesh(new THREE.CylinderGeometry(0.045, 0.045, len * 0.5, 8), mat("#c9a24a", 0.3, 0.8), g, 0.3, BC_ROOF + 0.42, len / 2).rotation.x = Math.PI / 2;
+  // Underneath: the frame, the transformer tank, the Co-Co bogies, buffer beams and cattle guards.
+  const frame = DARK();
+  mesh(new THREE.BoxGeometry(3.0, 0.28, len - 0.6), frame, g, 0, 1.0, len / 2);
+  mesh(new THREE.BoxGeometry(2.3, 0.62, 4.6), mat("#20242a", 0.7, 0.3), g, 0, 0.78, len / 2);
+  const spring = mat("#d9b53a", 0.5, 0.3);
+  bogie(g, len * 0.21, 3, 1.85, 0.54, frame, spring);
+  bogie(g, len * 0.79, 3, 1.85, 0.54, frame, spring);
+  bufferBeam(g, -0.05, -1, 1.06, 3.0, mat(col.main, 0.5));
+  bufferBeam(g, len + 0.05, 1, 1.06, 3.0, mat(col.main, 0.5));
+  for (const [z, dir] of [
+    [-0.25, -1],
+    [len + 0.25, 1],
+  ] as const) {
+    for (const s of [-1, 1]) {
+      const pl = mesh(new THREE.BoxGeometry(1.45, 0.55, 0.08), mat("#2b2e33", 0.6, 0.5), g, s * 0.68, 0.45, z);
+      pl.rotation.set(dir * -0.45, s * dir * -0.28, 0);
+    }
+  }
+  return g;
+}
+
+// ---- EOG power car (generator car) ------------------------------------------------------------------------------
+
+type PcClass = "under" | "low" | "line" | "body" | "win" | "roof";
+const PC_SECTION: [number, number, PcClass][] = [
+  [0, 1.0, "under"],
+  [1.55, 1.0, "under"],
+  [1.62, 1.1, "low"],
+  [1.62, 1.55, "line"],
+  [1.62, 1.65, "body"],
+  [1.62, 2.0, "win"],
+  [1.62, 2.75, "body"],
+  [1.6, 3.3, "roof"],
+  [1.5, 3.55, "roof"],
+  [1.25, 3.75, "roof"],
+  [0.7, 3.86, "roof"],
+  [0, 3.9, "roof"],
+];
+const PC_W = 1.62;
+const PC_ROOF = 3.9;
+
+function pcColors(livery: CoachLivery) {
+  const L = LIVERY_COLORS[livery];
+  return livery === "icf"
+    ? { body: L.body, line: L.line, low: L.low, roof: "#8f959b", under: "#2b2e33", door: "#2a4686" }
+    : { body: L.band, line: L.line, low: L.low, roof: "#b7bcc2", under: "#2b2e33", door: L.band };
+}
+
+const pcGeos = new Map<string, ReturnType<typeof vbSweep> & { caps: THREE.BufferGeometry[] }>();
+/** The power car's windows: tinted and solid (there is no passenger saloon to see into). */
+const PC_GLASS = new THREE.MeshStandardMaterial({ color: "#1b2733", roughness: 0.12, metalness: 0.5 });
+
+/**
+ * The power car (EOG: end-on generation), built in code: the coach section in the rake's livery, the guard and
+ * luggage compartment at one end (double luggage door, small windows), the generator room behind big louvred
+ * grilles, the vestibule door at the far end; on the roof the two exhaust stacks and the radiator fans; underneath
+ * the fuel tank. len: the family's coach length.
+ */
+export function buildPowerCar(livery: CoachLivery, label: string, len: number) {
+  const col = pcColors(livery);
+  const key = `${livery}|${len}`;
+  let geo = pcGeos.get(key);
+  if (!geo) {
+    const wins: [number, number][] = [
+      [1.0, 1.7],
+      [4.6, 5.3],
+    ];
+    const full = sectionRing(PC_SECTION);
+    const stations = [0.25, ...wins.flat(), len - 0.25];
+    const made = vbSweep(
+      stations.map((z) => ({ z, pts: full })),
+      (_i, j, _cx, _cy, cz) => {
+        const k = sectionClass(PC_SECTION, j);
+        if (k === "win" && inRanges(cz, wins)) return "glass";
+        return k === "under" ? col.under : k === "low" ? col.low : k === "line" ? col.line : k === "roof" ? col.roof : col.body;
+      },
+      PC_SECTION.length,
+    );
+    geo = { ...made, caps: [vbCap(full, 0.25, 0.22, col.body, PC_SECTION.length), vbCap(full, len - 0.25, len - 0.22, col.body, PC_SECTION.length)] };
+    pcGeos.set(key, geo);
+  }
+  const g = new THREE.Group();
+  for (const [gm, m] of [
+    [geo.body, VB_PAINT],
+    [geo.glass, PC_GLASS],
+    ...geo.caps.map((c) => [c, VB_PAINT] as const),
+  ] as const) {
+    const o = new THREE.Mesh(gm, m);
+    o.castShadow = m === VB_PAINT;
+    o.receiveShadow = m === VB_PAINT;
+    g.add(o);
+  }
+  const steel = mat("#c9cdd1", 0.3, 0.8);
+  const seam = mat("#1b1d21", 0.7);
+  for (const s of [-1, 1]) {
+    const x = s * (PC_W + 0.01);
+    // The luggage compartment's double sliding door: two leaves, their seams, the handles and the guide rail.
+    mesh(new THREE.BoxGeometry(0.03, 2.05, 1.9), mat(col.door, 0.45, 0.25), g, x, 2.15, 3.15);
+    mesh(new THREE.BoxGeometry(0.035, 2.05, 0.03), seam, g, x + s * 0.005, 2.15, 3.15);
+    for (const dz of [-0.95, 0.95]) mesh(new THREE.BoxGeometry(0.035, 2.07, 0.03), seam, g, x + s * 0.005, 2.15, 3.15 + dz);
+    for (const dz of [-0.12, 0.12]) mesh(new THREE.BoxGeometry(0.05, 0.3, 0.04), steel, g, x + s * 0.02, 2.1, 3.15 + dz);
+    mesh(new THREE.BoxGeometry(0.06, 0.05, 2.3), steel, g, x + s * 0.02, 3.22, 3.15);
+    // The generator room: three big louvred grilles.
+    for (let k = 0; k < 3; k++) {
+      const z = 7.4 + k * ((len - 10.4) / 2);
+      const p = new THREE.Mesh(new THREE.PlaneGeometry(Math.min(3.6, (len - 10.4) / 2 - 0.4), 1.15), new THREE.MeshStandardMaterial({ map: w12GrilleTex(), roughness: 0.6, metalness: 0.4 }));
+      p.position.set(s * (PC_W + 0.012), 2.3, z);
+      p.rotation.y = s * (Math.PI / 2);
+      g.add(p);
+    }
+    // The vestibule door at the far end, with its window.
+    mesh(new THREE.BoxGeometry(0.03, 2.0, 0.85), mat(col.door, 0.45, 0.25), g, x, 2.1, len - 1.2);
+    mesh(new THREE.BoxGeometry(0.035, 0.45, 0.45), PC_GLASS, g, x + s * 0.005, 2.55, len - 1.2);
+  }
+  // The coach code plates, as on every coach.
+  const code = codeTex(label, CLASS_NAME.eog, livery);
+  for (const s of [-1, 1]) for (const z of [2.0, len - 2.8]) sidePlate(g, code, 1.05, 0.35, s * (PC_W + 0.02), 1.75, z, s);
+  // Roof: the exhaust stacks over the generators, the radiator fans in their wells.
+  const black = mat("#141517", 0.8);
+  for (const z of [8.2, len - 6.2]) {
+    mesh(new THREE.CylinderGeometry(0.16, 0.18, 0.5, 12), black, g, 0.55, PC_ROOF + 0.18, z);
+    mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.06, 12), mat("#3a3c40", 0.6, 0.5), g, 0.55, PC_ROOF + 0.44, z);
+  }
+  for (const z of [len * 0.5 - 1.4, len * 0.5 + 1.4]) {
+    mesh(new THREE.CylinderGeometry(0.75, 0.75, 0.08, 20), mat("#2a2c30", 0.7, 0.3), g, -0.2, PC_ROOF - 0.01, z);
+    const blade = mesh(new THREE.BoxGeometry(1.3, 0.03, 0.14), mat("#55595f", 0.5, 0.6), g, -0.2, PC_ROOF + 0.04, z);
+    blade.rotation.y = 0.6;
+  }
+  // Underneath: the fuel tank and the equipment, the two bogies.
+  mesh(new THREE.BoxGeometry(2.4, 0.7, 5.5), mat("#2a2d31", 0.7, 0.3), g, 0, 0.78, len / 2);
+  mesh(new THREE.BoxGeometry(2.0, 0.45, 2.4), mat("#3a3d42", 0.7, 0.3), g, 0, 0.82, len / 2 + 4.6);
+  const frame = DARK();
+  for (const z of [3.2, len - 3.2]) bogie(g, z, 2, 2.5, 0.46, frame, frame);
+  return g;
+}
+
+// ---- BCN covered goods wagon ---------------------------------------------------------------------------------
+
+type WgClass = "frame" | "side" | "roof";
+const WG_SECTION: [number, number, WgClass][] = [
+  [0, 1.25, "frame"],
+  [1.5, 1.25, "frame"],
+  [1.55, 1.32, "side"],
+  [1.55, 3.78, "roof"],
+  [1.45, 3.92, "roof"],
+  [1.1, 4.02, "roof"],
+  [0, 4.07, "roof"],
+];
+let wagonGeo: (ReturnType<typeof vbSweep> & { caps: THREE.BufferGeometry[] }) | null = null;
+
+/**
+ * The BCN covered wagon (10.7 m over the couplers), built in code: the box body with its curved roof, vertical ribs
+ * along the sides, two sliding doors a side on their top rail with the lock bars, ribbed ends, the hand brake wheel,
+ * the lettering, the centre sill, the centre buffer couplers and two freight bogies.
+ */
+export function buildWagon() {
+  const len = WAGON.len;
+  const z0 = 0.35;
+  const z1 = len - 0.35;
+  if (!wagonGeo) {
+    const full = sectionRing(WG_SECTION);
+    const made = vbSweep(
+      [z0, z1].map((z) => ({ z, pts: full })),
+      (_i, j) => {
+        const k = sectionClass(WG_SECTION, j);
+        return k === "frame" ? "#2a2c30" : k === "roof" ? "#4e2a1c" : "#6b3a26";
+      },
+      WG_SECTION.length,
+    );
+    wagonGeo = { ...made, caps: [vbCap(full, z0, z0 - 0.01, "#5c3020", WG_SECTION.length), vbCap(full, z1, z1 + 0.01, "#5c3020", WG_SECTION.length)] };
+  }
+  const g = new THREE.Group();
+  for (const gm of [wagonGeo.body, ...wagonGeo.caps]) {
+    const o = new THREE.Mesh(gm, VB_PAINT);
+    o.castShadow = true;
+    o.receiveShadow = true;
+    g.add(o);
+  }
+  const rib = mat("#4e2a1c", 0.8);
+  const door = mat("#74402a", 0.8);
+  const steel = mat("#3a3d42", 0.6, 0.5);
+  const doors: [number, number][] = [
+    [2.0, 3.9],
+    [6.8, 8.7],
+  ];
+  for (const s of [-1, 1]) {
+    const x = s * 1.55;
+    // Vertical ribs between the doors.
+    for (let z = z0 + 0.25; z < z1 - 0.1; z += 0.62) if (!inRanges(z, doors.map(([a, b]) => [a - 0.1, b + 0.1] as [number, number]))) mesh(new THREE.BoxGeometry(0.08, 2.4, 0.1), rib, g, x + s * 0.04, 2.55, z);
+    // The doors: a panel standing proud, its ribs, the top rail and the lock bars.
+    for (const [a, b] of doors) {
+      const mid = (a + b) / 2;
+      mesh(new THREE.BoxGeometry(0.06, 2.3, b - a), door, g, x + s * 0.05, 2.5, mid);
+      for (const dz of [-0.6, 0, 0.6]) mesh(new THREE.BoxGeometry(0.05, 2.25, 0.08), rib, g, x + s * 0.09, 2.5, mid + dz);
+      mesh(new THREE.BoxGeometry(0.1, 0.08, b - a + 1.2), steel, g, x + s * 0.06, 3.7, mid);
+      mesh(new THREE.BoxGeometry(0.1, 0.06, b - a + 0.6), steel, g, x + s * 0.06, 1.38, mid);
+      mesh(new THREE.BoxGeometry(0.05, 1.6, 0.05), mat("#c9cdd1", 0.4, 0.7), g, x + s * 0.12, 2.5, b - 0.15);
+    }
+    // The lettering, low on the left of each side.
+    const p = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.9, 0.36),
+      new THREE.MeshStandardMaterial({
+        map: cachedTexture("bcna-letters", 256, 48, (c) => {
+          c.fillStyle = "#6b3a26";
+          c.fillRect(0, 0, 256, 48);
+          c.fillStyle = "#f2f2f2";
+          c.font = "800 22px system-ui, sans-serif";
+          c.textBaseline = "middle";
+          c.fillText("BCNA  CR 24081", 10, 25);
+        }),
+        roughness: 0.8,
+      }),
+    );
+    p.position.set(x + s * 0.012, 1.75, 1.3);
+    p.rotation.y = s * (Math.PI / 2);
+    g.add(p);
+  }
+  // The ends: horizontal ribs, and the hand brake wheel on one.
+  for (const z of [z0 - 0.04, z1 + 0.04]) for (let y = 1.6; y < 3.7; y += 0.42) mesh(new THREE.BoxGeometry(2.9, 0.08, 0.06), rib, g, 0, y, z);
+  const wheel = mesh(new THREE.TorusGeometry(0.24, 0.025, 6, 18), mat("#1b1d21", 0.6, 0.5), g, 0.95, 2.2, z1 + 0.12);
+  wheel.castShadow = false;
+  mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.3, 6), mat("#1b1d21", 0.6, 0.5), g, 0.95, 2.2, z1 + 0.05).rotation.x = Math.PI / 2;
+  // The centre sill, the centre buffer couplers, the bogies.
+  mesh(new THREE.BoxGeometry(0.5, 0.42, len - 0.4), DARK(), g, 0, 1.05, len / 2);
+  for (const [z, dir] of [
+    [z0, -1],
+    [z1, 1],
+  ] as const)
+    mesh(new THREE.BoxGeometry(0.34, 0.28, 0.5), steel, g, 0, 1.0, z + dir * 0.25);
   for (const z of [1.9, 8.8]) bogie(g, z, 2, 2.0, 0.45, DARK(), DARK());
   return g;
 }
 
-// ---- Train 18 semi-high-speed set ------------------------------------------------------------------
+// ---- Train 18 semi-high-speed set (Vande Bharat) ---------------------------------------------------------------
 
+/** The two liveries: white with blue lines, orange with black lines. The window band is black on both. */
 function t18Colors(livery: string) {
-  return livery === "saffron" ? { body: "#a7adb4", band: "#f28c28", skirt: "#2b3036", roof: "#c9ced3" } : { body: "#f3f5f7", band: "#1f4fa8", skirt: "#2b3036", roof: "#dfe3e7" };
-}
-
-/** Car side: a continuous tinted window band, plug doors at both ends, the colour stripe, the dark skirt. */
-function t18SideTex(livery: string, driving: boolean) {
-  return cachedTexture(`t18-side|${livery}|${driving}`, 1024, 160, (c) => {
-    const col = t18Colors(livery);
-    c.fillStyle = col.body;
-    c.fillRect(0, 0, 1024, 160);
-    c.fillStyle = "#11161c";
-    c.fillRect(driving ? 40 : 70, 38, driving ? 880 : 884, 46);
-    c.strokeStyle = "rgba(255,255,255,0.18)";
-    c.lineWidth = 2;
-    for (let x = 110; x < 960; x += 64) {
-      c.beginPath();
-      c.moveTo(x, 38);
-      c.lineTo(x, 84);
-      c.stroke();
-    }
-    c.fillStyle = col.band;
-    c.fillRect(0, 96, 1024, 10);
-    c.fillRect(0, 26, 1024, 4);
-    for (const x of driving ? [940] : [16, 966]) {
-      c.strokeStyle = "rgba(0,0,0,0.4)";
-      c.lineWidth = 2;
-      c.strokeRect(x, 30, 42, 100);
-      c.fillStyle = "#11161c";
-      c.fillRect(x + 8, 40, 26, 34);
-    }
-    c.fillStyle = col.skirt;
-    c.fillRect(0, 132, 1024, 28);
-  });
+  return livery === "saffron"
+    ? { body: "#f2741c", band: "#15171a", line: "#15171a", skirt: "#2a2d31", roof: "#d3d6d9", door: "#e0661a", glassBand: "#0c0f12" }
+    : { body: "#fbfbfc", band: "#1f4fa8", line: "#1f4fa8", skirt: "#2a2d31", roof: "#e9ebee", door: "#eceef0", glassBand: "#0c0f12" };
 }
 
 function t18Label(label: string, livery: string) {
@@ -1249,125 +1848,304 @@ function t18Label(label: string, livery: string) {
   });
 }
 
-/** The aerodynamic nose, from the side: [ahead of the body (m), height (m)], tip first. */
-const T18_NOSE: [number, number][] = [
-  [0.0, 0.78],
-  [0.0, 1.18],
-  [0.35, 1.58],
-  [1.3, 2.26],
-  [2.3, 2.86],
-  [3.6, 3.7],
-  [4.35, 3.92],
-  [4.35, 0.78],
+/**
+ * The carbody section, right half from the middle of the underside round to the middle of the roof: the skirt, the
+ * flat side with the lower line, the black window band, the upper line, the curved shoulder and the roof. Each
+ * point's class is the paint of the strip from it to the next point.
+ */
+type VbClass = "skirt" | "low" | "stripe" | "mid" | "band" | "line" | "upper" | "roof";
+const VB_SECTION: [number, number, VbClass][] = [
+  [0, 0.62, "skirt"],
+  [1.42, 0.62, "skirt"],
+  [1.57, 0.7, "skirt"],
+  [1.62, 0.86, "skirt"],
+  [1.62, 1.05, "low"],
+  [1.62, 1.5, "stripe"],
+  [1.62, 1.74, "mid"],
+  [1.62, 1.96, "band"],
+  [1.612, 2.8, "line"],
+  [1.6, 2.9, "upper"],
+  [1.56, 3.25, "upper"],
+  [1.47, 3.55, "roof"],
+  [1.3, 3.8, "roof"],
+  [1.02, 3.95, "roof"],
+  [0.62, 4.03, "roof"],
+  [0, 4.07, "roof"],
 ];
+const VB_W = 1.62;
+const VB_Y0 = 0.62;
+const VB_Y1 = 4.07;
+/** The nose's length, tip to full section. */
+const VB_NOSE = 4.8;
+/** The nose's shape along its length (u: 0 at the tip, 1 at the full section): top, half width. */
+const VB_U = [0, 0.12, 0.3, 0.55, 0.8, 1];
+const VB_TOP = [1.42, 1.95, 2.5, 3.2, 3.85, VB_Y1];
+const VB_HALF = [0.62, 1.05, 1.38, 1.55, 1.61, VB_W];
+/** The windscreen runs over the top of the nose between these points (u). */
+const VB_SCREEN: [number, number] = [0.42, 0.8];
 
-/** One car of the set, front at z = 0. Driving cars carry the nose (and the cab). */
+/** A smooth curve through a table (Catmull-Rom). */
+function vbCurve(xs: number[], ys: number[], x: number) {
+  let k = 0;
+  while (k < xs.length - 2 && x > xs[k + 1]) k++;
+  const t = Math.max(0, Math.min(1, (x - xs[k]) / (xs[k + 1] - xs[k])));
+  const p0 = ys[Math.max(0, k - 1)];
+  const p1 = ys[k];
+  const p2 = ys[k + 1];
+  const p3 = ys[Math.min(ys.length - 1, k + 2)];
+  return 0.5 * (2 * p1 + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t + (-p0 + 3 * p1 - 3 * p2 + p3) * t * t * t);
+}
+
+/** The full section at the nose position u (1: the car's own section), as a closed ring of points. */
+function vbRing(u: number): [number, number][] {
+  const top = vbCurve(VB_U, VB_TOP, u);
+  const half = vbCurve(VB_U, VB_HALF, u);
+  // The underside rises towards the tip.
+  const bottom = VB_Y0 + 0.38 * Math.pow(1 - u, 3);
+  const right = VB_SECTION.map(([x, y]) => [(x * half) / VB_W, bottom + ((y - VB_Y0) / (VB_Y1 - VB_Y0)) * (top - bottom)] as [number, number]);
+  const left = right.slice(0, -1).reverse().map(([x, y]) => [-x, y] as [number, number]);
+  return [...right, ...left];
+}
+
+/** The class of strip j of a full ring. */
+function vbClass(j: number): VbClass {
+  const n = VB_SECTION.length;
+  return VB_SECTION[j < n - 1 ? j : 2 * n - 3 - j][2];
+}
+
+type VbPaint = string | "glass" | "screen" | "hole";
+
+/**
+ * A surface swept through rings (one per z), painted strip by strip: smooth normals, a flat colour per cell, and the
+ * cells that are glass (windows) or windscreen gathered into geometries of their own, set in by 3 cm; "hole" cells
+ * are left open. half: the points in the section's right half (its first and last are the middles of the underside
+ * and the roof). Shared by the Vande Bharat and the Mumbai local.
+ */
+function vbSweep(rings: { z: number; pts: [number, number][] }[], paint: (i: number, j: number, cx: number, cy: number, cz: number) => VbPaint, half = VB_SECTION.length) {
+  const R = rings.length;
+  const M = rings[0].pts.length;
+  const P = (i: number, j: number) => new THREE.Vector3(rings[i].pts[j][0], rings[i].pts[j][1], rings[i].z);
+  // Smooth normals: across the ring and along the sweep, pointing away from the section's middle.
+  const N: THREE.Vector3[][] = [];
+  for (let i = 0; i < R; i++) {
+    N.push([]);
+    const midY = (rings[i].pts[0][1] + rings[i].pts[half - 1][1]) / 2;
+    for (let j = 0; j < M; j++) {
+      const a = P(i, Math.max(0, j - 1));
+      const b = P(i, Math.min(M - 1, j + 1));
+      const c = P(Math.max(0, i - 1), j);
+      const d = P(Math.min(R - 1, i + 1), j);
+      const n = new THREE.Vector3().crossVectors(b.sub(a), d.sub(c)).normalize();
+      const p = P(i, j);
+      if (n.x * p.x + n.y * (p.y - midY) < 0) n.negate();
+      N[i].push(n);
+    }
+  }
+  const out = { body: { p: [] as number[], n: [] as number[], c: [] as number[] }, glass: { p: [] as number[], n: [] as number[] }, screen: { p: [] as number[], n: [] as number[] } };
+  const col = new THREE.Color();
+  for (let i = 0; i < R - 1; i++)
+    for (let j = 0; j < M - 1; j++) {
+      const q = [
+        [i, j],
+        [i, j + 1],
+        [i + 1, j + 1],
+        [i + 1, j],
+      ];
+      const pts = q.map(([a, b]) => P(a, b));
+      const ns = q.map(([a, b]) => N[a][b]);
+      const cx = (pts[0].x + pts[2].x) / 2;
+      const cy = (pts[0].y + pts[2].y) / 2;
+      const cz = (pts[0].z + pts[2].z) / 2;
+      const what = paint(i, j, cx, cy, cz);
+      if (what === "hole") continue;
+      // Two triangles, wound to face outwards.
+      const face = new THREE.Vector3().crossVectors(pts[1].clone().sub(pts[0]), pts[2].clone().sub(pts[0]));
+      const order = face.dot(ns[0]) >= 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2];
+      const set = what === "glass" || what === "screen" ? out[what] : out.body;
+      if (what !== "glass" && what !== "screen") col.set(what);
+      for (const k of order) {
+        const inset = set === out.body ? 0 : -0.03;
+        set.p.push(pts[k].x + ns[k].x * inset, pts[k].y + ns[k].y * inset, pts[k].z + ns[k].z * inset);
+        set.n.push(ns[k].x, ns[k].y, ns[k].z);
+        if (set === out.body) out.body.c.push(col.r, col.g, col.b);
+      }
+    }
+  const geo = (s: { p: number[]; n: number[]; c?: number[] }) => {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(s.p, 3));
+    g.setAttribute("normal", new THREE.Float32BufferAttribute(s.n, 3));
+    if (s.c) g.setAttribute("color", new THREE.Float32BufferAttribute(s.c, 3));
+    g.userData.shared = true;
+    return g;
+  };
+  return { body: geo(out.body), glass: geo(out.glass), screen: geo(out.screen) };
+}
+
+/** A ring closed by a shallow cone to a point ahead of (or behind) it: the nose tip, the car ends. */
+function vbCap(pts: [number, number][], z: number, tipZ: number, color: string, half = VB_SECTION.length) {
+  const midY = (pts[0][1] + pts[half - 1][1]) / 2;
+  const p: number[] = [];
+  const c: number[] = [];
+  const col = new THREE.Color(color);
+  for (let j = 0; j < pts.length - 1; j++) {
+    const tri = [
+      [0, midY, tipZ],
+      [pts[j][0], pts[j][1], z],
+      [pts[j + 1][0], pts[j + 1][1], z],
+    ];
+    const n = new THREE.Vector3().crossVectors(new THREE.Vector3(...tri[1]).sub(new THREE.Vector3(...tri[0])), new THREE.Vector3(...tri[2]).sub(new THREE.Vector3(...tri[0])));
+    if (n.z * (tipZ - z) < 0) [tri[1], tri[2]] = [tri[2], tri[1]];
+    for (const v of tri) {
+      p.push(...v);
+      c.push(col.r, col.g, col.b);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(p, 3));
+  g.setAttribute("color", new THREE.Float32BufferAttribute(c, 3));
+  g.computeVertexNormals();
+  g.userData.shared = true;
+  return g;
+}
+
+/** Painted car bodies: one material for every car of every set (the colours are in the vertices). */
+const VB_PAINT = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.28, metalness: 0.3 });
+const VB_SCREEN_GLASS = new THREE.MeshStandardMaterial({ color: "#0b131b", roughness: 0.05, metalness: 0.7, transparent: true, opacity: 0.68, depthWrite: false, side: THREE.DoubleSide });
+const vbGeos = new Map<string, ReturnType<typeof vbSweep> & { caps: THREE.BufferGeometry[] }>();
+
+/** Windows (z from, z to) and doors along a car body running from z0 to z1. */
+function vbOpenings(z0: number, z1: number, driving: boolean) {
+  const doors: [number, number][] = driving ? [[z0 + 0.25, z0 + 1.05], [z1 - 1.45, z1 - 0.35]] : [[z0 + 0.35, z0 + 1.45], [z1 - 1.45, z1 - 0.35]];
+  const from = doors[0][1] + 0.6;
+  const to = doors[1][0] - 0.6;
+  const n = Math.floor((to - from + 0.38) / 1.93);
+  const start = to - (n * 1.55 + (n - 1) * 0.38);
+  const windows: [number, number][] = [];
+  for (let k = 0; k < n; k++) windows.push([start + k * 1.93, start + k * 1.93 + 1.55]);
+  return { doors, windows };
+}
+
+/** The body of one car (and, for a driving car, its nose), built once per livery and kind. */
+function vbBody(livery: string, driving: boolean) {
+  const key = `${livery}|${driving}`;
+  const hit = vbGeos.get(key);
+  if (hit) return hit;
+  const col = t18Colors(livery);
+  const z0 = driving ? VB_NOSE : 0.2;
+  const z1 = 23.8;
+  const { doors, windows } = vbOpenings(z0, z1, driving);
+  const stations = [...new Set([z0, z1, ...doors.flat(), ...windows.flat()])].sort((a, b) => a - b);
+  const section = vbRing(1);
+  const inAny = (z: number, list: [number, number][]) => list.some(([a, b]) => z > a && z < b);
+  const body = vbSweep(
+    stations.map((z) => ({ z, pts: section })),
+    (_i, j, _cx, _cy, cz) => {
+      const k = vbClass(j);
+      const door = inAny(cz, doors);
+      if (k === "band") return inAny(cz, windows) ? "glass" : col.glassBand;
+      if (door && (k === "low" || k === "mid" || k === "upper")) return col.door;
+      return k === "skirt" ? col.skirt : k === "stripe" || k === "line" ? col.line : k === "roof" ? col.roof : col.body;
+    },
+  );
+  const caps = [vbCap(section, z1, z1 + 0.05, col.door)];
+  if (!driving) caps.push(vbCap(section, z0, z0 - 0.05, col.door));
+  const made = { ...body, caps };
+  vbGeos.set(key, made);
+  return made;
+}
+
+/** The nose: lofted through 28 sections from the tip to the full section, the windscreen over its top. */
+function vbNose(livery: string) {
+  const key = `${livery}|nose`;
+  const hit = vbGeos.get(key);
+  if (hit) return hit;
+  const col = t18Colors(livery);
+  const us = Array.from({ length: 28 }, (_, k) => Math.pow(k / 27, 1.25));
+  const rings = us.map((u) => ({ z: u * VB_NOSE, pts: vbRing(u) }));
+  const made = vbSweep(rings, (i, j, cx) => {
+    const u = (us[i] + us[i + 1]) / 2;
+    const half = vbCurve(VB_U, VB_HALF, u);
+    const screen = u >= VB_SCREEN[0] && u <= VB_SCREEN[1];
+    switch (vbClass(j)) {
+      case "skirt":
+        return col.skirt;
+      // The livery colour sweeps down over the lower nose; the black surround wraps the windscreen.
+      case "low":
+        return u < 0.62 ? col.line : col.body;
+      case "stripe":
+        return col.line;
+      case "mid":
+        return u < 0.38 ? col.line : col.body;
+      case "band":
+        return u < 0.3 ? col.body : col.glassBand;
+      case "line":
+        return u < 0.92 ? col.glassBand : col.line;
+      case "upper":
+        return screen ? col.glassBand : col.body;
+      case "roof":
+        if (screen) return Math.abs(cx) < 0.66 * half ? "screen" : col.glassBand;
+        return u < VB_SCREEN[0] ? col.body : col.roof;
+    }
+  });
+  const nose = { ...made, caps: [vbCap(rings[0].pts, 0, -0.14, col.line)] };
+  vbGeos.set(key, nose);
+  return nose;
+}
+
+/**
+ * One car of the set, front at z = 0, built from the carbody section: the black window band with the windows cut
+ * in (tinted glass, passengers inside), plug doors at the ends, the lines below and above the windows, the skirt,
+ * the roof with its air-conditioning fairings, a sealed gangway to the next car. Driving cars carry the lofted nose
+ * with the wraparound windscreen, the cab behind it (crewed in the leading car), the LED headlights.
+ */
 function buildT18Car(livery: string, driving: boolean, label: string, panto: boolean, crew = true) {
   const g = new THREE.Group();
   const col = t18Colors(livery);
-  const w = 3.24;
-  const y0 = 0.8;
-  const y1 = 3.92;
   const len = 24;
-  const z0 = driving ? 4.35 : 0.2;
-  const body = mat(col.body, 0.25, 0.35);
-  const side = new THREE.MeshStandardMaterial({ map: t18SideTex(livery, driving), roughness: 0.3, metalness: 0.3 });
+  const z0 = driving ? VB_NOSE : 0.2;
+  const b = vbBody(livery, driving);
+  const add = (geo: THREE.BufferGeometry, m: THREE.Material, parent: THREE.Object3D = g) => {
+    const o = new THREE.Mesh(geo, m);
+    o.castShadow = m === VB_PAINT;
+    o.receiveShadow = m === VB_PAINT;
+    parent.add(o);
+    return o;
+  };
+  add(b.body, VB_PAINT);
+  add(b.glass, COACH_GLASS);
+  for (const c of b.caps) add(c, VB_PAINT);
+  // The sealed gangway, the roof fairings and the bogies.
+  mesh(new THREE.BoxGeometry(2.5, 3.0, 0.42), mat("#1a1d21", 0.9), g, 0, 2.3, len);
   const roof = mat(col.roof, 0.4, 0.4);
-  mesh(new THREE.BoxGeometry(w, y1 - y0, len - 0.2 - z0), [side, side, roof, DARK(), body, body], g, 0, (y0 + y1) / 2, (z0 + len - 0.2) / 2);
-  const r = mesh(new THREE.CylinderGeometry(w / 2, w / 2, len - 0.2 - z0, 18), roof, g, 0, y1 - 0.02, (z0 + len - 0.2) / 2);
-  r.rotation.x = Math.PI / 2;
-  r.scale.z = 0.09;
-  // Skirt covering the underframe, sealed gangway to the next car.
-  mesh(new THREE.BoxGeometry(w - 0.06, 0.42, len - 0.2 - z0), mat(col.skirt, 0.6, 0.3), g, 0, 0.62, (z0 + len - 0.2) / 2);
-  mesh(new THREE.BoxGeometry(w - 0.1, y1 - y0 - 0.2, 0.42), body, g, 0, (y0 + y1) / 2, len - 0.05);
+  for (const z of driving ? [9, 18.5] : [5.5, 18.5]) mesh(new THREE.BoxGeometry(2.1, 0.22, 3.4), roof, g, 0, VB_Y1 + 0.08, z);
   const frame = DARK();
   for (const z of [3.6, len - 3.6]) bogie(g, z, 2, 2.6, 0.46, frame, frame);
-  if (panto) pantograph(g, 12, y1 + 0.12, true);
-  for (const s of [-1, 1]) sidePlate(g, t18Label(label, livery), 0.9, 0.34, s * (w / 2 + 0.01), 3.3, driving ? 6 : len - 3, s);
+  if (panto) pantograph(g, 12, VB_Y1 + 0.12, true);
+  for (const s of [-1, 1]) sidePlate(g, t18Label(label, livery), 0.9, 0.3, s * (VB_W + 0.012), 3.12, driving ? 7.4 : len - 3, s);
+  // The passengers, seated by the windows (the inside raised to the set's higher floor).
+  const inside = new THREE.Group();
+  inside.position.set(0, 0.22, driving ? z0 + 1.2 : 0);
+  coachInside(inside, driving ? len - z0 - 1.4 : len, "cc", `${label}|${livery}`);
+  g.add(inside);
   if (driving) {
-    // The nose: a side profile extruded across the car with rounded edges; it is hidden from the cab.
+    // The nose: kept whole and named, so the cab view hides it.
     const nose = new THREE.Group();
     nose.userData.keep = true;
     nose.name = "nose";
     g.add(nose);
-    const bevel = 0.28;
-    const shape = new THREE.Shape(T18_NOSE.map(([z, y]) => new THREE.Vector2(-z, y)));
-    const geo = new THREE.ExtrudeGeometry(shape, { depth: w - bevel * 2, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel * 0.6, bevelSegments: 4, curveSegments: 6 });
-    geo.translate(0, 0, -(w - bevel * 2) / 2);
-    geo.rotateY(Math.PI / 2);
-    // Taper towards the tip (a pointed nose, not a flat front) and paint the lower nose in the livery colour.
-    const pos = geo.attributes.position;
-    const colors: number[] = [];
-    const bodyC = new THREE.Color(col.body);
-    const bandC = new THREE.Color(col.band);
-    for (let i = 0; i < pos.count; i++) {
-      const z = pos.getZ(i);
-      const y = pos.getY(i);
-      const t = Math.min(1, Math.max(0, z / 4.35));
-      pos.setX(i, pos.getX(i) * (0.62 + 0.38 * Math.sqrt(t)));
-      const c = y < 1.72 - z * 0.12 ? bandC : bodyC;
-      colors.push(c.r, c.g, c.b);
-    }
-    geo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
-    geo.computeVertexNormals();
-    // The windscreen opening: the flat panel of the slope between profile points 4 and 5 is left out (the rounded
-    // corners stay), so the cab behind shows through the glass.
-    const [wa, wb] = [T18_NOSE[4], T18_NOSE[5]];
-    const open = (() => {
-      const flat = geo.index ? geo.toNonIndexed() : geo;
-      const p = flat.attributes.position;
-      const keep: number[] = [];
-      const a = new THREE.Vector3();
-      const b = new THREE.Vector3();
-      const c = new THREE.Vector3();
-      const n = new THREE.Vector3();
-      const dz = wb[0] - wa[0];
-      const dy = wb[1] - wa[1];
-      const L = Math.hypot(dz, dy);
-      for (let t = 0; t < p.count / 3; t++) {
-        a.fromBufferAttribute(p, t * 3);
-        b.fromBufferAttribute(p, t * 3 + 1);
-        c.fromBufferAttribute(p, t * 3 + 2);
-        n.crossVectors(b.clone().sub(a), c.clone().sub(a)).normalize();
-        const cz = (a.z + b.z + c.z) / 3;
-        const cy = (a.y + b.y + c.y) / 3;
-        // Distance of the centre from the slope line, and how far along it.
-        const off = Math.abs((cz - wa[0]) * dy - (cy - wa[1]) * dz) / L;
-        const along = ((cz - wa[0]) * dz + (cy - wa[1]) * dy) / (L * L);
-        // The rounded edges push the flat panels about 0.17 m out from the profile line; the panel faces the way the
-        // slope does (up and forward).
-        const facing = n.z * (-dy / L) + n.y * (dz / L);
-        if (!(off < 0.3 && along > 0.02 && along < 0.98 && facing > 0.9 && Math.abs(n.x) < 0.2)) keep.push(t);
-      }
-      const out = new THREE.BufferGeometry();
-      for (const [name, attr] of Object.entries(flat.attributes)) {
-        const src = attr as THREE.BufferAttribute;
-        const arr = new Float32Array(keep.length * 3 * src.itemSize);
-        let k = 0;
-        for (const t of keep) for (let v = 0; v < 3; v++) for (let i = 0; i < src.itemSize; i++) arr[k++] = src.array[(t * 3 + v) * src.itemSize + i];
-        out.setAttribute(name, new THREE.BufferAttribute(arr, src.itemSize));
-      }
-      return out;
-    })();
-    const nm = new THREE.Mesh(open, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.25, metalness: 0.35, side: THREE.DoubleSide }));
-    nm.castShadow = true;
-    nose.add(nm);
-    // Windscreen on the slope, a colour band round the nose, the headlights and the coupler cover.
-    const [za, ya] = T18_NOSE[4];
-    const [zb, yb] = T18_NOSE[5];
-    const slope = Math.atan2(zb - za, yb - ya);
-    // Tinted glass over the opening, a little wider than it, and the cab behind (the car's front wall is its back).
-    const glass = mesh(new THREE.PlaneGeometry(2.7, Math.hypot(zb - za, yb - ya) + 0.06), new THREE.MeshStandardMaterial({ color: "#0d1620", roughness: 0.05, metalness: 0.6, transparent: true, opacity: 0.38, depthWrite: false }), nose, 0, (ya + yb) / 2 + 0.12, (za + zb) / 2 - 0.2);
-    glass.rotation.set(-slope, Math.PI, 0, "YXZ");
-    glass.castShadow = false;
-    cabRoom(nose, { front: za + 0.08, dir: -1, width: 2.3, floor: 2.02, top: y1 - 0.06, depth: z0 - za - 0.1, deskTop: ya + 0.05, crewFloor: 1.98, manned: crew });
-    const band = mat(col.band, 0.35, 0.3);
+    const n = vbNose(livery);
+    add(n.body, VB_PAINT, nose);
+    add(n.screen, VB_SCREEN_GLASS, nose).castShadow = false;
+    for (const c of n.caps) add(c, VB_PAINT, nose);
+    // The cab behind the windscreen: its front wall under the glass, the desk, the crew.
+    cabRoom(nose, { front: 2.9, dir: -1, width: 2.2, floor: 1.65, top: 3.28, depth: VB_NOSE - 2.95, deskTop: 2.6, crewFloor: 1.65, manned: crew });
+    // LED headlights on the nose tip, the coupler cover's grille between them.
     for (const s of [-1, 1]) {
-      const lamp = mesh(new THREE.BoxGeometry(0.45, 0.09, 0.06), LAMP(), nose, s * 0.72, 1.85, 0.62);
-      lamp.rotation.x = -0.6;
+      const lamp = mesh(new THREE.BoxGeometry(0.3, 0.06, 0.04), LAMP(), nose, s * 0.36, 1.3, -0.06);
+      lamp.rotation.y = s * 0.25;
       lamp.userData.lamp = true;
     }
-    mesh(new THREE.BoxGeometry(1.4, 0.36, 0.3), band, nose, 0, 0.95, 0.05);
+    mesh(new THREE.BoxGeometry(0.7, 0.06, 0.04), mat("#0c0f12", 0.6), nose, 0, 1.1, -0.1);
   }
   return g;
 }
@@ -1388,6 +2166,301 @@ export function buildTrainset(livery: string) {
     g.add(car);
   }
   return mergeStatic(g);
+}
+
+// ---- Mumbai local (EMU) ------------------------------------------------------------------------------------------
+
+/**
+ * The suburban car's section, right half from the middle of the underside to the middle of the roof: the
+ * underframe edge, the maroon line along the bottom, the coloured band under the windows, the window band, the
+ * upper side, the shoulder and the roof. Each point's class paints the strip from it to the next point.
+ */
+type EmuClass = "under" | "maroon" | "low" | "band" | "mid" | "win" | "upper" | "roof";
+const EMU_SECTION: [number, number, EmuClass][] = [
+  [0, 1.0, "under"],
+  [1.74, 1.0, "under"],
+  [1.83, 1.08, "maroon"],
+  [1.83, 1.24, "low"],
+  [1.83, 1.44, "band"],
+  [1.83, 1.74, "mid"],
+  [1.83, 1.92, "win"],
+  [1.826, 2.78, "upper"],
+  [1.82, 3.4, "upper"],
+  [1.78, 3.68, "roof"],
+  [1.62, 3.95, "roof"],
+  [1.3, 4.14, "roof"],
+  [0.75, 4.26, "roof"],
+  [0, 4.3, "roof"],
+];
+const EMU_HALF = EMU_SECTION.length;
+const EMU_W = 1.83;
+const EMU_ROOF = 4.3;
+/** The doorway tops and the floor (the doorways are open, as on every Mumbai local). */
+const EMU_DOOR_TOP = 3.4;
+const EMU_FLOOR = 1.2;
+
+/** Band colours by the kind of car: purple, green for the ladies' cars, gold for first class. */
+const EMU_BAND: Record<string, string> = { general: "#6e2a6a", motor: "#6e2a6a", ladies: "#2f8f4e", first: "#c8961e" };
+const EMU_BODY = "#ebe8e1";
+const EMU_ROOF_C = "#a9adb2";
+const EMU_UNDER = "#25272c";
+const EMU_MAROON = "#5a1f2a";
+
+/** A section ring scaled across and, above the shoulder, pulled down (the rounded edge of the cab front). */
+function emuRing(sx: number, roofK: number): [number, number][] {
+  const right = EMU_SECTION.map(([x, y]) => [x * sx, y > 3.4 ? 3.4 + (y - 3.4) * roofK : y] as [number, number]);
+  const left = right.slice(0, -1).reverse().map(([x, y]) => [-x, y] as [number, number]);
+  return [...right, ...left];
+}
+function emuClass(j: number): EmuClass {
+  return EMU_SECTION[j < EMU_HALF - 1 ? j : 2 * EMU_HALF - 3 - j][2];
+}
+
+/** Doorways (three a side) and windows along a car of length len; a driving car keeps its first 2.4 m for the cab. */
+function emuOpenings(len: number, driving: boolean) {
+  const doors = [0.83, 0.5, 0.17].map((u) => 0.3 + (len - 0.6) * (1 - u)).map((z) => [z - 0.65, z + 0.65] as [number, number]);
+  const windows: [number, number][] = [];
+  const gaps: [number, number][] = [
+    [driving ? 2.5 : 0.5, doors[0][0]],
+    [doors[0][1], doors[1][0]],
+    [doors[1][1], doors[2][0]],
+    [doors[2][1], len - 0.5],
+  ];
+  for (const [a, b] of gaps) {
+    const room = b - a - 0.5;
+    const n = Math.max(1, Math.floor((room + 0.3) / 1.35));
+    const w = Math.min(1.05, (room - (n - 1) * 0.3) / n);
+    const start = (a + b) / 2 - (n * w + (n - 1) * 0.3) / 2;
+    for (let k = 0; k < n; k++) windows.push([start + k * (w + 0.3), start + k * (w + 0.3) + w]);
+  }
+  // The motorman's side window.
+  if (driving) windows.push([0.95, 1.85]);
+  return { doors, windows };
+}
+
+const emuGeos = new Map<string, ReturnType<typeof vbSweep> & { caps: THREE.BufferGeometry[] }>();
+
+/** One car's body: open doorways and barred windows cut in, the livery in its vertices. Built once per kind. */
+function emuBody(kind: string, driving: boolean, len: number) {
+  const key = `${kind}|${driving}|${len}`;
+  const hit = emuGeos.get(key);
+  if (hit) return hit;
+  const z0 = driving ? 0.9 : 0.06;
+  const z1 = len - 0.06;
+  const { doors, windows } = emuOpenings(len, driving);
+  const inAny = (z: number, list: [number, number][]) => list.some(([a, b]) => z > a && z < b);
+  const ring = emuRing(1, 1);
+  const stations = [...new Set([z0, z1, ...doors.flat(), ...windows.flat()].filter((z) => z >= z0 && z <= z1))].sort((a, b) => a - b);
+  // The driving car's front: four rings easing the section in towards the cab face.
+  const front = driving
+    ? [
+        { z: 0.06, pts: emuRing(0.95, 0.55) },
+        { z: 0.25, pts: emuRing(0.975, 0.75) },
+        { z: 0.5, pts: emuRing(0.992, 0.9) },
+      ]
+    : [];
+  const rings = [...front, ...stations.map((z) => ({ z, pts: ring }))];
+  const made = vbSweep(
+    rings,
+    (_i, j, _cx, _cy, cz) => {
+      const k = emuClass(j);
+      if (inAny(cz, doors) && k !== "under" && k !== "maroon" && k !== "roof") return "hole";
+      if (k === "win" && inAny(cz, windows)) return "hole";
+      return k === "under" ? EMU_UNDER : k === "maroon" ? EMU_MAROON : k === "band" ? EMU_BAND[kind] ?? EMU_BAND.general : k === "roof" ? EMU_ROOF_C : EMU_BODY;
+    },
+    EMU_HALF,
+  );
+  const caps = [vbCap(ring, z1, z1 + 0.02, "#c9cdd1", EMU_HALF)];
+  if (!driving) caps.push(vbCap(ring, z0, z0 - 0.02, "#c9cdd1", EMU_HALF));
+  const out = { ...made, caps };
+  emuGeos.set(key, out);
+  return out;
+}
+
+/**
+ * The Mumbai local, built in code: cars of len metres from the leading cab (front at z = 0), each with its suburban
+ * section, three open doorways a side with the door frames, the step and a grab pole, barred open windows, the
+ * passengers seated and standing inside, roof ventilators, pantographs on the motor cars, bogies and underframe
+ * boxes. The driving cars at both ends carry the cab front: split windscreens with the cab behind (crewed at the
+ * front), the destination board, the yellow lower front with its headlights, buffers and coupler. The leading car
+ * is the "nose", hidden from the driver's seat.
+ */
+export function buildEmuSet(kinds: string[], len: number, board: THREE.Texture) {
+  const g = new THREE.Group();
+  const frameMat = mat("#d9d6cf", 0.5, 0.2);
+  const steel = mat("#c9cdd1", 0.3, 0.8);
+  const dark = mat("#1b1d21", 0.9);
+  const ceiling = mat("#d6d0c2", 0.8);
+  const stepMat = new THREE.MeshStandardMaterial({ color: "#cfc6b0", roughness: 0.9, emissive: "#5c5546" });
+  const vent = mat("#8f949a", 0.5, 0.5);
+  const under = mat(EMU_UNDER, 0.8, 0.3);
+  kinds.forEach((kind, i) => {
+    const driving = i === 0 || i === kinds.length - 1;
+    const car = new THREE.Group();
+    const b = emuBody(kind, driving, len);
+    for (const geo of [b.body, ...b.caps]) {
+      const o = new THREE.Mesh(geo, EMU_PAINT);
+      o.castShadow = true;
+      o.receiveShadow = true;
+      car.add(o);
+    }
+    const { doors, windows } = emuOpenings(len, driving);
+    for (const s of [-1, 1]) {
+      const x = s * EMU_W;
+      // The doorways: frame posts and header, the step at the floor, the grab pole in the middle.
+      for (const [a, z] of doors) {
+        const mid = (a + z) / 2;
+        for (const e of [a, z]) mesh(new THREE.BoxGeometry(0.47, EMU_DOOR_TOP - EMU_FLOOR, 0.06), frameMat, car, s * (EMU_W - 0.235), (EMU_DOOR_TOP + EMU_FLOOR) / 2, e);
+        mesh(new THREE.BoxGeometry(0.47, 0.1, z - a), frameMat, car, s * (EMU_W - 0.235), EMU_DOOR_TOP, mid);
+        // The step: the floor carried out to the doorway, in the inside's colour.
+        const step = mesh(new THREE.BoxGeometry(0.5, 0.06, z - a), stepMat, car, s * (EMU_W - 0.25), EMU_FLOOR - 0.04, mid);
+        step.receiveShadow = false;
+        step.castShadow = false;
+        step.userData.keep = true;
+        mesh(new THREE.CylinderGeometry(0.025, 0.025, EMU_DOOR_TOP - EMU_FLOOR - 0.1, 6), steel, car, x - s * 0.08, (EMU_DOOR_TOP + EMU_FLOOR) / 2, mid);
+      }
+      // The windows: open, with two horizontal bars and a dark frame round each.
+      for (const [a, z] of windows) {
+        const w = z - a;
+        for (const y of [2.18, 2.48]) mesh(new THREE.BoxGeometry(0.03, 0.03, w), steel, car, x - s * 0.02, y, (a + z) / 2);
+        mesh(new THREE.BoxGeometry(0.02, 0.05, w + 0.08), dark, car, x + s * 0.005, 2.8, (a + z) / 2);
+      }
+    }
+    // Inside: the passengers (seated by the windows, standing in the aisle and the doorways) under a ceiling.
+    const inside = new THREE.Group();
+    inside.position.z = driving ? 2.4 : 0;
+    // Open across at the doorways, so you see out of the doorway opposite.
+    const off = inside.position.z;
+    coachInside(inside, driving ? len - 2.4 : len, "emu", `emu${i}|${kind}`, doors.map(([a, b]) => [a - off - 0.05, b - off + 0.05] as [number, number]));
+    car.add(inside);
+    mesh(new THREE.BoxGeometry(3.3, 0.12, len - (driving ? 2.6 : 0.6)), ceiling, car, 0, 3.05, driving ? (len + 2.5) / 2 : len / 2);
+    // A solid floor the whole length, wall to wall: the end doorways stand over the bogies, and without it the wheels
+    // showed black through the floor there.
+    const floor = mesh(new THREE.BoxGeometry(3.56, 0.08, len - (driving ? 2.4 : 0.3)), stepMat, car, 0, 1.13, driving ? (len + 2.3) / 2 : len / 2);
+    floor.castShadow = false;
+    floor.receiveShadow = false;
+    floor.userData.keep = true;
+    // Roof ventilators, and the pantograph on the motor cars.
+    for (const z of [len * 0.2, len * 0.4, len * 0.6, len * 0.8]) {
+      if (kind === "motor" && Math.abs(z - 5) < 2) continue;
+      mesh(new THREE.BoxGeometry(0.8, 0.16, 1.1), vent, car, 0, EMU_ROOF + 0.06, z);
+    }
+    if (kind === "motor") {
+      mesh(new THREE.BoxGeometry(2.0, 0.12, 2.6), vent, car, 0, EMU_ROOF - 0.02, 5);
+      pantograph(car, 5, EMU_ROOF + 0.05, true);
+    }
+    // Bogies and the underframe: traction gear under the motor cars, tanks and boxes under the rest.
+    const frame = DARK();
+    for (const z of [2.8, len - 2.8]) bogie(car, z, 2, 2.5, 0.46, frame, frame);
+    mesh(new THREE.BoxGeometry(2.6, 0.55, kind === "motor" ? 8.5 : 6), under, car, 0, 0.72, len / 2);
+    if (i > 0) coupling(g, i * len, true);
+    if (driving) {
+      const end = new THREE.Group();
+      emuCabFront(end, board, i === 0, EMU_BAND[kind] ?? EMU_BAND.general);
+      car.add(end);
+    }
+    if (i === kinds.length - 1 && i > 0) {
+      // The rear driving car is turned round.
+      car.rotation.y = Math.PI;
+      car.position.z = (i + 1) * len;
+    } else car.position.z = i * len;
+    if (i === 0) {
+      car.name = "nose";
+      car.userData.keep = true;
+    }
+    g.add(car);
+  });
+  return mergeStatic(g);
+}
+
+/** The local's bodies, painted in their vertices and drawn from both sides: seen up through an open doorway or a
+ * window, the inside of the walls and roof shows (one-sided, they let the outside show straight through). */
+const EMU_PAINT = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3, metalness: 0.3, side: THREE.DoubleSide });
+
+/**
+ * The cab front of a driving car (its face at z = 0.06), as on today's Mumbai locals: two big windscreens in a black
+ * glazing surround that runs up to the LED destination board, the single headlight in its pod on the roof edge,
+ * white and red marker lamps at the corners, the yellow lower front crossed by the car's band and the maroon line,
+ * grab rails and footsteps, the anti-climber, the centre coupler (no side buffers) and the skirt below.
+ */
+function emuCabFront(g: THREE.Group, board: THREE.Texture, leading: boolean, band: string) {
+  const manned = leading;
+  // The face, with the two windscreens cut out of it.
+  const outline = emuRing(0.95, 0.55);
+  const shape = new THREE.Shape(outline.map(([x, y]) => new THREE.Vector2(x, y)));
+  for (const s of [-1, 1]) {
+    const hole = new THREE.Path();
+    const x0 = s < 0 ? -1.5 : 0.07;
+    hole.moveTo(x0, 2.4);
+    hole.lineTo(x0 + 1.43, 2.4);
+    hole.lineTo(x0 + 1.43, 3.35);
+    hole.lineTo(x0, 3.35);
+    hole.lineTo(x0, 2.4);
+    shape.holes.push(hole);
+  }
+  const face = new THREE.Mesh(new THREE.ShapeGeometry(shape), mat(EMU_BODY, 0.45, 0.25));
+  face.position.z = 0.06;
+  // The outline is symmetric: turned round, it faces forward.
+  face.rotation.y = Math.PI;
+  g.add(face);
+  const black = mat("#0d0f12", 0.35, 0.4);
+  // The glass, and the black glazing surround: the band above (with the destination board), the strip below, the
+  // centre pillar and the sides.
+  for (const s of [-1, 1]) {
+    const gl = mesh(new THREE.PlaneGeometry(1.43, 0.95), EMD_GLASS, g, s * 0.785, 2.875, 0.12);
+    gl.rotation.y = Math.PI;
+    gl.castShadow = false;
+    const wiper = mesh(new THREE.BoxGeometry(0.03, 0.75, 0.02), mat("#111", 0.6), g, s * 0.785 - 0.3, 2.75, 0.03);
+    wiper.rotation.z = s * 0.5;
+    mesh(new THREE.BoxGeometry(0.12, 1.05, 0.04), black, g, s * 1.55, 2.875, 0.035);
+  }
+  mesh(new THREE.BoxGeometry(0.14, 1.0, 0.04), black, g, 0, 2.875, 0.035);
+  mesh(new THREE.BoxGeometry(3.22, 0.62, 0.04), black, g, 0, 3.66, 0.035);
+  mesh(new THREE.BoxGeometry(3.22, 0.08, 0.04), black, g, 0, 2.36, 0.035);
+  const b = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 0.34), new THREE.MeshStandardMaterial({ map: board, roughness: 0.5, emissive: "#ff8c1a", emissiveIntensity: 0.15, emissiveMap: board }));
+  b.position.set(0, 3.68, 0.005);
+  b.rotation.y = Math.PI;
+  g.add(b);
+  cabRoom(g, { front: 0.2, dir: -1, width: 3.0, floor: 1.35, top: 3.45, depth: 2.1, deskTop: 2.3, crewFloor: 1.3, manned });
+  // The headlight in its pod on the roof edge, and the horn beside it.
+  mesh(new THREE.BoxGeometry(0.62, 0.26, 0.34), black, g, 0, 4.02, 0.12);
+  mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.04, 18), mat("#2a2c30", 0.4, 0.6), g, 0, 4.02, -0.06).rotation.x = Math.PI / 2;
+  const head = mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.04, 18), LAMP(), g, 0, 4.02, -0.08);
+  head.rotation.x = Math.PI / 2;
+  head.userData.lamp = true;
+  mesh(new THREE.CylinderGeometry(0.06, 0.025, 0.38, 10), STEEL(), g, 0.62, 4.06, 0.3).rotation.x = -Math.PI / 2;
+  if (leading) {
+    const hg = new THREE.Sprite(new THREE.SpriteMaterial({ map: TAIL_GLOW.map, color: 0xfff2c0, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, fog: false }));
+    hg.scale.set(1.2, 1.2, 1);
+    hg.position.set(0, 4.02, -0.25);
+    // Lit only in the dark with HEAD on (the scene's headlight update finds it by this flag).
+    hg.userData.headGlow = true;
+    g.add(hg);
+  }
+  // The lower front: yellow, crossed by the car's band and the maroon line, the marker lamps at the corners.
+  mesh(new THREE.BoxGeometry(3.3, 0.57, 0.045), mat("#f2c200", 0.45, 0.2), g, 0, 2.045, 0.035);
+  mesh(new THREE.BoxGeometry(3.3, 0.3, 0.045), mat(band, 0.45, 0.2), g, 0, 1.6, 0.035);
+  mesh(new THREE.BoxGeometry(3.3, 0.16, 0.045), mat(EMU_MAROON, 0.5, 0.2), g, 0, 1.16, 0.035);
+  for (const s of [-1, 1]) {
+    mesh(new THREE.BoxGeometry(0.5, 0.2, 0.05), black, g, s * 1.25, 2.05, 0.0);
+    for (const [dx, c] of [
+      [0.12, 0xfff4cf],
+      [-0.12, 0xff3b30],
+    ] as [number, number][]) {
+      const m = mesh(new THREE.CylinderGeometry(0.065, 0.065, 0.04, 14), new THREE.MeshBasicMaterial({ color: c, toneMapped: false }), g, s * (1.25 + dx), 2.05, -0.04);
+      m.rotation.x = Math.PI / 2;
+    }
+    // Grab rails beside the windscreens, footsteps under the front.
+    mesh(new THREE.CylinderGeometry(0.022, 0.022, 1.2, 6), mat("#d9dcdf", 0.3, 0.8), g, s * 1.67, 2.8, -0.05);
+    mesh(new THREE.BoxGeometry(0.42, 0.05, 0.22), mat("#2b2e33", 0.6, 0.5), g, s * 1.2, 0.82, -0.12);
+  }
+  // The anti-climber, the centre coupler, the skirt.
+  const steel = mat("#3a3d42", 0.5, 0.6);
+  mesh(new THREE.BoxGeometry(2.4, 0.36, 0.22), steel, g, 0, 1.0, -0.05);
+  for (const y of [0.92, 1.0, 1.08]) mesh(new THREE.BoxGeometry(2.3, 0.03, 0.05), mat("#55595f", 0.5, 0.6), g, 0, y, -0.18);
+  mesh(new THREE.BoxGeometry(0.34, 0.26, 0.55), steel, g, 0, 0.84, -0.3);
+  mesh(new THREE.BoxGeometry(0.5, 0.36, 0.14), mat("#1b1d21", 0.5, 0.6), g, 0, 0.84, -0.6);
+  mesh(new THREE.BoxGeometry(2.9, 0.34, 0.06), mat("#2b2e33", 0.6, 0.5), g, 0, 0.6, -0.02);
 }
 
 /** The roof headlights and lamps of a loco, so the scene can light them at night or in tunnels. */
@@ -1612,75 +2685,6 @@ function modelElectric(livery0: string, kind: Electric) {
   return m;
 }
 
-/**
- * A Mumbai local's driving car from the WAG-9 model: the same body and pantographs, in the suburban colours (light
- * grey with the purple band), stretched to the car's length. Its nose is at z = 0, facing -z. Null until loaded.
- */
-export function emuCabModel(len: number) {
-  const m = model("wag9");
-  if (!m) return null;
-  swapPantographs(m, LOCOS.wag9.len);
-  paint(m, "body", "#e4e1da");
-  paint(m, "stripe", "#6e2a6a");
-  paint(m, "roof", "#a9adb2");
-  paint(m, "lettering", "#6e2a6a");
-  yellowFront(m);
-  // The motorman and the guard's mate in the leading cab (the rear car is the same body turned round).
-  cabInterior(m, 0, -1, true);
-  cabInterior(m, LOCOS.wag9.len, 1, false);
-  const size = m.userData.size as THREE.Vector3;
-  m.scale.z = (len - 0.12) / size.z;
-  return m;
-}
-
-const EMU_YELLOW = new THREE.MeshStandardMaterial({ color: "#f7d117", roughness: 0.45, metalness: 0.2 });
-
-/**
- * The local's yellow front, on the model itself: the body and roof faces of the nose that look forward (towards
- * -z, in the front 2.2 m, above the buffer beam) are split off into a yellow material, so the colour follows the cab's real shape.
- */
-function yellowFront(m: THREE.Object3D) {
-  m.updateMatrixWorld(true);
-  const inv = m.matrixWorld.clone().invert();
-  const a = new THREE.Vector3();
-  const b = new THREE.Vector3();
-  const c = new THREE.Vector3();
-  const n = new THREE.Vector3();
-  m.traverse((o) => {
-    const mesh = o as THREE.Mesh;
-    if (!mesh.isMesh || Array.isArray(mesh.material) || !["body", "roof"].includes(mesh.material.name)) return;
-    const geo = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
-    const toM = inv.clone().multiply(mesh.matrixWorld);
-    const pos = geo.attributes.position;
-    const keep: number[] = [];
-    const front: number[] = [];
-    for (let t = 0; t < pos.count / 3; t++) {
-      a.fromBufferAttribute(pos, t * 3).applyMatrix4(toM);
-      b.fromBufferAttribute(pos, t * 3 + 1).applyMatrix4(toM);
-      c.fromBufferAttribute(pos, t * 3 + 2).applyMatrix4(toM);
-      n.crossVectors(b.clone().sub(a), c.clone().sub(a)).normalize();
-      const zc = (a.z + b.z + c.z) / 3;
-      // Above the buffer beam (the buffers face forward too, and stay grey).
-      const yc = (a.y + b.y + c.y) / 3;
-      (zc < 2.2 && yc > 1.5 && n.z < -0.3 ? front : keep).push(t);
-    }
-    if (!front.length) return;
-    // Triangles reordered: the rest first, then the front, as two groups with their own materials.
-    const out = new THREE.BufferGeometry();
-    for (const [name, attr] of Object.entries(geo.attributes)) {
-      const src = attr as THREE.BufferAttribute;
-      const arr = new (src.array.constructor as Float32ArrayConstructor)(src.array.length);
-      let k = 0;
-      for (const t of [...keep, ...front]) for (let v = 0; v < 3; v++) for (let i = 0; i < src.itemSize; i++) arr[k++] = src.array[(t * 3 + v) * src.itemSize + i];
-      out.setAttribute(name, new THREE.BufferAttribute(arr, src.itemSize, src.normalized));
-    }
-    out.addGroup(0, keep.length * 3, 0);
-    out.addGroup(keep.length * 3, front.length * 3, 1);
-    mesh.geometry = out;
-    mesh.material = [mesh.material, EMU_YELLOW];
-  });
-}
-
 /** See-through tinted window glass for the coach model (its own glass is solid dark). */
 const COACH_GLASS = new THREE.MeshStandardMaterial({ color: "#1b2733", roughness: 0.1, metalness: 0.4, transparent: true, opacity: 0.42, depthWrite: false });
 /**
@@ -1688,6 +2692,8 @@ const COACH_GLASS = new THREE.MeshStandardMaterial({ color: "#1b2733", roughness
  * coach's own shadow, so it takes no shadows and carries its own soft light.
  */
 const COACH_INSIDE = new THREE.MeshStandardMaterial({ color: "#cfc6b0", roughness: 0.9, side: THREE.BackSide, emissive: "#5c5546" });
+/** The same, for an inside built from panels that face into the room. */
+const COACH_INSIDE_FACE = new THREE.MeshStandardMaterial({ color: "#cfc6b0", roughness: 0.9, emissive: "#5c5546" });
 /** The seats and passengers, merged into one vertex-coloured mesh per coach, lit softly by the cabin lights. */
 const PAX_MAT = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, emissive: "#3a3a3a" });
 const PAX_SHIRTS = ["#9cc3e6", "#f1f1f1", "#f7c9d0", "#cfe8d0", "#e9d8a6", "#b8c6db", "#ff9f43", "#5c6b7a", "#c1272d", "#2a9d8f", "#e63946", "#9b5de5", "#f4a261", "#00bbf9"];
@@ -1740,9 +2746,11 @@ function dropModelInterior(m: THREE.Object3D) {
  * The inside of a coach, seen through its windows (1.76-2.51 m up): the walls, rows of seat backs, and passengers
  * seated by the windows (a general coach fuller, sleeper and AC ones quieter; on the Mumbai local, standing in the
  * aisle too). Plain colours throughout, so a whole train's interiors merge into a few draws; nothing casts shadows.
- * seed: the coach's label, so each coach keeps its own passengers.
+ * seed: the coach's label, so each coach keeps its own passengers. gaps: stretches (z from, z to) left open from side to
+ * side, with no walls, seats or people (the Mumbai local's doorways, which face each other: looking in at one door,
+ * you see out of the one opposite).
  */
-export function coachInside(g: THREE.Object3D, len: number, id: CoachId | "emu", seed: string) {
+export function coachInside(g: THREE.Object3D, len: number, id: CoachId | "emu", seed: string, gaps: [number, number][] = []) {
   let h = 2166136261;
   for (let i = 0; i < seed.length; i++) h = Math.imul(h ^ seed.charCodeAt(i), 16777619);
   const rnd = () => {
@@ -1750,10 +2758,43 @@ export function coachInside(g: THREE.Object3D, len: number, id: CoachId | "emu",
     h = Math.imul(h ^ (h >>> 13), 3266489909);
     return ((h ^= h >>> 16) >>> 0) / 4294967296;
   };
-  const shell = new THREE.Mesh(new THREE.BoxGeometry(2.72, 1.8, len - 1.4), COACH_INSIDE);
-  shell.position.set(0, 2.05, len / 2);
-  shell.userData.keep = true;
-  g.add(shell);
+  if (!gaps.length) {
+    const shell = new THREE.Mesh(new THREE.BoxGeometry(2.72, 1.8, len - 1.4), COACH_INSIDE);
+    shell.position.set(0, 2.05, len / 2);
+    shell.userData.keep = true;
+    g.add(shell);
+  } else {
+    // The same room from panels facing inwards: floor, ceiling and the end walls whole, the side walls stopping at
+    // each gap.
+    const room = new THREE.Group();
+    room.userData.keep = true;
+    const panel = (w: number, h: number, x: number, y: number, z: number, rx: number, ry: number) => {
+      const p = new THREE.Mesh(new THREE.PlaneGeometry(w, h), COACH_INSIDE_FACE);
+      p.position.set(x, y, z);
+      p.rotation.set(rx, ry, 0, "YXZ");
+      room.add(p);
+    };
+    const z0 = 0.7;
+    const z1 = len - 0.7;
+    panel(2.72, z1 - z0, 0, 1.15, len / 2, -Math.PI / 2, 0);
+    panel(2.72, z1 - z0, 0, 2.95, len / 2, Math.PI / 2, 0);
+    panel(2.72, 1.8, 0, 2.05, z0, 0, 0);
+    panel(2.72, 1.8, 0, 2.05, z1, 0, Math.PI);
+    const cuts = [...gaps].sort((a, b) => a[0] - b[0]);
+    let from = z0;
+    for (const [a, b] of [...cuts, [z1, z1] as [number, number]]) {
+      const to = Math.min(a, z1);
+      if (to - from > 0.05) for (const sx of [-1, 1]) panel(to - from, 1.8, sx * 1.36, 2.05, (from + to) / 2, 0, -sx * (Math.PI / 2));
+      from = Math.max(from, b);
+    }
+    // In the coach's own light, out of its shadow (the merge would have the floor catch the roof's shadow: black).
+    mergeStatic(room).traverse((o) => {
+      o.castShadow = false;
+      o.receiveShadow = false;
+    });
+    g.add(room);
+  }
+  const inGap = (z: number) => gaps.some(([a, b]) => z > a - 0.3 && z < b + 0.3);
   // Seats and people in their own group, merged on their own (not with the coach's outside) so they can skip shadows.
   const inner = new THREE.Group();
   const ac = id === "3a" || id === "2a" || id === "1a" || id === "cc";
@@ -1770,12 +2811,13 @@ export function coachInside(g: THREE.Object3D, len: number, id: CoachId | "emu",
     parts.push(mesh(new THREE.SphereGeometry(0.115 * k, 8, 4, 0, Math.PI * 2, 0, Math.PI / 2), mat(rnd() < 0.2 ? "#7a7a7a" : "#16110e", 0.9), inner, x, y + (seated ? 0.65 : 0.73) * k, z));
   };
   for (let z = 2.2; z < len - 2; z += id === "emu" ? 1.5 : 1.35) {
+    if (inGap(z) || inGap(z + 0.32)) continue;
     for (const s of [-1, 1]) {
       parts.push(mesh(new THREE.BoxGeometry(0.95, 0.72, 0.1), seatC, inner, s * 0.82, 1.72, z + 0.32));
       for (const x of [0.95, 0.5]) if (rnd() < fill) person(s * x, z, true);
     }
     // The local: people standing in the aisle and by the doors as well.
-    if (id === "emu") for (const x of [-0.15, 0.2]) if (rnd() < 0.7) person(x + (rnd() - 0.5) * 0.2, z + 0.7, false);
+    if (id === "emu" && !inGap(z + 0.7)) for (const x of [-0.15, 0.2]) if (rnd() < 0.7) person(x + (rnd() - 0.5) * 0.2, z + 0.7, false);
   }
   // One mesh of vertex colours for the whole interior, in the cabin light and out of the shadows.
   mergeStatic(inner);
@@ -1880,7 +2922,9 @@ export function buildRake(r: Rake, dest: string, pantoUp = true) {
           ? buildWag12(r.locoLivery, pantoUp)
           : r.loco === "wap7" || r.loco === "wag9" || r.loco === "wap5"
             ? (modelElectric(r.locoLivery, r.loco) ?? buildWap7(r.locoLivery, pantoUp, r.loco))
-            : buildWap7(r.locoLivery, pantoUp, r.loco as Electric);
+            : r.loco === "wap4" || r.loco === "wag7"
+              ? buildBoxCab(r.locoLivery, pantoUp, r.loco)
+              : buildWap7(r.locoLivery, pantoUp, r.loco as Electric);
   g.add(loco);
   let z = LOCOS[r.loco === "emu" ? "wap7" : r.loco].len;
   const labels = coachLabels(r.coaches);
@@ -1889,7 +2933,7 @@ export function buildRake(r: Rake, dest: string, pantoUp = true) {
     // rubber gangway bellows that join them.
     const prev = i === 0 ? "loco" : r.coaches[i - 1];
     coupling(g, z, prev !== "loco" && prev !== "bcn" && id !== "bcn");
-    const c = id === "bcn" ? buildWagon() : (modelCoach(id, r.livery, labels[i], dest) ?? buildCoach(id, r.livery, labels[i], dest));
+    const c = id === "bcn" ? buildWagon() : id === "eog" ? buildPowerCar(r.livery, labels[i], coachLen(id, r.family)) : (modelCoach(id, r.livery, labels[i], dest) ?? buildCoach(id, r.livery, labels[i], dest));
     c.position.z = z;
     g.add(c);
     z += coachLen(id, r.family);

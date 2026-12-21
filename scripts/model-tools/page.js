@@ -305,6 +305,18 @@ window.boneNames = async (url) => {
 /** Pictures of a converted GLB (front three-quarter, side, top), as PNG data URLs: to check a conversion by eye. */
 window.previewModel = async (url) => {
   const gltf = await new GLTFLoader().loadAsync(url);
+  // A shrunk model (quantize.mjs): positions back into metres, as the game does on loading.
+  gltf.scene.traverse((o) => {
+    const q = o.isMesh && o.geometry.userData.q;
+    if (!q || o.geometry.userData.restored) return;
+    o.geometry.userData.restored = true;
+    const p = o.geometry.attributes.position;
+    const pos = new Float32Array(p.count * 3);
+    for (let i = 0; i < p.count; i++) for (let c = 0; c < 3; c++) pos[i * 3 + c] = p.getComponent(i, c) * q.half[c] + q.mid[c];
+    o.geometry.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    o.geometry.computeBoundingBox();
+    o.geometry.computeBoundingSphere();
+  });
   const scene = new THREE.Scene();
   scene.background = new THREE.Color("#b8c4cf");
   scene.add(new THREE.HemisphereLight("#ffffff", "#666655", 1.6));

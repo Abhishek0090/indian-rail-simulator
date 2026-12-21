@@ -27,6 +27,47 @@ export function modelsSettled() {
   return true;
 }
 
+/**
+ * Positions and normals of a shrunk model (scripts/model-tools/quantize.mjs: 16-bit positions in each part's box,
+ * stored in geometry.userData.q, and 8-bit normals) turned back into ordinary floats in metres, so everything that
+ * reads, merges or moves a model's geometry works on it as on any other. The download is about half the size.
+ */
+function dequantize(root: THREE.Object3D) {
+  const seen = new Set<THREE.BufferGeometry>();
+  root.traverse((o) => {
+    const g = (o as THREE.Mesh).geometry;
+    if (!(o as THREE.Mesh).isMesh || seen.has(g)) return;
+    seen.add(g);
+    const q = g.userData.q as { mid: number[]; half: number[] } | undefined;
+    if (!q) return;
+    const p = g.getAttribute("position");
+    const pos = new Float32Array(p.count * 3);
+    for (let i = 0; i < p.count; i++) {
+      pos[i * 3] = p.getX(i) * q.half[0] + q.mid[0];
+      pos[i * 3 + 1] = p.getY(i) * q.half[1] + q.mid[1];
+      pos[i * 3 + 2] = p.getZ(i) * q.half[2] + q.mid[2];
+    }
+    g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    const n = g.getAttribute("normal");
+    if (n) {
+      const nrm = new Float32Array(n.count * 3);
+      for (let i = 0; i < n.count; i++) {
+        const x = n.getX(i);
+        const y = n.getY(i);
+        const z = n.getZ(i);
+        const l = Math.hypot(x, y, z) || 1;
+        nrm[i * 3] = x / l;
+        nrm[i * 3 + 1] = y / l;
+        nrm[i * 3 + 2] = z / l;
+      }
+      g.setAttribute("normal", new THREE.BufferAttribute(nrm, 3));
+    }
+    delete g.userData.q;
+    g.computeBoundingBox();
+    g.computeBoundingSphere();
+  });
+}
+
 /** Starts loading the models (once). */
 export function loadModels(ids: ModelId[] = ALL_MODELS) {
   const loader = new GLTFLoader();
@@ -36,6 +77,7 @@ export function loadModels(ids: ModelId[] = ALL_MODELS) {
     loader.load(
       `models/${id}.glb`,
       (gltf) => {
+        dequantize(gltf.scene);
         // Copies share these: releaseTree must leave them for the next copy.
         gltf.scene.traverse((o) => {
           const mesh = o as THREE.Mesh;

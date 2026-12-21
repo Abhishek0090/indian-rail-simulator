@@ -45,6 +45,10 @@ export interface Vehicle {
 export type Notch = -5 | -4 | -3 | -2 | -1 | 0 | 1 | 2 | 3 | 4;
 export type Aspect = "G" | "YY" | "Y" | "R";
 export type Phase = "select" | "dwell" | "run" | "done";
+/** Reverse moves: top speed (km/h) and how far back (m) behind the furthest point reached. */
+const REVERSE_KMH = 15;
+const REVERSE_LIMIT = 400;
+
 export type View = "cab" | "chase" | "side" | "top" | "front" | "track" | "window" | "rear" | "free";
 /** The cameras, in the order VIEW steps through them. Only "free" can be dragged and zoomed; the rest are fixed. */
 export const VIEWS: View[] = ["cab", "chase", "side", "top", "front", "track", "window", "rear", "free"];
@@ -193,6 +197,15 @@ export class LocalGame implements ArcadeGame {
   private weatherTold = false;
   /** Cab switches: the headlight (on from the start, as Indian Railways runs them), the hazard flasher, the wipers. */
   headlight = true;
+  /**
+   * The reverser: forward, or reverse to back the train up (say after running past the platform mark). Thrown only at
+   * a stand with the power off; in reverse the train moves at shunting speed (15 km/h at most), and no further back
+   * than 400 m (REVERSE_LIMIT) behind the furthest point it reached.
+   */
+  reverse = false;
+  /** The furthest point reached (for the reverse limit) and how long the train has stood still. */
+  private furthest = 0;
+  private stillT = 0;
   flasher = false;
   wipers = false;
   private headWarned = false;
@@ -319,7 +332,9 @@ export class LocalGame implements ArcadeGame {
     }
     this.t = s.t;
     this.pos = s.pos;
+    this.furthest = s.pos;
     this.v = 0;
+    this.reverse = false;
     this.notch = -4;
     this.next = s.next;
     this.points = s.points;
@@ -793,6 +808,18 @@ export class LocalGame implements ArcadeGame {
     } else if (id === "wiper") {
       this.wipers = !this.wipers;
       this.ev.onSound?.("clank");
+    } else if (id === "reverse") {
+      if (this.v > 0.3) {
+        this.say("STOP FIRST", "The reverser moves only at a stand", "bad");
+        return;
+      }
+      if (this.notch > 0) {
+        this.say("POWER OFF FIRST", "Put the controller to N or brake, then the reverser", "bad");
+        return;
+      }
+      this.reverse = !this.reverse;
+      this.ev.onSound?.("clank");
+      this.say(this.reverse ? "REVERSER: REVERSE" : "REVERSER: FORWARD", this.reverse ? "Back up at 15 km/h at most. Watch behind (last coach view)" : "Ready to run forward", "info");
     }
   }
 
@@ -801,6 +828,7 @@ export class LocalGame implements ArcadeGame {
     if (id === "head") return this.headlight;
     if (id === "flasher") return this.flasher;
     if (id === "wiper") return this.wipers;
+    if (id === "reverse") return this.reverse;
     return id === "panto" ? this.panto : id === "vcb" ? this.vcb : id === "sand" ? this.sanding > 0 : false;
   }
 
@@ -906,6 +934,7 @@ export class LocalGame implements ArcadeGame {
     this.status = "running";
     // Back on the line after the inquiry, stopped short of where it went wrong, signals cleared.
     this.v = 0;
+    this.reverse = false;
     this.notch = -4;
     this.emergency = 0;
     this.pos = Math.max(0, this.pos - 120);
@@ -933,6 +962,7 @@ export class LocalGame implements ArcadeGame {
     this.banker = false;
     this.t = 0;
     this.v = 0;
+    this.reverse = false;
     this.notch = -4;
     this.emergency = 0;
     this.stats = { perfect: 0, onTime: 0, late: 0, overshoots: 0, overspeed: 0 };
@@ -1829,6 +1859,11 @@ export class LocalGame implements ArcadeGame {
       // Held on the brakes, the train does not roll back.
       if (this.v <= 0 && (n <= 0 || bf > 0.05) && a < 0) a = 0;
     }
+    // In reverse: shunting speed, 15 km/h at most (the power cut and the brakes applied above it).
+    if (this.reverse) {
+      if (this.v > REVERSE_KMH / 3.6 - 0.3 && a > 0) a = 0;
+      if (this.v > REVERSE_KMH / 3.6) a = Math.min(a, -0.4);
+    }
     this.v = Math.max(0, this.v + a * dt);
     // The air brakes hiss as the train comes to a stand after a run.
     if (this.v > 3) this.rolled = true;
@@ -1841,7 +1876,16 @@ export class LocalGame implements ArcadeGame {
       if (this.v === 0) this.emergency = 0;
     }
     const before = this.pos;
-    this.pos += this.v * dt;
+    this.pos += (this.reverse ? -1 : 1) * this.v * dt;
+    // How far back a reverse move may go: not past the line's start, nor far behind the furthest point reached.
+    if (this.pos > this.furthest || this.furthest - this.pos > REVERSE_LIMIT + 200) this.furthest = this.pos;
+    const back = Math.max(0, this.furthest - REVERSE_LIMIT);
+    if (this.reverse && this.pos < back) {
+      this.pos = back;
+      if (this.v > 0.2 && !this.ghost) this.say("END OF REVERSE MOVE", `No further back than ${REVERSE_LIMIT} m`, "bad");
+      this.v = 0;
+    }
+    this.stillT = this.v < 0.05 ? this.stillT + dt : 0;
     this.trackHits(before);
 
     this.checkSignals(before, dt);
@@ -2043,8 +2087,15 @@ export class LocalGame implements ArcadeGame {
       }
       this.v = 0;
     }
-    // Stopped alongside the platform: a halt. Stopped further back (at a signal) is just waiting.
-    if (this.v < 0.05 && this.notch <= 0 && togo < 45 && togo > -this.platformLen * 0.6) {
+    // Stopped alongside the platform: a halt. Stopped further back (at a signal) is just waiting. Stopped more than
+    // 3 m past the mark, the halt waits 5 s, time to throw the reverser and back up (in reverse it never counts
+    // there); backed up to the mark, it counts once the train has stood 1.5 s.
+    const settled = togo >= -3 ? !this.reverse || this.stillT > 1.5 : !this.reverse && this.stillT > 5;
+    if (this.v < 0.05 && this.notch <= 0 && togo < 45 && togo > -this.platformLen * 0.6 && settled) {
+      if (this.reverse) {
+        this.reverse = false;
+        this.say("REVERSER: FORWARD", "Put back to forward at the halt", "info");
+      }
       this.arrive(h, -togo);
       return;
     }

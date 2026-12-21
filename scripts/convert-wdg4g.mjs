@@ -17,6 +17,8 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { MeshoptSimplifier } from "meshoptimizer";
 
+import { quantizeGlb } from "./model-tools/quantize.mjs";
+
 const src = process.argv[2];
 if (!src) {
   console.error('usage: node scripts/convert-wdg4g.mjs "path/to/WDG 4G.glb"');
@@ -221,5 +223,6 @@ jh.writeUInt32LE(0x4e4f534a, 4);
 const bh = Buffer.alloc(8);
 bh.writeUInt32LE(binChunk.length, 0);
 bh.writeUInt32LE(0x004e4942, 4);
-writeFileSync(out, Buffer.concat([header, jh, jsonChunk, bh, binChunk]));
+// Shrunk (positions and normals as small integers, scripts/model-tools/quantize.mjs): about half the size.
+writeFileSync(out, quantizeGlb(Buffer.concat([header, jh, jsonChunk, bh, binChunk])));
 console.log(`${out}: ${nodes.length} parts, ${Math.round(before)} -> ${Math.round(after)} triangles (wheels copied to the rear bogie), ${(binOut.length / 1024 / 1024).toFixed(2)} MB of geometry`);

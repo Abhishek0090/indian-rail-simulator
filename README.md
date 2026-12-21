@@ -34,9 +34,9 @@ Node.js 20.9 or newer.
   weight and speed, or build your own: every engine drawn side-on in its livery with power, top speed, weight,
   tractive effort and wheel arrangement, the selected engine's full figures and livery swatches, and every coach
   type drawn with its seats or berths and a counter. The 3D showroom beside the panel shows the train.
-- **Mumbai local:** built from the same coach model as the express coaches, repainted off-white with the purple
-  suburban band (green on the ladies' cars), three open doorways a side, yellow-capped driving cabs and
-  pantographs on the motor cars.
+- **Mumbai local:** built in code: off-white cars with the purple suburban band (green on the ladies' cars, gold
+  on first class) and the maroon line, three open doorways a side, barred open windows, passengers seated and
+  standing, yellow-fronted driving cabs with the destination board, and pantographs on the motor cars.
 - **Coaches:** LHB, ICF, double-decker and freight wagons. Ready-made trains, or build your own rake of up to 22 coaches.
 - **Driving:** power and brake notches, air brakes that fill and release over seconds, 4-aspect signals,
   calling-on signals, speed boards, caution orders, level crossings with whistle boards, stopping on the marker,
@@ -105,11 +105,20 @@ five lines run close together, drawn larger in a box over the Bay of Bengal. The
 colours, two columns of them beside the map so the step fits on one screen; past eight routes the list gets pages.
 Tap a line or a name to pick it (`src/games/local/route-map.tsx`).
 
-**Mumbai local:** its driving cars at both ends are the WAG-9 model in the suburban colours (light grey, purple
-band), coupled to the coaches with bellows (`emuCabModel` in `stock3d.ts`). The yellow front is the model's own: when the
-car is built, the nose faces that look forward (above the buffer beam) are split off into a yellow material, so the
-colour follows the cab's real shape round the barred windscreens; the destination board ("CSMT F") is a decal under
-them. Its picture in the menus (`public/stock-hd/loco-emu-local.webp`) is rendered from it. The
+**Mumbai local:** built in code (`buildEmuSet` in `stock3d.ts`) from the suburban car's section (`EMU_SECTION`:
+the underframe edge, the maroon line, the band under the windows, the window band, the shoulder, the roof), swept
+along each 20 m car and painted in its vertices, the way the Vande Bharat is. Three open doorways a side with their
+frames, step and grab pole; barred open windows; the passengers seated and standing (in the aisle and the
+doorways) under a ceiling; roof ventilators; a pantograph on each motor car; bogies and underframe boxes. The
+driving cars at both ends ease into a flat cab front like today's Mumbai locals: two big windscreens in a black
+glazing surround running up to the LED destination board ("CSMT F"), the cab behind (crewed at the front), the
+single headlight in its pod on the roof edge, white and red marker lamps at the corners, the yellow lower front
+crossed by the car's band and the maroon line, grab rails and footsteps, the anti-climber and the centre coupler
+(no side buffers). The bodies are drawn from both sides (`EMU_PAINT`), so looking up through an open doorway shows
+the inside of the walls and roof. The inside is open from side to side at each doorway (`coachInside`'s gaps: no
+walls, seats or people there), so looking in at one door you see out of the door opposite; the floor, the step and
+the walls are in the coach's own light, out of the body's shadow. A solid floor runs the whole length, wall to
+wall (the end doorways stand over the bogies: without it the wheels showed black through the floor). Its picture in the menus (`public/stock-hd/loco-emu-local.webp`) is rendered from it. The
 Garage's route cards use the same colours as the route map.
 
 **Coaches:** besides general, sleeper, AC 3-tier, pantry, chair car, double-decker and power cars there are AC
@@ -125,9 +134,8 @@ carrying on (the time it had left, doors open, the guard's bell as it was). A co
 **Cabs and crew in every engine:** the engines built in code (WAP-5, WAP-4, WAG-7, WAG-12B, WDM-3A, WDP-4D, WDG-4)
 have see-through tinted windscreens with a cab room behind (`cabRoom` in `stock3d.ts`: walls, desk, seats, and the
 crew seated in the leading cab; on the WAG-12B only the leading section's). The EMD diesels have their own cab eye
-and headlight positions, with the diesel cab set moved to their cab at the front. The Vande Bharat's nose has its windscreen
-panel cut out (the flat panel along the slope; the rounded corners stay), tinted glass over the opening and the cab
-room behind, crewed in the leading driving car only. **Cabs and crew:** the WAG-9 body (WAP-7, WAG-9 and the Mumbai local's driving cars) has its cabs fitted inside,
+and headlight positions, with the diesel cab set moved to their cab at the front. The Vande Bharat's wraparound windscreen
+has tinted glass and the cab room behind, crewed in the leading driving car only. **Cabs and crew:** the WAG-9 body (WAP-7 and WAG-9) has its cabs fitted inside,
 so the windscreens no longer show straight through: walls, floor and ceiling, the control desk with its lamps, two
 seats, and in the leading cab the loco pilot (left) and assistant sitting at the controls (`cabInterior` in
 `stock3d.ts`; the seated figures are built from simple parts, as the person model only stands). The station master
@@ -167,10 +175,54 @@ aisle as well. The seats and people of a coach are merged into one mesh out of t
 dark interior (its berths, 1.8-2.6 m up) is taken out when a coach is built: on one side it filled the windows
 black.
 
+**Vande Bharat:** built in code from a carbody section (`VB_SECTION` in `stock3d.ts`: the skirt, the flat side,
+the curved shoulder and the roof), swept along each car and painted strip by strip in its vertices: white with blue
+lines or orange with black lines, a black window band with the windows cut in (tinted glass, passengers seated
+inside), plug doors at the ends, the roof's air-conditioning fairings, sealed gangways. The nose is lofted through
+28 sections from a rounded tip to the full section (its top, width and underside following smooth curves): the
+livery colour sweeps down over the lower nose, a black surround wraps the windscreen over its top, LED headlights
+sit on the tip. Every car of every set shares one material, so the 16 cars merge into a few draws (`mergeStatic`
+keeps a mesh's own vertex colours).
+
+**WAG-12B:** built in code from its own section (`W12_SECTION` in `stock3d.ts`: the dark frame, the low line, the
+body colour, the cream band, the upper side, the chamfered roof edge), swept and painted in its vertices like the
+Vande Bharat: two 17.5 m sections back to back with the bellows between. Each has a raked cab front lofted over a
+short nose (the livery lines sweep down to it), the windscreen in a black frame with the cab behind (crewed in the
+leading section), the yellow front panel (cream on the red livery) with a lamp pair low on the nose and one high on
+the cab, red markers, buffers, coupler and cowcatcher; the cab side window and door with handrails; three louvred
+cooling grilles a side; the class and number plate; the pantograph (raised on the leading section), roof hatches,
+insulators and the busbar; two Bo-Bo bogies whose wheels turn, and the transformer tank between them. Its cab eye
+and lamps are its own (`EYE.wag12`); the cab set moves to it.
+
+**WAP-4, WAG-7, power car and BCN wagon:** built in code the same way, each from its own section swept along it
+and painted in its vertices (`sectionRing`/`sectionClass` in `stock3d.ts`). The WAP-4 and WAG-7 (`buildBoxCab`): the
+box body rounded into a flat cab face at each end, with the cream band and line carried across it, two windscreens
+and the centre pillar, sun visor and wipers, the twin headlight pod on the roof edge, white and red markers, the
+number, handrails and footsteps, the cab behind (crewed at the front); cab side windows, four louvred grilles a side,
+the class plate, two pantographs with the circuit breaker, insulators and busbar, Co-Co bogies whose wheels turn,
+the transformer tank, buffer beams and cattle guards. Their own cab eye and lamps (`EYE.boxcab`). The power car
+(`buildPowerCar`, any coach livery): the guard and luggage compartment with its double sliding door and solid
+tinted windows, three big louvred grilles over the generator room, the vestibule door, exhaust stacks and radiator
+fans on the roof, the fuel tank underneath. The BCN wagon (`buildWagon`): the box body with its curved roof,
+vertical ribs, two sliding doors a side on their rails with lock bars, ribbed ends, the hand brake wheel, the
+lettering, the centre sill, centre buffer couplers and freight bogies.
+
 **Platform shelters:** beyond each end of a platform's canopy stands a shelter from the station model
 (`public/models/platform.glb`): an umbrella canopy on columns, benches, hanging boards, lamps and clocks.
 
-**Diesel smoke:** dense and dark, a puff every 0.06-0.16 s from the stack, dark grey at idle and black under power.
+**Diesel smoke:** dense and dark, a puff every 0.06-0.16 s from the stack, dark grey at idle and black under power,
+spreading to about 3.5 m: a plume from the stack, not a cloud over the train.
+
+**Diesel sound:** with no recordings of the engine, it is made in the game: soft tones at the cylinders' firing rate
+and half of it, and the exhaust beat (low-passed noise pulsed at the firing rate), slow and deep on the ALCO, quicker
+on the EMD/GE diesels, opening up with the power. The square and sawtooth waves it used before sounded torn. A
+limiter before the speakers keeps everything together (engine, wheels, horn, announcements) from ever clipping.
+
+**Reverser:** REVERSE (X) in the cab panel puts the train in reverse, only at a stand with the power off ("STOP
+FIRST", "POWER OFF FIRST" otherwise). In reverse the train backs at shunting speed, 15 km/h at most, no further than
+400 m behind the furthest point it reached; signals, crossings and points only count going forward. Stopped more
+than 3 m past a halt's mark, the halt waits 5 s before it counts, time to throw the reverser and back up to the mark;
+backed up, it counts once the train has stood 1.5 s, and the reverser goes back to forward.
 
 **Curves:** long station pieces (platform canopies, the train shed at CSMT, the loop rails and their bed) are built
 in sections a few metres long, so they bend with the track; as single long boxes they cut straight across a curve.
@@ -178,11 +230,14 @@ in sections a few metres long, so they bend with the track; as single long boxes
 ## Engine and coach pictures
 
 The Garage and the ready-made train cards show pictures rendered from the game's own 3D models
-(`public/stock-hd/`, a straight side view 720 px wide with a transparent background, 10-35 KB each): every engine in each of its
+(`public/stock-hd/`, a straight side view 1,440 px wide with a transparent background, 15-55 KB each, sharp on the
+Garage's big card at 2x): every engine in each of its
 liveries (`loco-<id>-<livery>.webp`) and every coach in each coach livery (`coach-<id>-<livery>.webp`, the wagon
 `coach-bcn.webp`). All show the same 6.1 m of height, so engines and coaches line up at one scale. The "Your train" strip
 (yard.tsx RakeStrip) shows the coupled train in the same pictures. The Mumbai local's picture is its driving car (`loco-emu-local.webp`). After changing a model or livery, render them again (the game in `#showroom` mode,
-only the train visible, side on).
+only the train visible, side on, in a 2560 x 1440 window at 2x so the vehicle covers about 2,400 real pixels; each
+shot taken on black and on white, the transparency worked out from the difference so dark liveries keep their
+colour and edges stay clean), and bump `PIC_VERSION` in `src/games/local/art.tsx`.
 
 ## Loading
 
@@ -328,13 +383,22 @@ Full steps are in `indian-train-yatra-share/HOW-TO-SETUP.md`.
 to pick one), colours materials by name, simplifies heavy parts (meshoptimizer) and scales each model to its real
 length. Per model: `budget` (about that many triangles in all), `wheels` (meshes kept apart as turning wheelsets),
 `byMesh` (a mesh under a material of its own, to paint it apart), `keepInside` (only the parts inside a box), `flip`
-(turn it end for end), `partFloor` (the fewest triangles a part keeps under a budget), `removeMaterials`, and
-`quantize` (positions and normals stored as small integers, KHR_mesh_quantization, which three.js reads as is: about
-half the size; `scripts/model-tools/quantize.mjs`). The ALCO uses them to come down to about 50,000 triangles and
-1.7 MB (from 1.48 million triangles and 25 MB), light enough for phones. `--inspect 3models/x/y.fbx` lists a model's meshes, materials and sizes; `--preview id`
-renders a converted model to PNGs in `node_modules/.cache/model-tools/`. The source FBX files are not in the share
-scripts: copy them into `3models/` (`station-platform/railway.fbx`, `wdm3a-alco/ALCO_RS3.fbx`,
-`wdp4-gevo/Gevo.fbx`, and the others listed in the script) before converting again.
+(turn it end for end), `partFloor` (the fewest triangles a part keeps under a budget) and `removeMaterials`. The
+ALCO uses them to come down to about 50,000 triangles (from 1.48 million). `--inspect 3models/x/y.fbx` lists a
+model's meshes, materials and sizes; `--preview id` renders a converted model to PNGs in
+`node_modules/.cache/model-tools/`. The source FBX files are not in the share scripts: copy them into `3models/`
+(`station-platform/railway.fbx`, `wdm3a-alco/ALCO_RS3.fbx`, `wdp4-gevo/Gevo.fbx`, and the others listed in the
+script) before converting again.
+
+**Shrunk models:** every model without textures is stored at about half its size
+(`scripts/model-tools/quantize.mjs`): positions as 16-bit integers in each part's own box (kept on the part as
+`extras.q`), normals as 8-bit, indices as 16-bit where they fit (KHR_mesh_quantization). The game turns them back
+into ordinary floats as each model loads (`dequantize` in `src/games/local/models.ts`), so nothing else changes;
+the detail lost is under a millimetre on a locomotive. Both converters shrink what they write, and
+`npm run models:shrink` (`scripts/quantize-models.mjs`) shrinks the files in `public/models/` in place, leaving ones
+already shrunk. All the models together went from 13 MB to 8.2 MB (the WAG-9/WAP-7 2.8 to 1.7 MB, the WDG-4G 2.1 to
+1.2 MB, the double-decker 1.7 to 1.0 MB, the Gevo 1.3 to 0.7 MB); the person model is textured and stays as it is.
+
 The game loads them in the background; trains stay hidden until every model has arrived or failed (at most
 6 s), so a built-in stand-in never flashes up first. Painted copies share one material per colour, and each
 train and station is merged into a few draws (`mergeStatic`), which keeps a long rake cheap to draw. Plain colours
@@ -344,7 +408,9 @@ handful of draws; the parts of a station that never move have their matrices wor
 **Sharp on phones and tablets:** on High the 3D view is drawn at the screen's full density (a phone's 3x screen in
 full) up to a pixel budget of about 3.8 million pixels. If frames run slow the shadows lighten first (no tree
 shadows and a smaller shadow map, then shadows redrawn every other frame); only after that does the resolution
-step down, to 2x on phones and tablets. On Auto, a device still under about 25 fps goes to the lightest level: no shadows at all,
+step down, to 2x on phones and tablets. Every level has a pixel budget, so a phone stays sharp on any of them: High
+3.8 million pixels (a 3x phone screen in full), Medium 2.4 million (2x on a phone), Low 1.3 million (1.5x); on a
+big monitor the budget leaves each level's own ratio. On Auto, a device still under about 25 fps goes to the lightest level: no shadows at all,
 stations only within a kilometre ahead, and the resolution allowed down to 1.25x on phones; everything comes back
 in reverse as frames recover. **Graphics: Auto** (the default) is High, except Medium on a genuinely weak device
 (2 cores or 2 GB of memory); a level picked in Settings is kept and never goes to the lightest level. Settings > Graphics shows what the device did last time

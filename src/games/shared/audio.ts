@@ -48,7 +48,15 @@ export class Sfx {
       this.ctx = new Ctor();
       this.master = this.ctx.createGain();
       this.master.gain.value = this.muted ? 0 : 0.5;
-      this.master.connect(this.ctx.destination);
+      // A limiter before the speakers: the engine, the wheels, a horn and the announcements together never clip
+      // (clipping is what made the diesel sound torn).
+      const limiter = this.ctx.createDynamicsCompressor();
+      limiter.threshold.value = -8;
+      limiter.knee.value = 6;
+      limiter.ratio.value = 12;
+      limiter.attack.value = 0.003;
+      limiter.release.value = 0.25;
+      this.master.connect(limiter).connect(this.ctx.destination);
       this.buildBuses(this.ctx, this.master);
       this.bank = new SampleBank(this.ctx);
       this.loadChime();
@@ -676,6 +684,9 @@ export class Sfx {
     chugSub: OscillatorNode;
     chugLp: BiquadFilterNode;
     chugGain: GainNode;
+    exLfo: OscillatorNode;
+    exLp: BiquadFilterNode;
+    exGain: GainNode;
     turbo: OscillatorNode;
     turboGain: GainNode;
     squeal: OscillatorNode;
@@ -789,8 +800,9 @@ export class Sfx {
       lfo.connect(lfoDepth).connect(compGate.gain);
       const compGain = gain();
       noise.connect(compLp).connect(compGate).connect(compGain);
-      const chug = osc("square", 30);
-      const chugSub = osc("sawtooth", 15);
+      // The diesel's body: soft tones at the firing rate and half of it (square and sawtooth waves buzzed).
+      const chug = osc("triangle", 30);
+      const chugSub = osc("sine", 15);
       const chugLp = ctx.createBiquadFilter();
       chugLp.type = "lowpass";
       chugLp.frequency.value = 500;
@@ -798,6 +810,20 @@ export class Sfx {
       chug.connect(chugLp);
       chugSub.connect(chugLp);
       chugLp.connect(chugGain);
+      // The exhaust beat: low-passed noise pulsed at the firing rate (each cylinder's bark), the gate swinging
+      // between 0.1 and 1.
+      const exLfo = osc("sine", 20);
+      const exLp = ctx.createBiquadFilter();
+      exLp.type = "lowpass";
+      exLp.frequency.value = 400;
+      exLp.Q.value = 0.7;
+      const exGate = ctx.createGain();
+      exGate.gain.value = 0.55;
+      const exDepth = ctx.createGain();
+      exDepth.gain.value = 0.45;
+      exLfo.connect(exDepth).connect(exGate.gain);
+      const exGain = gain();
+      noise.connect(exLp).connect(exGate).connect(exGain);
       const turbo = osc("sine", 2000);
       const turboGain = gain();
       turbo.connect(turboGain);
@@ -807,9 +833,9 @@ export class Sfx {
       const squealGain = gain();
       squeal.connect(squealGain);
       squeal2.connect(squealGain);
-      const nodes = [whine, whine2, inverter, growl, hum, noise, lfo, chug, chugSub, turbo, squeal, squeal2];
+      const nodes = [whine, whine2, inverter, growl, hum, noise, lfo, chug, chugSub, exLfo, turbo, squeal, squeal2];
       for (const n of nodes) n.start();
-      this.locoNodes = { whine, whine2, whineBp, whineGain, inverter, inverterGain, growl, growlGain, hum, humGain, blowerGain, compGain, chug, chugSub, chugLp, chugGain, turbo, turboGain, squeal, squeal2, squealGain, nodes };
+      this.locoNodes = { whine, whine2, whineBp, whineGain, inverter, inverterGain, growl, growlGain, hum, humGain, blowerGain, compGain, chug, chugSub, chugLp, chugGain, exLfo, exLp, exGain, turbo, turboGain, squeal, squeal2, squealGain, nodes };
     }
     const n = this.locoNodes;
     if (!n) return;
@@ -865,16 +891,20 @@ export class Sfx {
       // Revs from idle to full with the notch; the beat is the cylinders firing. EMD two-strokes run faster.
       const rpm = s.powered ? 0.3 + s.load * 0.7 : 0;
       const f = emd ? 26 + rpm * 58 : 18 + rpm * 40;
-      n.chug.type = emd ? "sawtooth" : "square";
       n.chug.frequency.setTargetAtTime(f, t, 0.4);
       n.chugSub.frequency.setTargetAtTime(f / 2, t, 0.4);
-      n.chugLp.frequency.setTargetAtTime((emd ? 500 : 300) + rpm * (emd ? 1500 : 900), t, 0.4);
-      set(n.chugGain.gain, s.powered ? 0.03 + s.load * 0.05 : 0, 0.4);
+      n.chugLp.frequency.setTargetAtTime((emd ? 260 : 180) + rpm * (emd ? 520 : 380), t, 0.4);
+      set(n.chugGain.gain, s.powered ? 0.05 + s.load * 0.04 : 0, 0.4);
+      // The exhaust beat: the Alco's slow and deep, the EMD's quicker; it opens up and grows with the power.
+      n.exLfo.frequency.setTargetAtTime(f, t, 0.4);
+      n.exLp.frequency.setTargetAtTime((emd ? 320 : 240) + rpm * (emd ? 700 : 520), t, 0.4);
+      set(n.exGain.gain, s.powered ? 0.16 + s.load * 0.2 : 0, 0.4);
       // The EMD turbocharger whistles loud under load; the Alco's is a quiet sigh.
       n.turbo.frequency.setTargetAtTime(emd ? 2600 + s.load * 2400 : 1500 + s.load * 1800, t, 0.8);
       set(n.turboGain.gain, s.powered ? s.load * (emd ? 0.02 : 0.008) : 0, 0.8);
     } else {
       set(n.chugGain.gain, 0);
+      set(n.exGain.gain, 0);
       set(n.turboGain.gain, 0);
     }
     // Brake blocks squeal as the train slows below about 25 km/h with the brakes on.

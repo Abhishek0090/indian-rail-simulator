@@ -18,6 +18,7 @@
     "icons": "node scripts/generate-icons.mjs",
     "share": "node scripts/make-share.mjs",
     "models": "node scripts/convert-models.mjs",
+    "models:shrink": "node scripts/quantize-models.mjs",
     "routes": "node scripts/fetch-route-geometry.mjs",
     "playables": "node scripts/build-playables.mjs",
     "crazygames": "node scripts/build-playables.mjs --platform crazygames",

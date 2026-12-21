@@ -94,7 +94,7 @@ export const LOCOS: Record<LocoId, LocoSpec> = {
     len: 16 * 24,
     liveries: [
       { id: "white", name: "White & blue" },
-      { id: "saffron", name: "Saffron & grey" },
+      { id: "saffron", name: "Orange & black" },
     ],
     sound: "trainset",
     horn: "vb",
