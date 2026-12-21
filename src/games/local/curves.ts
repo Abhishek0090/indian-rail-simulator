@@ -78,6 +78,17 @@ function patch(m: THREE.Material) {
   m.needsUpdate = true;
 }
 
+/** How far sideways the shader moves a point at z (the same bend, read on the CPU: for the camera's checks). */
+export function bendAt(z: number) {
+  if (bendUniforms.railBendOn.value < 0.5) return 0;
+  const b = bendUniforms.railBend.value;
+  const u = Math.max(0, Math.min(N - 1.001, (z - Z0) / DZ));
+  const i = Math.floor(u);
+  const v = b[i] + (b[i + 1] - b[i]) * (u - i);
+  const t = Math.max(0, Math.min(1, (z + 40) / 34));
+  return v * (1 - t * t * (3 - 2 * t));
+}
+
 /** Makes every material in the tree bend with the track (objects marked userData.noBend are left alone). */
 export function bendTree(root: THREE.Object3D) {
   root.traverse((o) => {

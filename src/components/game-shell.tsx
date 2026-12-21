@@ -6,7 +6,8 @@ import { Sfx } from "@/games/shared/audio";
 import { MAX_LIFELINES } from "@/games/shared/constants";
 import type { View } from "@/games/shared/scene";
 import type { Action, ArcadeGame, ButtonIcon, GameDef, GameMenu, HomeUiProps, Meter, Scene3D, SetupGroup, Speech } from "@/games/shared/types";
-import { mutedPref } from "@/lib/stored";
+import { speakLines } from "@/lib/speech";
+import { fpsPref, mutedPref } from "@/lib/stored";
 import {
   firstFrameReady,
   gameReady,
@@ -47,6 +48,10 @@ interface Hud {
   dash: boolean[];
   /** Where the game's controller lever stands (GameDef.lever). */
   lever: number;
+  /** The camera slider's place, or null when it is hidden (GameDef.camSlide). */
+  camSlide: number | null;
+  /** The hour on the game clock, for the time-of-day button (GameDef.timeOfDay). */
+  hour: number;
 }
 
 interface Result {
@@ -79,52 +84,12 @@ function soundOff() {
   return (!PLAYABLES_BUILD && mutedPref.get() === 1) || !hostAudioEnabled();
 }
 
-/**
- * How good a voice sounds for a station announcement: the neural "Natural" and online voices (Edge's Swara,
- * Google's) are far less robotic than the older offline ones, and the platform voice is a woman's.
- */
-function voiceScore(v: SpeechSynthesisVoice) {
-  const n = v.name.toLowerCase();
-  let score = 0;
-  if (/natural|neural|online/.test(n)) score += 4;
-  if (n.includes("google")) score += 3;
-  if (!v.localService) score += 1;
-  if (/swara|neerja|kalpana|heera|aarohi|ananya|female/.test(n)) score += 2;
-  if (/madhur|prabhat|hemant|ravi|male/.test(n) && !n.includes("female")) score -= 1;
-  return score;
-}
-
-/** The best voice for a language, Hindi standing in for Marathi when there is no Marathi voice. */
-function bestVoice(voices: SpeechSynthesisVoice[], lang: string) {
-  const base = lang.slice(0, 2);
-  const pick = (list: SpeechSynthesisVoice[]) => list.sort((a, b) => voiceScore(b) - voiceScore(a))[0];
-  return (
-    pick(voices.filter((v) => v.lang.replace("_", "-") === lang)) ??
-    pick(voices.filter((v) => v.lang.startsWith(base))) ??
-    (base === "mr" ? pick(voices.filter((v) => v.lang.startsWith("hi"))) : undefined)
-  );
-}
-
+/** Station announcements, read aloud unless the sound is off. */
 function speak(lines: Speech[]) {
-  if (typeof window === "undefined" || !window.speechSynthesis || soundOff()) return;
-  const synth = window.speechSynthesis;
-  const voices = synth.getVoices();
-  synth.cancel();
-  for (const line of lines) {
-    const base = line.lang.slice(0, 2);
-    // No Marathi voice? A Hindi one reads Devanagari fine.
-    const voice = bestVoice(voices, line.lang);
-    if (!voice && base !== "en") continue;
-    const u = new SpeechSynthesisUtterance(line.text);
-    u.lang = voice?.lang ?? line.lang;
-    if (voice) u.voice = voice;
-    // Platform announcements are slow and even.
-    u.rate = voice && voiceScore(voice) >= 4 ? 0.9 : 0.88;
-    u.pitch = 1;
-    synth.speak(u);
-  }
+  if (!soundOff()) speakLines(lines);
 }
-const EMPTY_HUD: Hud = { menu: null, tick: 0, score: 0, coins: 0, distance: 0, lifelines: 1, chase: false, meter: null, dash: [], lever: 0 };
+
+const EMPTY_HUD: Hud = { menu: null, tick: 0, score: 0, coins: 0, distance: 0, lifelines: 1, chase: false, meter: null, dash: [], lever: 0, camSlide: null, hour: 12 };
 /** Pixels of drag for full speed on the floating joystick. */
 const STICK_PX = 56;
 
@@ -183,6 +148,9 @@ export function GameShell({ def }: { def: GameDef }) {
 
   const [screen, setScreen] = useState<Screen>("home");
   const [hud, setHud] = useState<Hud>(EMPTY_HUD);
+  /** Frames per second while playing, for the meter (updated twice a second). */
+  const [fps, setFps] = useState(0);
+  const showFps = fpsPref.useValue() === 1;
   const [crash, setCrash] = useState<string | null>(null);
   const [result, setResult] = useState<Result | null>(null);
   const [hint, setHint] = useState(false);
@@ -261,6 +229,8 @@ export function GameShell({ def }: { def: GameDef }) {
       meter: def.meter?.(g) ?? null,
       dash: def.dash?.map((d) => !!g.dashOn?.(d.id)) ?? [],
       lever: def.lever?.get(g) ?? 0,
+      camSlide: def.camSlide?.get(g) ?? null,
+      hour: def.timeOfDay?.get(g) ?? 12,
     }),
     [def],
   );
@@ -512,9 +482,21 @@ export function GameShell({ def }: { def: GameDef }) {
     let clock = 0;
     let lastHud = 0;
     let hostPaused = false;
+    let fpsFrames = 0;
+    let fpsT = performance.now();
     const frame = (now: number) => {
       if (hostPaused) return;
       raf = requestAnimationFrame(frame);
+      // The FPS meter: frames counted over half a second, only while driving (the count starts afresh when a duty
+      // does, so the menu and the loading are not in it).
+      if (screenRef.current !== "playing") {
+        fpsFrames = 0;
+        fpsT = now;
+      } else if (++fpsFrames && now - fpsT >= 500) {
+        setFps(Math.round((fpsFrames * 1000) / (now - fpsT)));
+        fpsFrames = 0;
+        fpsT = now;
+      }
       const elapsed = now - last;
       const dt = Math.min(0.05, elapsed / 1000);
       last = now;
@@ -946,6 +928,43 @@ export function GameShell({ def }: { def: GameDef }) {
               <span>Loading trains…</span>
             </div>
           )}
+          {showFps && fps > 0 && (
+            <div className={`fps-meter ${fps >= 50 ? "good" : fps >= 30 ? "ok" : "low"}`} aria-label={`${fps} frames per second`}>
+              {fps} <small>FPS</small>
+            </div>
+          )}
+          {def.timeOfDay && (
+            <TimeOfDay
+              def={def.timeOfDay}
+              hour={hud.hour}
+              onPick={(h, label) => {
+                const g = gameRef.current;
+                if (!g || !def.timeOfDay) return;
+                def.timeOfDay.set(g, h, label);
+                setHud(readHud(g));
+              }}
+            />
+          )}
+          {def.camSlide && hud.camSlide !== null && (
+            <label className="cam-slide">
+              <span>{def.camSlide.from}</span>
+              <input
+                type="range"
+                min={0}
+                max={1000}
+                value={Math.round(hud.camSlide * 1000)}
+                aria-label={`Camera position, ${def.camSlide.from} to ${def.camSlide.to}`}
+                onPointerDown={(e) => e.stopPropagation()}
+                onChange={(e) => {
+                  const g = gameRef.current;
+                  if (!g || !def.camSlide) return;
+                  def.camSlide.set(g, Number(e.target.value) / 1000);
+                  setHud(readHud(g));
+                }}
+              />
+              <span>{def.camSlide.to}</span>
+            </label>
+          )}
           {def.lever && (
             <Lever
               def={def.lever}
@@ -1031,7 +1050,7 @@ export function GameShell({ def }: { def: GameDef }) {
           {hint && (
             <div className="swipe-hint" aria-hidden>
               <div className="swipe-hand" />
-              <p>{def.hint ? def.hint : def.control === "tap" ? "Tap to play" : def.pad === "drive" ? "Steer with ◀ ▶, drive with the pedals" : def.look3d ? (stick ? "Left thumb: move • Right thumb: look • Use both at once" : def.lever ? "Drag the controller to power and brake • VIEW → Free camera to look around and zoom" : "Drag to look around") : stick ? "One thumb drags to move • Tap with the other" : "Swipe anywhere, with one or two thumbs"}</p>
+              <p>{def.hint ? def.hint : def.control === "tap" ? "Tap to play" : def.pad === "drive" ? "Steer with ◀ ▶, drive with the pedals" : def.look3d ? (stick ? "Left thumb: move • Right thumb: look • Use both at once" : def.lever ? "Drag the controller to power and brake • Drag the view to look around • VIEW → Free camera to zoom" : "Drag to look around") : stick ? "One thumb drags to move • Tap with the other" : "Swipe anywhere, with one or two thumbs"}</p>
               <ul>
                 {def.gestures.map(([g, t]) => (
                   <li key={g}>
@@ -1204,6 +1223,57 @@ function useDashOpen() {
 }
 
 /** One group of cab switches (DashSwitch.group), with its collapse button. */
+/** The time-of-day button under the pause button: a sun by day, a moon by night; its list moves the clock. */
+function TimeOfDay({ def, hour, onPick }: { def: NonNullable<GameDef["timeOfDay"]>; hour: number; onPick: (hour: number, label: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const day = hour >= 6 && hour < 18.3;
+  // The choice the clock is nearest to now (counting round midnight).
+  const near = def.options.reduce((best, o, i) => {
+    const d = (x: number) => Math.min(Math.abs(x - hour), 24 - Math.abs(x - hour));
+    return d(o.hour) < d(def.options[best].hour) ? i : best;
+  }, 0);
+  const fmt = (h: number) => `${String(Math.floor(h)).padStart(2, "0")}:${String(Math.round((h % 1) * 60)).padStart(2, "0")}`;
+  return (
+    <div className="tod" onPointerDown={(e) => e.stopPropagation()}>
+      <button type="button" className="icon-btn tod-btn" aria-label="Time of day" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        {day ? (
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden>
+            <circle cx="12" cy="12" r="4.5" fill="#ffd447" />
+            {Array.from({ length: 8 }, (_, i) => {
+              const a = (i * Math.PI) / 4;
+              return <line key={i} x1={12 + Math.cos(a) * 7} y1={12 + Math.sin(a) * 7} x2={12 + Math.cos(a) * 9.5} y2={12 + Math.sin(a) * 9.5} stroke="#ffd447" strokeWidth="2" strokeLinecap="round" />;
+            })}
+          </svg>
+        ) : (
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden>
+            <path d="M15.5 3.5a8.5 8.5 0 1 0 5 15 7 7 0 0 1-5-15z" fill="#cdd8ff" />
+          </svg>
+        )}
+      </button>
+      {open && (
+        <div className="tod-menu" role="menu" aria-label="Time of day">
+          {def.options.map((o, i) => (
+            <button
+              key={o.label}
+              type="button"
+              role="menuitemradio"
+              aria-checked={i === near}
+              className={i === near ? "on" : ""}
+              onClick={() => {
+                onPick(o.hour, o.label);
+                setOpen(false);
+              }}
+            >
+              <b>{o.label}</b>
+              <small>{fmt(o.hour)}</small>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function DashPanel({ grp, dash, on, open, onPress }: { grp: "left" | "right"; dash: NonNullable<GameDef["dash"]>; on: boolean[]; open: boolean; onPress: (id: string) => void }) {
   const items = dash.map((d, i) => ({ d, i })).filter((x) => (x.d.group ?? "left") === grp);
   if (!items.length) return null;

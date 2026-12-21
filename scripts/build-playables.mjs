@@ -24,7 +24,7 @@
 // - minified but not obfuscated; no eval;
 // - initial bundle under 30 MiB and each file under 30 MiB.
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { listSounds } from "./sound-list.mjs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -59,7 +59,7 @@ const out = join(root, PLATFORM);
 
 const GAMES = [
   // assets: files the game fetches by relative path, copied beside index.html. The menu photo is optional.
-  { id: "local", def: "localDef", file: "local", title: "Indian Rail Simulator", assets: ["public/menu-wap7.jpg?", "public/loader-train-side.webp?", ...["wag9", "lhb", "dd", "building1", "building2", "building3", "building4", "person"].map((m) => `public/models/${m}.glb?`), "public/sounds/index.json", "public/sounds/cuts.json?", ...listSounds().map((f) => `public/sounds/${f}`)] },
+  { id: "local", def: "localDef", file: "local", title: "Indian Rail Simulator", assets: ["public/menu-wap7.jpg?", "public/loader-train-side.webp?", ...(existsSync("public/stock-hd") ? readdirSync("public/stock-hd").map((f) => `public/stock-hd/${f}`) : []), ...["wag9", "lhb", "dd", "building1", "building2", "building3", "building4", "person"].map((m) => `public/models/${m}.glb?`), "public/sounds/index.json", "public/sounds/cuts.json?", ...listSounds().map((f) => `public/sounds/${f}`)] },
 ];
 const only = args;
 

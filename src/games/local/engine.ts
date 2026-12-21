@@ -1,11 +1,15 @@
 import { FREE_LIFELINES } from "../shared/constants";
 import { hash, pick, rand } from "../shared/random";
+import { PA_TUNE_S } from "../shared/samples";
 import type { Action, ArcadeEvents, ArcadeGame, Speech, TrackHit } from "../shared/types";
 
-import { coinsPref, dutiesPref, kavachPref, pickService, realisticPref, selectedRake, selectedRoute, servicePref, startForTime, startViewPref, timePref, voicePref, weatherPref, xpPref } from "./progress";
+import { announcerPref, coinsPref, dutyKey, resumeNext, resumePref, savedDuty, type SavedDuty, dutiesPref, kavachPref, pickService, realisticPref, selectedRake, selectedRoute, servicePref, startForTime, startViewPref, voicePref, weatherPref, xpPref } from "./progress";
 import { type End, LineMap, rangeAt, routeById, type RouteDef, type Service, type Station } from "./routes";
 import { brakeCurve, type KavachInfo, mainSpan, otherAt, type OtherTrain, scheduleRun, type SignalKind, stepTrain, type TrafficTrain, type Weather } from "./traffic";
 import { coachById, coachLabels, coachLen, isFreight, LOCOS, type Rake, rakeLen, rakeMass, rakeMaxKmh } from "./trains";
+
+/** Seconds from a station announcement's tune to its voice: the tune, then a breath. */
+const PA_SPEAK_AFTER = PA_TUNE_S + 0.35;
 
 export type { Station } from "./routes";
 
@@ -229,6 +233,8 @@ export class LocalGame implements ArcadeGame {
   private startupTip = false;
   camYaw = 0;
   camPitch = 0;
+  /** Where along the train the free camera looks: 0 the engine, 1 the last coach. */
+  camAlong = 0;
   /** Camera zoom: above 1 is closer (narrower lens in the cab). */
   zoom = 1;
   /** Seconds the view name stays on screen after switching. */
@@ -264,6 +270,84 @@ export class LocalGame implements ArcadeGame {
     // The camera picked in Settings for the start of a run.
     if (!ghost && startViewPref.get() === 1) this.view = "chase";
     this.begin(fast, true);
+    // The menu's Resume: pick up the saved duty where it was left.
+    if (!ghost && resumeNext.on) {
+      resumeNext.on = false;
+      const s = savedDuty();
+      if (s) this.restore(s);
+    }
+  }
+
+  /** Seconds until the duty in progress is saved again. */
+  private saveT = 4;
+
+  /** Saves the duty in progress, so the menu can offer to carry on with it later. */
+  private saveProgress() {
+    const h = this.halts[this.next];
+    if (!h) return;
+    const s: SavedDuty = {
+      key: this.configKey,
+      duty: this.duty,
+      up: this.up,
+      fast: this.fast,
+      t: this.t,
+      pos: this.pos,
+      next: this.next,
+      points: this.points,
+      carried: this.carried,
+      passengers: this.passengers,
+      dutyPoints: this.dutyPoints,
+      rating: this.rating,
+      stats: { ...this.stats },
+      halts: this.halts,
+      traffic: this.traffic,
+      nextHalt: this.route[h.idx].en,
+      clock: fmtClock(this.start + this.t).slice(0, 5),
+      dwell: this.phase === "dwell" ? { t: this.dwellT, guardReady: this.guardReady } : undefined,
+      banker: this.banker,
+      announced: this.announcedApproach,
+      paHalt: this.paHalt,
+    };
+    resumePref.set(JSON.stringify(s));
+  }
+
+  /** Picks up a saved duty: the same duty laid out again, then the train, the clock and the trains ahead as saved. */
+  private restore(s: SavedDuty) {
+    if (s.duty !== this.duty || s.up !== this.up || s.fast !== this.fast) {
+      this.duty = s.duty;
+      this.begin(s.fast, s.up);
+    }
+    this.t = s.t;
+    this.pos = s.pos;
+    this.v = 0;
+    this.notch = -4;
+    this.next = s.next;
+    this.points = s.points;
+    this.carried = s.carried;
+    this.passengers = s.passengers;
+    this.dutyPoints = s.dutyPoints;
+    this.rating = s.rating;
+    this.stats = { ...s.stats };
+    this.halts = s.halts as Halt[];
+    this.traffic = s.traffic as TrafficTrain[];
+    this.banker = !!s.banker;
+    this.announcedApproach = s.announced ?? -1;
+    this.paHalt = s.paHalt ?? -1;
+    this.pending = null;
+    this.phaseT = 0;
+    if (s.dwell) {
+      // Saved at a platform: the stop carries on, doors open, with the time it had left.
+      this.phase = "dwell";
+      this.dwellT = s.dwell.t;
+      this.guardReady = s.dwell.guardReady;
+      this.doors = true;
+      this.say("DUTY RESUMED", `At the platform • then on to ${s.nextHalt}`, "good");
+      return;
+    }
+    // Saved on the move: standing on the line, ready to go.
+    this.phase = "run";
+    this.doors = false;
+    this.say("DUTY RESUMED", `Next halt ${s.nextHalt} • power up when the signal allows`, "good");
   }
 
   /** The real train you are driving, or null for the all-stops passenger, a freight or a Mumbai local. */
@@ -295,7 +379,7 @@ export class LocalGame implements ArcadeGame {
     const t = this.service;
     if (t) return this.up ? { from: t.from, to: t.to } : { from: t.to, to: t.from };
     const r = this.route;
-    const end = (st: Station): End => ({ en: spoken(st), hi: st.mr });
+    const end = (st: Station): End => ({ en: spoken(st), hi: st.mr, ta: st.ta });
     return { from: end(r[0]), to: end(r[r.length - 1]) };
   }
 
@@ -307,8 +391,7 @@ export class LocalGame implements ArcadeGame {
 
   /** The title-screen picks, so the demo behind the menu follows them. */
   private pickKey() {
-    const r = selectedRoute();
-    return `${r.id}|${JSON.stringify(selectedRake(r))}|${servicePref.get()}|${timePref.get()}`;
+    return dutyKey();
   }
 
   private setTrain() {
@@ -528,14 +611,42 @@ export class LocalGame implements ArcadeGame {
     return this.start + this.t;
   }
 
+  /**
+   * The time-of-day picker: moves the clock to this hour now. The timetable runs on the seconds since the duty
+   * began (t), so due times and lateness keep their meaning; the sky, the lamps and the light follow the clock.
+   */
+  setHour(hour: number, label: string) {
+    let start = hour * 3600 - this.t;
+    while (start < 0) start += 86400;
+    this.start = start;
+    this.say(label.toUpperCase(), `The clock moves to ${fmtClock(this.clock).slice(0, 5)}`, "info");
+  }
+
   /** Projected seconds late (+) or early (-) at the next halt. */
+  /**
+   * Seconds behind the timetable at the next halt, predicted: the clock now, the rest of the stop, and the run there
+   * by the same estimate the timetable was made with (so a train that leaves on time and drives to the limits shows
+   * on time, from the start). Moving already, it saves the time a standing start would lose gathering speed.
+   */
   get lateness() {
     const h = this.nextHalt;
     if (!h) return 0;
-    const dist = Math.max(0, this.stopAt(h) - this.pos);
-    const eta = this.v > 8 ? dist / Math.max(this.v * 0.8, 1) : hopTime(dist);
+    const stop = this.stopAt(h);
+    const dist = Math.max(0, stop - this.pos);
+    let eta: number;
+    if (this.emu) eta = this.v > 8 ? dist / Math.max(this.v * 0.8, 1) : hopTime(dist) + 10;
+    else {
+      // The run estimate walks the line in 25 m steps: worked out once per step, not every frame.
+      const key = `${h.idx}|${Math.round(this.pos / 25)}`;
+      if (this.etaCache.key !== key) this.etaCache = { key, run: dist > 1 ? this.runTime(this.pos, stop) : 0 };
+      // Never faster than the whole way at line speed.
+      eta = Math.max(dist / Math.max(this.routeDef.lineKmh / 3.6, 1), this.etaCache.run - this.v / 0.6);
+      // The last halt has recovery time in its timetable.
+      if (h.idx === this.route.length - 1) eta += 45;
+    }
     return this.t + (this.phase === "dwell" ? Math.max(0, this.dwellT) : 0) + eta - h.due;
   }
+  private etaCache = { key: "", run: 0 };
 
   // ---- input ------------------------------------------------------------------------
 
@@ -562,6 +673,7 @@ export class LocalGame implements ArcadeGame {
       this.view = VIEWS[(VIEWS.indexOf(this.view) + (action === "left" ? n - 1 : 1)) % n];
       this.camYaw = 0;
       this.camPitch = 0;
+      this.camAlong = 0;
       this.zoom = 1;
       this.viewT = 1.6;
     }
@@ -742,9 +854,8 @@ export class LocalGame implements ArcadeGame {
     }
   }
 
-  /** Drag (or Q / E): turns the free camera; the other views are fixed and ignore it. */
+  /** Drag (or Q / E): turns the camera, in every view (changing the view sets it straight again). */
   look(yaw: number, pitch: number) {
-    if (this.view !== "free") return;
     this.camYaw += yaw;
     this.camPitch = Math.max(-0.26, Math.min(1.05, this.camPitch + pitch));
   }
@@ -752,7 +863,14 @@ export class LocalGame implements ArcadeGame {
   /** Multiplies the zoom (wheel, pinch, + / - keys): the free camera only. */
   zoomBy(factor: number) {
     if (this.view !== "free") return;
-    this.zoom = Math.max(0.45, Math.min(3, this.zoom * factor));
+    // Far enough out to take in a whole 24-coach train.
+    this.zoom = Math.max(0.2, Math.min(3, this.zoom * factor));
+  }
+
+  /** The free camera's slider: moves it along the train, 0 at the engine to 1 at the last coach. */
+  slideCam(v: number) {
+    if (this.view !== "free") return;
+    this.camAlong = Math.max(0, Math.min(1, v));
   }
 
 
@@ -1346,6 +1464,22 @@ export class LocalGame implements ArcadeGame {
    * Timetable running time between two line positions for this train: line speed (or the balancing speed on a
    * climb) at 94%, plus time to accelerate and brake.
    */
+/**
+   * The timetable again, once the line is fully laid out (caution orders included): each halt due after the stop
+   * before, the run between the two stopping points by the same estimate lateness uses, and recovery time at the
+   * end. So a train that leaves on time and keeps to the limits shows on time.
+   */
+  private retime() {
+    let due = 0;
+    this.halts.forEach((h, k) => {
+      if (k === 0) return;
+      const p = this.halts[k - 1];
+      const run = this.emu ? hopTime(h.pos - p.pos) + 10 : this.runTime(this.stopAt(p), this.stopAt(h));
+      due += (this.route[p.idx].big ? 16 : 10) + run + (h.idx === this.route.length - 1 ? 45 : 0);
+      h.due = Math.round(due);
+    });
+  }
+
   private runTime(p0: number, p1: number) {
     const m = this.mass;
     const spec = LOCOS[this.rake.loco];
@@ -1388,6 +1522,7 @@ export class LocalGame implements ArcadeGame {
     this.cranking = 0;
     this.startupTip = false;
     this.layout(fast, up);
+    this.retime();
     this.startDwell(true);
     this.doors = true;
     const r = this.route;
@@ -1396,10 +1531,10 @@ export class LocalGame implements ArcadeGame {
     const time = fmtClock(this.start).slice(0, 5);
     if (this.emu) {
       this.say(`${first.en.toUpperCase()} → ${last.en.toUpperCase()}`, `${fast ? "FAST" : "SLOW"} local. Wait for the guard's bell, then power up`, "info");
-      if (!this.ghost) {
-        this.ev.onSound?.("chime");
+      if (this.tuneOn) this.ev.onSound?.("chime");
+      if (this.announcing) {
         this.pending = {
-          t: 1.6,
+          t: PA_SPEAK_AFTER,
           lines: [
             { text: `प्रवाशांनी कृपया लक्ष द्यावे. ${time} ची ${first.mr} ते ${last.mr} जाणारी ${fast ? "जलद" : "धीमी"} लोकल फलाट क्रमांक एक वर उभी आहे.`, lang: "mr-IN" },
             { text: `यात्रीगण कृपया ध्यान दें. ${time} की ${first.mr} से ${last.mr} जाने वाली ${fast ? "फ़ास्ट" : "धीमी"} लोकल प्लेटफ़ॉर्म क्रमांक एक पर खड़ी है.`, lang: "hi-IN" },
@@ -1423,6 +1558,7 @@ export class LocalGame implements ArcadeGame {
       `यात्रीगण कृपया ध्यान दें. गाड़ी संख्या ${digits(id.no, "hi")}, ${from.hi} से ${to.hi} जाने वाली ${id.hi}, प्लेटफ़ॉर्म संख्या एक पर खड़ी है. यह गाड़ी ${time} बजे रवाना होगी.`,
       `May I have your attention please. Train number ${digits(id.no, "en")}, ${id.en} from ${from.en} to ${to.en}, is standing on platform number one. It will depart at ${time}.`,
       `प्रवाशांनी कृपया लक्ष द्यावे. गाडी क्रमांक ${digits(id.no, "mr")}, ${from.hi} ते ${to.hi} जाणारी ${id.mr}, फलाट क्रमांक एक वर उभी आहे.`,
+      `பயணிகளின் கனிவான கவனத்திற்கு. வண்டி எண் ${digits(id.no, "ta")}, ${from.ta ?? from.en} முதல் ${to.ta ?? to.en} வரை செல்லும் ${id.ta}, நடைமேடை எண் ஒன்றில் நின்று கொண்டிருக்கிறது. இந்த வண்டி ${time} மணிக்குப் புறப்படும்.`,
     );
   }
 
@@ -1435,15 +1571,17 @@ export class LocalGame implements ArcadeGame {
       dudhsagar: { sf: 17311, pass: 57271, t18: 22245 },
       nashik: { sf: 11061, pass: 51153, t18: 22223 },
       prayagraj: { sf: 22129, pass: 51187, t18: 22427 },
+      chennai: { sf: 12639, pass: 66017, t18: 20607 },
       mumbai: { sf: 0, pass: 0, t18: 0 },
     };
     const t = this.service;
-    if (t) return { no: String(this.up ? t.no : t.back), en: t.en, hi: t.hi, mr: t.hi };
+    if (t) return { no: String(this.up ? t.no : t.back), en: t.en, hi: t.hi, mr: t.hi, ta: t.ta ?? t.en };
     const kind = this.trainset ? "t18" : this.fast ? "sf" : "pass";
     const no = String(ids[this.routeDef.id][kind] + (this.up ? 0 : 1));
     const dest = this.route[this.route.length - 1];
-    if (this.trainset) return { no, en: "Vande Bharat Express", hi: "वंदे भारत एक्सप्रेस", mr: "वंदे भारत एक्सप्रेस" };
-    if (!this.fast) return { no, en: `${dest.en} Passenger`, hi: `${dest.mr} पैसेंजर`, mr: `${dest.mr} पॅसेंजर` };
+    if (this.trainset) return { no, en: "Vande Bharat Express", hi: "वंदे भारत एक्सप्रेस", mr: "वंदे भारत एक्सप्रेस", ta: "வந்தே பாரத் எக்ஸ்பிரஸ்" };
+    if (!this.fast) return { no, en: `${dest.en} Passenger`, hi: `${dest.mr} पैसेंजर`, mr: `${dest.mr} पॅसेंजर`, ta: `${dest.ta ?? dest.en} பயணிகள் வண்டி` };
+    if (this.routeDef.id === "chennai") return { no, en: "Brindavan Express", hi: "वृंदावन एक्सप्रेस", mr: "वृंदावन एक्सप्रेस", ta: "பிருந்தாவன் எக்ஸ்பிரஸ்" };
     if (this.routeDef.id === "agra") return { no, en: "Yamuna Superfast Express", hi: "यमुना सुपरफ़ास्ट एक्सप्रेस", mr: "यमुना सुपरफास्ट एक्सप्रेस" };
     if (this.routeDef.id === "konkan") return { no, en: "Konkan Coast Superfast Express", hi: "कोंकण कोस्ट सुपरफ़ास्ट एक्सप्रेस", mr: "कोकण कोस्ट सुपरफास्ट एक्सप्रेस" };
     if (this.routeDef.id === "dudhsagar") return { no, en: "Dudhsagar Express", hi: "दूधसागर एक्सप्रेस", mr: "दूधसागर एक्सप्रेस" };
@@ -1451,9 +1589,14 @@ export class LocalGame implements ArcadeGame {
     return { no, en: "Ghat Rani Superfast Express", hi: "घाट रानी सुपरफ़ास्ट एक्सप्रेस", mr: "घाट राणी सुपरफास्ट एक्सप्रेस" };
   }
 
-  /** Announcement in the route's languages: Hindi, English, then Marathi in Maharashtra. */
-  private announce(mr: string, hi: string, en: string): Speech[] {
+  /** Announcement in the route's languages: Hindi, English, then Marathi in Maharashtra; Tamil, English, Hindi in Tamil Nadu. */
+  private announce(mr: string, hi: string, en: string, ta = ""): Speech[] {
     const out: Speech[] = [];
+    if (this.routeDef.langs.includes("ta")) {
+      if (ta) out.push({ text: ta, lang: "ta-IN" });
+      out.push({ text: en, lang: "en-IN" }, { text: hi, lang: "hi-IN" });
+      return out;
+    }
     if (this.emu) {
       // Mumbai suburban keeps its own order: Marathi first.
       out.push({ text: mr, lang: "mr-IN" }, { text: hi, lang: "hi-IN" }, { text: en, lang: "en-IN" });
@@ -1465,10 +1608,21 @@ export class LocalGame implements ArcadeGame {
   }
 
   /** A station public-address announcement: the chime, then the voice a moment later. */
-  private pa(hi: string, en: string, mr: string) {
-    if (this.ghost) return;
+  /** Full station announcements (Settings), and this is not the title-screen demo. */
+  private get announcing() {
+    return !this.ghost && voicePref.get() === 1;
+  }
+
+  /** The station tune plays: with the full announcements, or on its own (Settings: Tune only, the default). */
+  private get tuneOn() {
+    return !this.ghost && (voicePref.get() === 1 || voicePref.get() === 2);
+  }
+
+  private pa(hi: string, en: string, mr: string, ta = "") {
+    if (!this.tuneOn) return;
     this.ev.onSound?.("chime");
-    this.pending = { t: 1.6, lines: this.announce(mr, hi, en) };
+    if (!this.announcing) return;
+    this.pending = { t: PA_SPEAK_AFTER, lines: this.announce(mr, hi, en, ta) };
   }
 
   private pending: { t: number; lines: Speech[] } | null = null;
@@ -1541,6 +1695,13 @@ export class LocalGame implements ArcadeGame {
     }
     this.t += dt;
     if (this.ghost) this.autopilot();
+    else if (this.status === "running") {
+      this.saveT -= dt;
+      if (this.saveT <= 0) {
+        this.saveT = 4;
+        this.saveProgress();
+      }
+    }
 
     // The trains ahead move on; the blocks they are in set the signals.
     for (let i = 0; i < this.traffic.length; i++) {
@@ -1571,7 +1732,7 @@ export class LocalGame implements ArcadeGame {
       const togo = this.stopAt(nh) - this.pos;
       if (togo > 0 && togo < 700) {
         this.paHalt = this.next;
-        if (this.route[nh.idx].big || hash(nh.idx, this.duty + 3) < 0.5) this.ev.onSound?.("pa");
+        if (this.announcing && (this.route[nh.idx].big || hash(nh.idx, this.duty + 3) < 0.5)) this.ev.onSound?.("pa");
       }
     }
     const kavachBrake = this.updateKavach(dt);
@@ -1817,11 +1978,12 @@ export class LocalGame implements ArcadeGame {
     if (!h) return;
     const s = this.route[h.idx];
     const mr = this.routeDef.langs.includes("mr");
-    this.say(`NEXT: ${s.en.toUpperCase()}`, mr ? `पुढील स्थानक ${s.mr} • अगला स्टेशन ${s.mr}` : `अगला स्टेशन ${s.mr}`, "info");
+    const ta = this.routeDef.langs.includes("ta") && s.ta;
+    this.say(`NEXT: ${s.en.toUpperCase()}`, ta ? `அடுத்த நிலையம் ${s.ta} • अगला स्टेशन ${s.mr}` : mr ? `पुढील स्थानक ${s.mr} • अगला स्टेशन ${s.mr}` : `अगला स्टेशन ${s.mr}`, "info");
     // On-board announcement: the coach chime, then the next station.
-    if (!this.freight && !this.ghost) {
+    if (!this.freight && this.announcing) {
       this.ev.onSound?.("onboard");
-      this.pending = { t: 1.1, lines: this.announce(`पुढील स्थानक ${s.mr}`, `अगला स्टेशन ${s.mr} है.`, `The next station is ${spoken(s)}.`) };
+      this.pending = { t: 1.1, lines: this.announce(`पुढील स्थानक ${s.mr}`, `अगला स्टेशन ${s.mr} है.`, `The next station is ${spoken(s)}.`, `அடுத்த நிலையம் ${s.ta ?? s.en}.`) };
     }
   }
 
@@ -1843,11 +2005,14 @@ export class LocalGame implements ArcadeGame {
           `यात्रीगण कृपया ध्यान दें. गाड़ी संख्या ${digits(id.no, "hi")}, ${from.hi} से ${to.hi} जाने वाली ${id.hi}, थोड़ी ही देर में प्लेटफ़ॉर्म संख्या ${h.platform} पर आ रही है.${ends ? " यह गाड़ी यहीं समाप्त होगी." : ""}`,
           `May I have your attention please. Train number ${digits(id.no, "en")}, ${id.en} from ${from.en} to ${to.en}, is arriving shortly on platform number ${h.platform}.${ends ? " This train will terminate here." : ""}`,
           `प्रवाशांनी कृपया लक्ष द्यावे. गाडी क्रमांक ${digits(id.no, "mr")}, ${from.hi} ते ${to.hi} जाणारी ${id.mr}, थोड्याच वेळात फलाट क्रमांक ${h.platform} वर येत आहे.`,
+          `பயணிகளின் கனிவான கவனத்திற்கு. வண்டி எண் ${digits(id.no, "ta")}, ${from.ta ?? from.en} முதல் ${to.ta ?? to.en} வரை செல்லும் ${id.ta}, இன்னும் சிறிது நேரத்தில் நடைமேடை எண் ${h.platform} க்கு வந்து சேரும்.${ends ? " இந்த வண்டி இங்கு முடிவடைகிறது." : ""}`,
         );
       }
     }
     if (togo < 650 && this.announcedApproach !== this.next && this.emu) {
       this.announcedApproach = this.next;
+      // Tune only: the station tune as you run in, without the words.
+      if (this.tuneOn && !this.announcing) this.ev.onSound?.("chime");
       const side = h.left;
       this.speak(this.announce(
         `${s.mr} स्थानक. ${terminus ? "ही गाडी इथेच थांबते." : `दरवाजे ${side ? "डाव्या" : "उजव्या"} बाजूला उघडतील.`}`,
@@ -1954,6 +2119,8 @@ export class LocalGame implements ArcadeGame {
     const ratio = this.rating / (2 * Math.max(1, stops));
     const grade = ratio > 0.85 ? "A+" : ratio > 0.7 ? "A" : ratio > 0.5 ? "B" : ratio > 0.3 ? "C" : "D";
     const last = this.route[this.route.length - 1];
+    // Done: nothing to resume.
+    if (!this.ghost) resumePref.set("");
     this.report = {
       title: `${last.en.toUpperCase()} • DUTY COMPLETE`,
       grade,
@@ -1989,6 +2156,7 @@ export class LocalGame implements ArcadeGame {
           `यात्रीगण कृपया ध्यान दें. गाड़ी संख्या ${digits(id.no, "hi")}, ${id.hi}, प्लेटफ़ॉर्म संख्या ${pf} पर आ चुकी है. यह गाड़ी यहीं समाप्त होती है. कृपया अपना सामान साथ ले जाएं. आपकी यात्रा मंगलमय हो.`,
           `May I have your attention please. Train number ${digits(id.no, "en")}, ${id.en}, has arrived on platform number ${pf}. This train terminates here. Please take all your belongings with you. We wish you a pleasant journey.`,
           `प्रवाशांनी कृपया लक्ष द्यावे. गाडी क्रमांक ${digits(id.no, "mr")}, ${id.mr}, फलाट क्रमांक ${pf} वर आली आहे. ही गाडी इथेच थांबते. आपला प्रवास सुखाचा होवो.`,
+          `பயணிகளின் கனிவான கவனத்திற்கு. வண்டி எண் ${digits(id.no, "ta")}, ${id.ta}, நடைமேடை எண் ${pf} க்கு வந்து சேர்ந்துள்ளது. இந்த வண்டி இங்கு முடிவடைகிறது. உங்கள் உடைமைகளை மறக்காமல் எடுத்துச் செல்லவும். உங்கள் பயணம் இனிதாக அமைய வாழ்த்துகிறோம்.`,
         );
       // A through train: it goes on beyond your stretch (the next crew takes over here).
       else
@@ -1996,13 +2164,15 @@ export class LocalGame implements ArcadeGame {
           `यात्रीगण कृपया ध्यान दें. गाड़ी संख्या ${digits(id.no, "hi")}, ${from.hi} से ${to.hi} जाने वाली ${id.hi}, प्लेटफ़ॉर्म संख्या ${pf} पर आ चुकी है.`,
           `May I have your attention please. Train number ${digits(id.no, "en")}, ${id.en} from ${from.en} to ${to.en}, has arrived on platform number ${pf}.`,
           `प्रवाशांनी कृपया लक्ष द्यावे. गाडी क्रमांक ${digits(id.no, "mr")}, ${from.hi} ते ${to.hi} जाणारी ${id.mr}, फलाट क्रमांक ${pf} वर आली आहे.`,
+          `பயணிகளின் கனிவான கவனத்திற்கு. வண்டி எண் ${digits(id.no, "ta")}, ${from.ta ?? from.en} முதல் ${to.ta ?? to.en} வரை செல்லும் ${id.ta}, நடைமேடை எண் ${pf} க்கு வந்து சேர்ந்துள்ளது.`,
         );
     }
   }
 
   private speak(lines: Speech[]) {
     // Settings can switch the spoken announcements off (the chime still plays).
-    if (!this.ghost && voicePref.get() !== 0) this.ev.onSpeak?.(lines);
+    const voice = announcerPref.get() === 1 ? "male" : "female";
+    if (this.announcing) this.ev.onSpeak?.(lines.map((l) => ({ ...l, voice })));
   }
 
   private say(text: string, sub: string, tone: Banner["tone"]) {
@@ -2014,6 +2184,7 @@ const DIGITS = {
   hi: ["शून्य", "एक", "दो", "तीन", "चार", "पाँच", "छह", "सात", "आठ", "नौ"],
   mr: ["शून्य", "एक", "दोन", "तीन", "चार", "पाच", "सहा", "सात", "आठ", "नऊ"],
   en: ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"],
+  ta: ["பூஜ்ஜியம்", "ஒன்று", "இரண்டு", "மூன்று", "நான்கு", "ஐந்து", "ஆறு", "ஏழு", "எட்டு", "ஒன்பது"],
 };
 
 /** A train number read digit by digit, as the announcers do: "one two nine seven one". */

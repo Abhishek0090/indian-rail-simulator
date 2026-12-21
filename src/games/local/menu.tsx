@@ -1,14 +1,20 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { type CSSProperties, useEffect, useState, useSyncExternalStore } from "react";
 
 import { Controls, Icon, Panel, TopBar, Toggle, useBrowser, useMenuDialogs } from "@/components/menu-parts";
 
+import { speakLines, voiceNames } from "@/lib/speech";
+import { fpsPref } from "@/lib/stored";
 import { AUTHOR } from "../shared/constants";
 import type { HomeUiProps } from "../shared/types";
 
 import {
+  announcerPref,
+  resumeNext,
+  resumePref,
+  savedDuty,
   coinsPref,
   dutiesPref,
   locoPref,
@@ -30,11 +36,13 @@ import {
   realisticPref,
   startViewPref,
   voicePref,
+  ANNOUNCE_MODES,
+  ANNOUNCE_VALUE,
   xpPref,
 } from "./progress";
 import { ROUTES } from "./routes";
 import { LOCOS, PRESETS } from "./trains";
-import { RouteMap } from "./route-map";
+import { ROUTE_COLORS, RouteMap } from "./route-map";
 import { type RouteId } from "./routes";
 import { Depot, PresetCards } from "./depot";
 import { RakeStrip, short } from "./yard";
@@ -60,8 +68,14 @@ const POPULAR: { title: string; sub: string; tag: string; route: string; no?: nu
   { title: "22129 Tulsi Express", sub: "LTT to Prayagraj, Pratapgarh and Sultanpur", tag: "Longest run • Thal Ghat • Ganga", route: "prayagraj", no: 22129, preset: "superfast" },
   { title: "12779 Goa Express", sub: "Across the bridge at the Dudhsagar falls", tag: "Ghat with bankers", route: "dudhsagar", no: 12779, preset: "mail" },
   { title: "12050 Gatimaan Express", sub: "Delhi → Agra flat out", tag: "160 km/h line", route: "agra", no: 12050, preset: "chair" },
+  { title: "22221 Rajdhani Express", sub: "CSMT Rajdhani up the Kasara Ghat to Nashik Road", tag: "Rajdhani red • AC only", route: "nashik", no: 22221, preset: "rajdhani" },
+  { title: "12534 Pushpak Express", sub: "Kalyan → Nashik Road, on its way to Lucknow", tag: "Thal Ghat • superfast", route: "nashik", no: 12534, preset: "superfast" },
+  { title: "11055 Godan Express", sub: "Kalyan → Nashik Road, LTT to Gorakhpur", tag: "Thal Ghat • long distance", route: "nashik", no: 11055, preset: "mail" },
+  { title: "22119 Tejas Express", sub: "The Konkan coast to Madgaon in AC chair cars", tag: "Tunnels • river bridges", route: "konkan", no: 22119, preset: "chair" },
+  { title: "22222 Rajdhani Express", sub: "Nizamuddin → Agra Cantt, heading for Mumbai", tag: "Rajdhani red • 130 km/h", route: "agra", no: 22222, preset: "rajdhani" },
+  { title: "12007 Shatabdi Express", sub: "Chennai Central → Katpadi, the Tamil Nadu main line", tag: "Tamil announcements • 110 km/h", route: "chennai", no: 12007, preset: "chair" },
   { title: "10103 Mandovi Express", sub: "The Konkan Railway to Goa", tag: "Tunnels • river bridges", route: "konkan", no: 10103, preset: "superfast" },
-  { title: "Fast local", sub: "Kalyan → CSMT in the rush hour", tag: "12-car EMU • packed doors", route: "mumbai", service: 0 },
+  { title: "Fast local", sub: "Kalyan → CSMT in the rush hour", tag: "12-car EMU • rush hour", route: "mumbai", service: 0 },
   { title: "Freight up the ghat", sub: "3,400 t of wagons over the Bhor Ghat", tag: "WAG-9 • heavy", route: "ghat", service: 99, preset: "freight" },
 ];
 
@@ -93,6 +107,8 @@ function useSelection() {
 const fmtTime = (s: number) => `${String(Math.floor(s / 3600) % 24).padStart(2, "0")}:${String(Math.floor(s / 60) % 60).padStart(2, "0")}`;
 
 const STEPS = ["Route", "Train", "Depart"] as const;
+/** Routes on one page of the Play list (two columns of four): more lines than this get pages. */
+const ROUTES_PER_PAGE = 8;
 
 /** Play: a route on the map, then the train (with the showroom beside the panel), then a summary to depart. */
 function PlayWizard({ step, setStep, start, busy, toGarage }: { step: number; setStep: (n: number) => void; start: () => void; busy: boolean; toGarage: () => void }) {
@@ -119,6 +135,13 @@ function PlayWizard({ step, setStep, start, busy, toGarage }: { step: number; se
   };
   const km = Math.round(Math.abs(route.stations[route.stations.length - 1].km - route.stations[0].km));
   const names = Object.fromEntries(ROUTES.map((r) => [r.id, r.name])) as Record<RouteId, string>;
+  const pages = Math.ceil(ROUTES.length / ROUTES_PER_PAGE);
+  // The page shown: the chosen route's, until you turn the page.
+  const [page, setPage] = useState(() => Math.floor(ri / ROUTES_PER_PAGE));
+  const pickRoute = (i: number) => {
+    routePref.set(i);
+    setPage(Math.floor(i / ROUTES_PER_PAGE));
+  };
 
   return (
     <div className="ym-wizard">
@@ -134,19 +157,40 @@ function PlayWizard({ step, setStep, start, busy, toGarage }: { step: number; se
 
       {step === 0 && (
         <div className="ym-step-route">
-          <RouteMap selected={route.id} names={names} onPick={(id) => routePref.set(ROUTES.findIndex((r) => r.id === id))} />
-          <div className="ym-rlist" role="radiogroup" aria-label="Route">
-            {ROUTES.map((r, i) => (
-              <button key={r.id} type="button" role="radio" aria-checked={i === ri} className={i === ri ? "on" : ""} onClick={() => routePref.set(i)}>
-                <b>{r.name}</b>
-                <small>{r.tag}</small>
+          <RouteMap selected={route.id} names={names} onPick={(id) => pickRoute(ROUTES.findIndex((r) => r.id === id))} />
+          <div className="ym-rside">
+            <div className="ym-rlist" role="radiogroup" aria-label="Route">
+              {ROUTES.slice(page * ROUTES_PER_PAGE, (page + 1) * ROUTES_PER_PAGE).map((r, k) => {
+                const i = page * ROUTES_PER_PAGE + k;
+                return (
+                  <button key={r.id} type="button" role="radio" aria-checked={i === ri} className={i === ri ? "on" : ""} style={{ "--rc": ROUTE_COLORS[r.id] } as CSSProperties} onClick={() => pickRoute(i)}>
+                    <b>
+                      <i className="ym-rdot" aria-hidden />
+                      {r.name}
+                    </b>
+                    <small>{r.tag}</small>
+                    <span>
+                      {r.stations.length} stations • {Math.round(Math.abs(r.stations[r.stations.length - 1].km - r.stations[0].km))} km
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            {pages > 1 && (
+              <div className="ym-pager">
+                <button type="button" className="ym-btn ghost small" disabled={page === 0} onClick={() => setPage(page - 1)}>
+                  ‹ Previous
+                </button>
                 <span>
-                  {r.stations.length} stations • {Math.round(Math.abs(r.stations[r.stations.length - 1].km - r.stations[0].km))} km
+                  Page {page + 1} of {pages}
                 </span>
-              </button>
-            ))}
+                <button type="button" className="ym-btn ghost small" disabled={page === pages - 1} onClick={() => setPage(page + 1)}>
+                  Next ›
+                </button>
+              </div>
+            )}
+            <p className="ym-desc">{route.desc}</p>
           </div>
-          <p className="ym-desc">{route.desc}</p>
         </div>
       )}
 
@@ -282,6 +326,77 @@ function Conditions() {
   );
 }
 
+/** The browser's voices change as it loads them: re-read the names then. */
+function subscribeVoices(cb: () => void) {
+  const synth = typeof window !== "undefined" ? window.speechSynthesis : undefined;
+  synth?.addEventListener("voiceschanged", cb);
+  return () => synth?.removeEventListener("voiceschanged", cb);
+}
+
+const ANNOUNCERS = ["Female", "Male"] as const;
+
+/** The announcer: a woman's or a man's voice, with a sample to hear. Uses the voices this device has. */
+function Announcer({ muted }: { muted: boolean }) {
+  const who = Math.round(announcerPref.useValue()) === 1 ? 1 : 0;
+  const want = who === 1 ? "male" : "female";
+  const names = useSyncExternalStore(
+    subscribeVoices,
+    () => voiceNames(want).join(", "),
+    () => "",
+  );
+  const hear = () =>
+    speakLines([
+      { text: "यात्रीगण कृपया ध्यान दें.", lang: "hi-IN", voice: want },
+      { text: "May I have your attention please.", lang: "en-IN", voice: want },
+    ]);
+  return (
+    <div className="ym-setting">
+      <span>
+        <b>Announcer</b>
+        <small>{names ? `On this device: ${names}` : `No ${want} voice on this device: the nearest one reads instead`}</small>
+      </span>
+      <div className="ym-setting-ctl">
+        <div className="gx-seg" role="radiogroup" aria-label="Announcer voice">
+          {ANNOUNCERS.map((c, i) => (
+            <button key={c} type="button" role="radio" aria-checked={who === i} className={who === i ? "on" : ""} onClick={() => announcerPref.set(i)}>
+              {c}
+            </button>
+          ))}
+        </div>
+        <button type="button" className="ym-btn ghost small" onClick={hear} disabled={muted}>
+          Hear
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** A duty left part-way (the same route, train and service as picked now): carry on from where it was saved. */
+function ResumeButton({ start, busy }: { start: () => void; busy: boolean }) {
+  resumePref.useValue();
+  const s = savedDuty();
+  if (!s) return null;
+  return (
+    <button
+      type="button"
+      className="ym-resume"
+      disabled={busy}
+      onClick={() => {
+        resumeNext.on = true;
+        start();
+      }}
+    >
+      <Icon name="quick" />
+      <span>
+        <b>Resume duty</b>
+        <small>
+          Next halt {s.nextHalt} • {s.clock}
+        </small>
+      </span>
+    </button>
+  );
+}
+
 /** Shown once running in the browser: the menu reads saved picks, which the static HTML cannot know. */
 export function RailMenu(props: HomeUiProps) {
   const browser = useBrowser();
@@ -304,8 +419,10 @@ function Menu(props: HomeUiProps) {
   const [photo, setPhoto] = useState<"loading" | "ok" | "none">("loading");
   const sel = useSelection();
   const duties = dutiesPref.useValue();
-  const voice = voicePref.useValue() !== 0;
+  const announceMode = Math.round(voicePref.useValue());
+  const voice = announceMode === 1;
   const realistic = realisticPref.useValue() === 1;
+  const fpsOn = fpsPref.useValue() === 1;
   const startView = Math.round(startViewPref.useValue());
   const graphics = Math.round(graphicsPref.useValue());
   const kavach = kavachPref.useValue() !== 0;
@@ -341,6 +458,7 @@ function Menu(props: HomeUiProps) {
             INDIAN RAIL <em>SIMULATOR</em>
           </span>
         </div>
+        <ResumeButton start={props.start} busy={props.busy} />
         <button type="button" className="ym-quick" onClick={props.start} disabled={props.busy}>
           <Icon name="quick" />
           <span>
@@ -440,6 +558,7 @@ function Menu(props: HomeUiProps) {
                 key={run.title}
                 type="button"
                 className={`ym-run yd-route ${run.route}`}
+                style={{ borderTopColor: ROUTE_COLORS[run.route as RouteId] }}
                 disabled={props.busy}
                 onClick={() => {
                   applyRun(run);
@@ -460,8 +579,22 @@ function Menu(props: HomeUiProps) {
         <Panel title="Settings" sub="Saved on this device." onBack={() => setTab("home")}>
           <div className="ym-settings">
             {props.showMute && <Toggle label="Sound" sub="Engine, horn, chimes and effects" on={!props.muted} set={() => props.toggleMute()} />}
+            <Toggle label="FPS meter" sub="Frames per second at the top right while you drive" on={fpsOn} set={(v) => fpsPref.set(v ? 1 : 0)} />
             <Toggle label="Realistic mode" sub="Start-up routine (pantograph, VCB, air pressure) and wheel slip" on={realistic} set={(v) => realisticPref.set(v ? 1 : 0)} />
-            <Toggle label="Station announcements" sub="Read aloud in Hindi, Marathi and English" on={voice} set={(v) => voicePref.set(v ? 1 : 0)} />
+            <div className="ym-setting">
+              <span>
+                <b>Station announcements</b>
+                <small>Tune only: the station tune at each stop. Full: the tune, the platform speakers and the voice (Hindi, English, Marathi; Tamil in Tamil Nadu)</small>
+              </span>
+              <div className="gx-seg" role="radiogroup" aria-label="Station announcements">
+                {ANNOUNCE_MODES.map((c, i) => (
+                  <button key={c} type="button" role="radio" aria-checked={announceMode === ANNOUNCE_VALUE[i]} className={announceMode === ANNOUNCE_VALUE[i] ? "on" : ""} onClick={() => voicePref.set(ANNOUNCE_VALUE[i])}>
+                    {c}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {voice && <Announcer muted={props.muted} />}
             <div className="ym-setting">
               <span>
                 <b>Starting camera</b>

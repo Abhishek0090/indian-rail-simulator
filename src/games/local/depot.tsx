@@ -4,9 +4,10 @@ import {
   coachLiveryPref,
   COACH_LIVERIES,
   countsPref,
+  countsPref2,
   CUSTOM_LOCOS,
   decodeCounts,
-  encodeCounts,
+  saveCounts,
   locoLiveryPref,
   locoPref,
   presetPref,
@@ -16,7 +17,9 @@ import {
   VB_PRESET,
 } from "./progress";
 import { ROUTES } from "./routes";
-import { coachLabels, COACHES, type CoachId, isFreight, type LocoId, LOCOS, MAX_COACHES, MAX_WAGONS, PRESETS, type Rake, rakeLen, rakeMass, rakeMaxKmh } from "./trains";
+import { coachLabels, COACHES, type CoachId, isFreight, type LocoId, LOCOS, MAX_COACHES, MAX_WAGONS, PRESETS, type Rake, rakeMaxKmh } from "./trains";
+import { CoachArt, locoPicSrc, LocoPic } from "./art";
+import { ROUTE_COLORS } from "./route-map";
 import { Facts, RakeStrip } from "./yard";
 
 /**
@@ -94,7 +97,8 @@ function Pantograph({ x, up }: { x: number; up: boolean }) {
 }
 
 /** An engine side-on, about 240 x 80. */
-export function LocoArt({ id, livery, className }: { id: LocoId; livery: string; className?: string }) {
+/** The engine drawn in shapes: kept for the Mumbai local, which has no rendered picture. */
+function LocoDrawing({ id, livery, className }: { id: LocoId; livery: string; className?: string }) {
   const p = locoPaint(id, livery);
   const s = SHAPE[id];
   const window = "#1b2633";
@@ -208,68 +212,16 @@ export function LocoArt({ id, livery, className }: { id: LocoId; livery: string;
 }
 
 /** A coach side-on, about 120 x 46. */
-export function CoachArt({ id, livery, className }: { id: CoachId; livery: string; className?: string }) {
-  const p = coachPaint(livery);
-  const window = "#1b2633";
-  if (id === "bcn") {
-    return (
-      <svg className={className} viewBox="0 0 120 46" role="img" aria-label="Covered wagon">
-        <rect x={0} y={42} width={120} height={2} fill="#5d6168" />
-        <rect x={4} y={8} width={112} height={26} rx={1} fill="#6b3a2a" />
-        {Array.from({ length: 10 }, (_, i) => (
-          <rect key={i} x={8 + i * 11} y={8} width={2} height={26} fill="rgba(0,0,0,0.25)" />
-        ))}
-        <rect x={50} y={12} width={20} height={20} fill="rgba(0,0,0,0.18)" />
-        <Bogie x={24} axles={2} y={38} />
-        <Bogie x={96} axles={2} y={38} />
-      </svg>
-    );
-  }
-  const dd = id === "dd";
-  const ac = COACHES.find((c) => c.id === id)?.ac;
-  const top = dd ? 4 : 8;
-  return (
-    <svg className={className} viewBox="0 0 120 46" role="img" aria-label={COACHES.find((c) => c.id === id)?.name}>
-      <rect x={0} y={42} width={120} height={2} fill="#5d6168" />
-      <rect x={4} y={top} width={112} height={34 - top} rx={4} fill={p.body} />
-      <rect x={4} y={top} width={112} height={3} rx={1.5} fill={p.roof} />
-      {/* Doors at both ends. */}
-      <rect x={8} y={top + 6} width={7} height={34 - top - 9} rx={1} fill="rgba(0,0,0,0.25)" />
-      <rect x={105} y={top + 6} width={7} height={34 - top - 9} rx={1} fill="rgba(0,0,0,0.25)" />
-      {id === "eog" ? (
-        <>
-          <rect x={20} y={13} width={8} height={6} fill={window} />
-          <rect x={34} y={12} width={30} height={14} fill="rgba(0,0,0,0.3)" />
-          {Array.from({ length: 5 }, (_, i) => (
-            <rect key={i} x={36 + i * 6} y={13} width={2} height={12} fill="rgba(255,255,255,0.25)" />
-          ))}
-          <rect x={72} y={12} width={12} height={20} fill="rgba(0,0,0,0.25)" />
-          <rect x={90} y={13} width={8} height={6} fill={window} />
-        </>
-      ) : ac ? (
-        <>
-          <rect x={18} y={top + 6} width={84} height={dd ? 8 : 10} rx={1.5} fill={window} opacity={0.9} />
-          {dd && <rect x={18} y={top + 18} width={84} height={8} rx={1.5} fill={window} opacity={0.9} />}
-          <rect x={4} y={dd ? 33 : 29} width={112} height={2} fill={p.band} />
-        </>
-      ) : (
-        Array.from({ length: id === "gs" ? 9 : 8 }, (_, i) => (
-          <g key={i}>
-            <rect x={19 + i * (id === "gs" ? 9.4 : 10.6)} y={13} width={6} height={8} fill={window} />
-            <rect x={19 + i * (id === "gs" ? 9.4 : 10.6)} y={16} width={6} height={1} fill="rgba(255,255,255,0.35)" />
-          </g>
-        ))
-      )}
-      <Bogie x={24} axles={2} y={38} />
-      <Bogie x={96} axles={2} y={38} />
-    </svg>
-  );
-}
 
 // ---- pickers ------------------------------------------------------------------------------------
 
 const hp = (kw: number) => `${(Math.round((kw * 1.341) / 10) * 10).toLocaleString()} hp`;
 
+
+/** An engine: its rendered picture in the livery (the Mumbai local, which has none, is drawn). */
+export function LocoArt({ id, livery, className }: { id: LocoId; livery: string; className?: string }) {
+  return locoPicSrc(id, livery) ? <LocoPic id={id} livery={livery} className={className} /> : <LocoDrawing id={id} livery={livery} className={className} />;
+}
 
 /** Traction label and accent colour of a ready-made train. */
 function tractionOf(rake: Rake) {
@@ -279,29 +231,22 @@ function tractionOf(rake: Rake) {
   return { label: "Electric · passenger", accent: "#2ec4b6" };
 }
 
-/** The train's colours as a slim strip: the engine (body and band), then its coaches or wagons. */
-function liveryStrip(rake: Rake) {
-  const loco = locoPaint(rake.loco, rake.locoLivery);
-  if (rake.loco === "t18") return `linear-gradient(90deg, ${loco.body} 0 70%, ${loco.band} 70% 76%, ${loco.body} 76% 100%)`;
-  const tail = isFreight(rake) ? "#6b3a26" : coachPaint(rake.livery).body;
-  return `linear-gradient(90deg, ${loco.body} 0 20%, ${loco.band} 20% 24%, #0b0f16 24% 25%, ${tail} 25% 100%)`;
-}
-
 /**
- * The ready-made trains as cards: the train's colours as a slim strip, its traction, name, make-up, and its top
- * speed, weight and length. compact: for the Play step (no description).
+ * The ready-made trains as cards: the train itself (its engine coupled to its first coach, rendered from the
+ * models), its traction, name, and make-up with top speed. Short and distinct; the Garage tabs have the details.
  */
-export function PresetCards({ compact = false, onPick }: { compact?: boolean; onPick?: (i: number) => void }) {
+export function PresetCards({ onPick }: { compact?: boolean; onPick?: (i: number) => void }) {
   const preset = Math.round(presetPref.useValue());
   return (
-    <div className={compact ? "tc-grid compact" : "tc-grid"} role="radiogroup" aria-label="Ready-made trains">
+    <div className="tc-grid" role="radiogroup" aria-label="Ready-made trains">
       {PRESETS.map((p, i) => {
         const loco = LOCOS[p.rake.loco];
         const t = tractionOf(p.rake);
         const vb = p.rake.loco === "t18";
-        // The engine class is on the make-up line: the name drops its bracket.
         const name = p.name.replace(/\s*\([^)]*\)\s*$/, "");
         const makeUp = vb ? "16-car trainset" : `${loco.cls} + ${p.rake.coaches.length} ${isFreight(p.rake) ? "wagons" : "coaches"}`;
+        // The coach behind the engine: the first one that is not the power car.
+        const first = p.rake.coaches.find((c) => c !== "eog") ?? p.rake.coaches[0];
         const on = preset === i;
         return (
           <button
@@ -313,23 +258,14 @@ export function PresetCards({ compact = false, onPick }: { compact?: boolean; on
             style={{ "--tc-accent": t.accent } as React.CSSProperties}
             onClick={() => (onPick ? onPick(i) : presetPref.set(i))}
           >
-            <span className="tc-livery" style={{ background: liveryStrip(p.rake) }} aria-hidden="true" />
+            <span className="tc-pic" aria-hidden="true">
+              <LocoArt id={p.rake.loco} livery={p.rake.locoLivery} />
+              {!vb && first && <CoachArt id={first} livery={p.rake.livery} />}
+            </span>
             <span className="tc-kind">{t.label}</span>
             <b className="tc-name">{name}</b>
-            <span className="tc-make">{makeUp}</span>
-            {!compact && <small className="tc-desc">{p.desc}</small>}
-            <span className="tc-specs">
-              <span>
-                <em>{rakeMaxKmh(p.rake)}</em> km/h
-              </span>
-              {!vb && (
-                <span>
-                  <em>{Math.round(rakeMass(p.rake)).toLocaleString()}</em> t
-                </span>
-              )}
-              <span>
-                <em>{Math.round(rakeLen(p.rake))}</em> m
-              </span>
+            <span className="tc-make">
+              {makeUp} · {rakeMaxKmh(p.rake)} km/h
             </span>
             {on && (
               <span className="tc-check" aria-hidden="true">
@@ -356,7 +292,7 @@ export function Depot({ onDrive, busy }: { onDrive: () => void; busy: boolean })
   const routeIdx = Math.max(0, Math.min(ROUTES.length - 1, Math.round(routePref.useValue())));
   const route = ROUTES[routeIdx];
   const preset = Math.round(presetPref.useValue());
-  const counts = decodeCounts(countsPref.useValue());
+  const counts = decodeCounts(countsPref.useValue(), countsPref2.useValue());
   locoPref.useValue();
   locoLiveryPref.useValue();
   coachLiveryPref.useValue();
@@ -389,7 +325,7 @@ export function Depot({ onDrive, busy }: { onDrive: () => void; busy: boolean })
     coachLiveryPref.set(Math.max(0, COACH_LIVERIES.findIndex((l) => l.id === rake.livery)));
     const c: Partial<Record<CoachId, number>> = {};
     for (const id of rake.coaches) c[id] = (c[id] ?? 0) + 1;
-    countsPref.set(encodeCounts(c));
+    saveCounts(c);
     presetPref.set(PRESETS.length);
   };
   const pickLoco = (i: number) => {
@@ -399,12 +335,12 @@ export function Depot({ onDrive, busy }: { onDrive: () => void; busy: boolean })
   };
   const setCount = (id: CoachId, d: number) => {
     customise();
-    const now = decodeCounts(countsPref.get());
+    const now = decodeCounts(countsPref.get(), countsPref2.get());
     const cap = id === "eog" ? 2 : id === "pc" ? 1 : id === "bcn" ? MAX_WAGONS : 15;
     const next = { ...now, [id]: Math.max(0, Math.min(cap, (now[id] ?? 0) + d)) };
     const sum = COACHES.reduce((n, c) => n + (c.id === "bcn" ? 0 : (next[c.id] ?? 0)), 0);
     if (sum > MAX_COACHES || (sum < 1 && !(next.bcn ?? 0))) return;
-    countsPref.set(encodeCounts(next));
+    saveCounts(next);
   };
 
   const spec = LOCOS[rake.loco];
@@ -502,11 +438,8 @@ export function Depot({ onDrive, busy }: { onDrive: () => void; busy: boolean })
                       <b>{l.cls}</b>
                       <em>{l.kind === "diesel" ? "Diesel" : l.kind === "trainset" ? "Trainset" : "Electric"}</em>
                     </span>
-                    <span className="dp-stats">
-                      <span>{hp(l.power)}</span>
-                      <span>{l.maxKmh} km/h</span>
-                      {l.mass > 0 && <span>{l.mass} t</span>}
-                      <span>{SHAPE[id].wheels}</span>
+                    <span className="dp-line">
+                      {hp(l.power)} · {l.maxKmh} km/h{l.mass > 0 ? ` · ${l.mass} t` : ""} · {SHAPE[id].wheels}
                     </span>
                   </button>
                 );
@@ -568,7 +501,7 @@ export function Depot({ onDrive, busy }: { onDrive: () => void; busy: boolean })
                 {COACHES.map((c) => {
                   const n = counts[c.id] ?? 0;
                   const shown = custom ? n : rake.coaches.filter((x) => x === c.id).length;
-                  const what = c.id === "eog" ? "Generator and guard's van" : c.id === "bcn" ? "About 80 t loaded" : c.id === "pc" ? "Kitchen" : `${c.seats} ${c.id === "sl" || c.id === "3a" ? "berths" : "seats"}`;
+                  const what = c.id === "eog" ? "Generator and guard's van" : c.id === "bcn" ? "About 80 t loaded" : c.id === "pc" ? "Kitchen" : `${c.seats} ${c.id === "sl" || c.id === "3a" || c.id === "2a" || c.id === "1a" ? "berths" : "seats"}`;
                   return (
                     <div key={c.id} className={shown ? "dp-coach on" : "dp-coach"}>
                       <CoachArt id={c.id} livery={rake.livery} className="dp-art" />
@@ -604,13 +537,11 @@ export function Depot({ onDrive, busy }: { onDrive: () => void; busy: boolean })
             </h3>
             <div className="dp-routes" role="radiogroup" aria-label="Route">
               {ROUTES.map((r, i) => (
-                <button key={r.id} type="button" role="radio" aria-checked={i === routeIdx} className={i === routeIdx ? "dp-card on" : "dp-card"} onClick={() => routePref.set(i)}>
+                <button key={r.id} type="button" role="radio" aria-checked={i === routeIdx} className={`dp-card yd-route ${r.id}${i === routeIdx ? " on" : ""}`} style={{ borderTopColor: ROUTE_COLORS[r.id] }} onClick={() => routePref.set(i)}>
                   <b>{r.name}</b>
                   <small>{r.tag}</small>
-                  <span className="dp-stats">
-                    <span>{r.stations.length} stations</span>
-                    <span>{Math.round(Math.abs(r.stations[r.stations.length - 1].km - r.stations[0].km))} km</span>
-                    <span>{r.emu ? "EMU" : `${r.lineKmh} km/h line`}</span>
+                  <span className="dp-line">
+                    {r.stations.length} stations · {Math.round(Math.abs(r.stations[r.stations.length - 1].km - r.stations[0].km))} km · {r.emu ? "EMU" : `${r.lineKmh} km/h line`}
                   </span>
                 </button>
               ))}

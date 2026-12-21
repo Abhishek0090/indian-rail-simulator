@@ -74,6 +74,24 @@ export const localDef: GameDef<LocalGame> = {
     get: (g) => g.notch,
     set: (g, v) => g.notchTo(v),
   },
+  timeOfDay: {
+    options: [
+      { label: "Daybreak", hour: 6 },
+      { label: "Morning", hour: 9 },
+      { label: "Afternoon", hour: 13 },
+      { label: "Evening", hour: 17.5 },
+      { label: "Night", hour: 20.5 },
+      { label: "Late night", hour: 1 },
+    ],
+    get: (g) => ((g.clock / 3600) % 24 + 24) % 24,
+    set: (g, hour, label) => g.setHour(hour, label),
+  },
+  camSlide: {
+    from: "Engine",
+    to: "Last coach",
+    get: (g) => (g.view === "free" ? g.camAlong : null),
+    set: (g, v) => g.slideCam(v),
+  },
   buttons: [
     // Arrow keys and W / S also step the controller (the lever on screen does it by touch and mouse).
     { action: "up", label: "POWER ▲", keys: [], touch: false },

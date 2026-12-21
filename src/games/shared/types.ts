@@ -68,6 +68,8 @@ export type Sound =
 export interface Speech {
   text: string;
   lang: string;
+  /** The announcer: a woman's voice (the default) or a man's. */
+  voice?: "female" | "male";
 }
 
 /** Locomotive sound state, read every frame: what kind of engine, how fast, how hard it is working. */
@@ -243,6 +245,24 @@ export interface LeverDef<G extends ArcadeGame = ArcadeGame> {
   set(g: G, value: number): void;
 }
 
+/** A slider on screen for a camera that can travel (GameDef.camSlide): shown only while get() is not null. */
+export interface CamSlideDef<G extends ArcadeGame = ArcadeGame> {
+  /** The words at each end, e.g. engine and last coach. */
+  from: string;
+  to: string;
+  /** 0..1, or null to hide the slider. */
+  get(g: G): number | null;
+  set(g: G, value: number): void;
+}
+
+/** A time-of-day picker beside the pause button (GameDef.timeOfDay): each choice moves the game clock to its hour. */
+export interface TimeOfDayDef<G extends ArcadeGame = ArcadeGame> {
+  options: { label: string; hour: number }[];
+  /** The hour on the game clock now, 0..24. */
+  get(g: G): number;
+  set(g: G, hour: number, label: string): void;
+}
+
 export interface GameDef<G extends ArcadeGame = ArcadeGame> {
   id: string;
   title: string;
@@ -307,6 +327,10 @@ export interface GameDef<G extends ArcadeGame = ArcadeGame> {
   dash?: DashSwitch[];
   /** A controller lever beside the play view (touch and mouse); its buttons can then be keyboard-only. */
   lever?: LeverDef<G>;
+  /** A slider that moves a camera along the player's vehicle (Indian Rail Simulator: the free camera, engine to last coach). */
+  camSlide?: CamSlideDef<G>;
+  /** A time-of-day button under the pause button (Indian Rail Simulator). */
+  timeOfDay?: TimeOfDayDef<G>;
   /** Where the dashboard switches sit: bottom left (default) or top centre (Indian Rail Simulator, whose HUD owns the corners). */
   dashAt?: "bottom" | "top";
   /** Title-screen panel drawn in place of the setup chips (a garage, mission cards...). */

@@ -1,4 +1,4 @@
-import { LoopVoice, SampleBank, type SlotId } from "./samples";
+import { LoopVoice, PA_TUNE_S, SampleBank, type SlotId } from "./samples";
 import type { LocoSound, Sound, TrackHit } from "./types";
 
 /**
@@ -455,6 +455,22 @@ export class Sfx {
     chime: () => {
       // The game's own announcement: the background PA gives way.
       this.stopAmbient();
+      // The tune from the start of a real announcement (public/sounds/pa-tune.mp3), faded as its voice would begin.
+      const tune = this.bank?.get("pa-tune");
+      if (tune && this.ctx && this.master && !this.muted) {
+        const src = this.ctx.createBufferSource();
+        const gain = this.ctx.createGain();
+        src.buffer = tune;
+        const t = this.ctx.currentTime;
+        const end = Math.min(tune.duration, PA_TUNE_S);
+        gain.gain.setValueAtTime(0.85, t);
+        gain.gain.setValueAtTime(0.85, t + end - 0.3);
+        gain.gain.linearRampToValueAtTime(0, t + end);
+        src.connect(gain).connect(this.master);
+        src.start(t);
+        src.stop(t + end + 0.02);
+        return;
+      }
       if (this.chimeBuf && this.ctx && this.master && !this.muted) {
         const src = this.ctx.createBufferSource();
         const gain = this.ctx.createGain();
@@ -1007,43 +1023,83 @@ export class Sfx {
   private hornSafety: ReturnType<typeof setTimeout> | null = null;
 
   /**
-   * One take of a recorded horn, held: it plays from the start of the blast, then loops the blast's steady middle
-   * for as long as the horn is held; stop(at) fades it out. Null when there is no recording for the slot.
+   * A recorded horn, held. It opens with one take's attack, then holds the note with long overlapping pieces of the
+   * steady middles of every take in the file, each faded into the next, so a long press sounds like one long blast
+   * (one short piece looped pulses, and sounds mechanical). Let go and it ends on the take's own dying-away tail.
+   * Null when there is no recording for the slot.
    */
   private recordedHorn(id: SlotId): { stop: (at: number) => void } | null {
     if (!this.ctx || !this.bank) return null;
     const buf = this.bank.get(id);
     if (!buf) return null;
     const ctx = this.ctx;
-    const t = ctx.currentTime;
-    const [from, to] = this.bank.cut(id) ?? [0, buf.duration];
-    const src = ctx.createBufferSource();
-    src.buffer = buf;
-    // The steady part of the blast: after its attack, before it starts to die away.
-    const loopStart = from + 0.45;
-    const loopEnd = to - 0.5;
-    if (loopEnd - loopStart > 0.3) {
-      src.loop = true;
-      src.loopStart = loopStart;
-      src.loopEnd = loopEnd;
+    const t0 = ctx.currentTime;
+    const takes = this.bank.takes(id);
+    const all: [number, number][] = takes.length ? takes : [[0, buf.duration]];
+    const first = this.bank.cut(id) ?? all[0];
+    // A take's steady middle: after its attack, before it starts to die away.
+    const steady = ([a, b]: [number, number]): [number, number] => [a + 0.3, Math.max(a + 0.6, b - 0.35)];
+    const vol = 0.7;
+    const XF = 0.25;
+    const FADE_IN = Float32Array.from({ length: 32 }, (_, i) => Math.sin((i / 31) * Math.PI / 2));
+    const FADE_OUT = FADE_IN.slice().reverse();
+    const out = ctx.createGain();
+    out.gain.value = vol;
+    out.connect(this.master!);
+    const srcs: AudioBufferSourceNode[] = [];
+    // One piece of the recording: [offset, offset + dur) played at `at`, faded in and out over `fin` / `fout`.
+    const piece = (at: number, offset: number, dur: number, fin: number, fout: number) => {
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      const g = ctx.createGain();
+      // Equal-power fades: two pieces of the note are not in step, so straight fades would dip at each join.
+      if (fin) g.gain.setValueCurveAtTime(FADE_IN, at, fin);
+      else g.gain.setValueAtTime(1, at);
+      g.gain.setValueCurveAtTime(FADE_OUT, at + dur - fout, fout);
+      src.connect(g).connect(out);
+      src.start(at, offset, dur);
+      src.stop(at + dur + 0.05);
+      srcs.push(src);
+    };
+    // The attack, from the start of the take into its steady part.
+    const [, s1] = steady(first);
+    piece(t0, first[0], s1 - first[0], 0, XF);
+    // Then the held note, piece after piece (8 s at most: the horn lets go by itself then).
+    let at = t0 + s1 - first[0] - XF;
+    for (let k = 0; at < t0 + 8.5; k++) {
+      const [a, b] = steady(all[(all.indexOf(first) + 1 + k) % all.length]);
+      const dur = b - a;
+      piece(at, a, dur, XF, XF);
+      at += dur - XF;
     }
-    const g = ctx.createGain();
-    g.gain.value = 0.7;
-    src.connect(g).connect(this.master!);
-    src.start(t, from);
     return {
-      stop: (at: number) => {
-        g.gain.cancelScheduledValues(at);
-        g.gain.setValueAtTime(0.7, at);
-        g.gain.linearRampToValueAtTime(0, at + 0.25);
-        src.stop(at + 0.3);
+      stop: (end: number) => {
+        // The held note fades as the take's own tail comes in.
+        out.gain.cancelScheduledValues(end);
+        out.gain.setValueAtTime(vol, end);
+        out.gain.linearRampToValueAtTime(0, end + 0.12);
+        for (const s of srcs) {
+          try {
+            s.stop(end + 0.15);
+          } catch {
+            // Already ended.
+          }
+        }
+        const tail = ctx.createBufferSource();
+        tail.buffer = buf;
+        const tg = ctx.createGain();
+        tg.gain.setValueAtTime(0, end);
+        tg.gain.linearRampToValueAtTime(vol, end + 0.08);
+        tail.connect(tg).connect(this.master!);
+        const from = Math.max(first[0], first[1] - 0.45);
+        tail.start(end, from, first[1] - from);
       },
     };
   }
 
   /**
    * The driver presses the horn: it sounds until hornstop (the horn let go). The recording if there is one (the
-   * loco horns fall back on the recorded diesel horn), else the synthesised horn. At least half a second; a horn
+   * loco horns fall back on the recorded diesel horn), else the synthesised horn. At least about a second; a horn
    * held (or stuck) for 8 s lets go by itself.
    */
   private startHorn(id: SlotId, synth: () => { stop: (at: number) => void } | null) {
@@ -1056,7 +1112,7 @@ export class Sfx {
     this.hornSafety = setTimeout(() => this.releaseHorn(), 8000);
   }
 
-  /** The horn let go: it fades out (not before half a second, so a tap is still a short blast). */
+  /** The horn let go: it dies away (not before about a second, so a tap is still a short blast). */
   private releaseHorn(now = false) {
     const v = this.hornVoice;
     if (!v || !this.ctx) return;
@@ -1066,7 +1122,8 @@ export class Sfx {
       this.hornSafety = null;
     }
     const t = this.ctx.currentTime;
-    v.stop(now ? t : Math.max(t, v.started + 0.5));
+    // A tap still sounds a proper short blast, about a second.
+    v.stop(now ? t : Math.max(t, v.started + 0.9));
   }
 
   /** Vande Bharat: an electronic two-note horn, cleaner than an air horn. */

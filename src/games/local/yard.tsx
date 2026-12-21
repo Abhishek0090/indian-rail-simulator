@@ -2,9 +2,10 @@ import {
   coachLiveryPref,
   COACH_LIVERIES,
   countsPref,
+  countsPref2,
   CUSTOM_LOCOS,
   decodeCounts,
-  encodeCounts,
+  saveCounts,
   locoLiveryPref,
   locoPref,
   presetPref,
@@ -15,25 +16,12 @@ import {
 } from "./progress";
 import { ROUTES } from "./routes";
 import { coachById, coachLabels, COACHES, isFreight, LOCOS, MAX_COACHES, MAX_WAGONS, PRESETS, type Rake, rakeLen, rakeMass, rakeMaxKmh } from "./trains";
+import { CoachArt, LocoPic } from "./art";
 
 /**
  * Indian Rail Simulator title screen: the yard. Pick a route and service, then a ready-made train or build your own:
  * engine and livery, coach livery, and how many of each coach.
  */
-
-const COACH_COLORS: Record<string, string> = { red: "#a3202b", blue: "#1f4f9c", icf: "#203a7c" };
-const LOCO_COLORS: Record<string, Record<string, string>> = {
-  wap7: { white: "#e9ebe6", red: "#b51f2a", blue: "#1d4f9b" },
-  wag9: { red: "#b51f2a", blue: "#2b4f86" },
-  wdm3a: { red: "#a5242d", blue: "#23458f" },
-  t18: { white: "#1f4fa8", saffron: "#f28c28" },
-  wap5: { white: "#e9e9e4", red: "#b51f2a" },
-  wap4: { red: "#b51f2a", blue: "#1d4f9b" },
-  wag7: { blue: "#2b4f86", red: "#b51f2a" },
-  wag12: { prima: "#30394a", red: "#b51f2a" },
-  wdp4d: { blue: "#1d4f9b", red: "#a3202b" },
-  wdg4: { blue: "#1d4f9b", brown: "#5a2a1e" },
-};
 
 /** Termini as the boards abbreviate them, for the timetable cards. */
 const SHORT: Record<string, string> = {
@@ -49,35 +37,37 @@ export const short = (en: string) => SHORT[en] ?? en;
 export function RakeStrip({ rake }: { rake: Rake }) {
   if (rake.loco === "emu") {
     return (
-      <div className="yd-strip" aria-label="12-car EMU">
-        {Array.from({ length: 12 }, (_, i) => (
-          <span key={i} className="yd-car emu">
-            {i === 0 || i === 11 ? "▮" : ""}
-          </span>
-        ))}
+      <div className="yd-rake" aria-label="Mumbai local, 12 cars">
+        <span className="yd-veh">
+          <LocoPic id="emu" livery="local" />
+          <small>12-car EMU</small>
+        </span>
       </div>
     );
   }
   if (rake.loco === "t18") {
     return (
-      <div className="yd-strip" aria-label="Vande Bharat, 16 cars">
-        {Array.from({ length: 16 }, (_, i) => (
-          <span key={i} className={`yd-car t18${i === 0 || i === 15 ? " nose" : ""}`} style={{ borderTopColor: LOCO_COLORS.t18[rake.locoLivery] }}>
-            {i === 0 || i === 15 ? "DTC" : `C${i}`}
-          </span>
-        ))}
+      <div className="yd-rake" aria-label="Vande Bharat, 16 cars">
+        <span className="yd-veh">
+          <LocoPic id="t18" livery={rake.locoLivery} />
+          <small>16-car set</small>
+        </span>
       </div>
     );
   }
+
+  // The train as it stands, in pictures rendered from the models: the engine, then each coach with its code.
   const labels = coachLabels(rake.coaches);
   return (
-    <div className="yd-strip" aria-label={`${LOCOS[rake.loco].cls} and ${rake.coaches.length} coaches`}>
-      <span className="yd-car loco" style={{ background: LOCO_COLORS[rake.loco][rake.locoLivery] }}>
-        {LOCOS[rake.loco].cls}
+    <div className="yd-rake" aria-label={`${LOCOS[rake.loco].cls} and ${rake.coaches.length} coaches`}>
+      <span className="yd-veh">
+        <LocoPic id={rake.loco} livery={rake.locoLivery} />
+        <small>{LOCOS[rake.loco].cls}</small>
       </span>
       {rake.coaches.map((id, i) => (
-        <span key={i} className={`yd-car${coachById(id).ac ? " ac" : ""}${id === "bcn" ? " wagon" : ""}`} style={id === "bcn" ? undefined : { background: COACH_COLORS[rake.livery] }} title={coachById(id).name}>
-          {labels[i]}
+        <span key={i} className="yd-veh" title={coachById(id).name}>
+          <CoachArt id={id} livery={rake.livery} />
+          <small>{labels[i]}</small>
         </span>
       ))}
     </div>
@@ -117,7 +107,7 @@ export function Yard({ part }: { part?: "route" | "train" } = {}) {
     else if (i !== VB_PRESET && route.trains[trainIdx]?.vb) servicePref.set(firstNonVb);
   };
   const preset = Math.round(presetPref.useValue());
-  const counts = decodeCounts(countsPref.useValue());
+  const counts = decodeCounts(countsPref.useValue(), countsPref2.useValue());
   // Subscribed so the rake below follows every change.
   locoPref.useValue();
   locoLiveryPref.useValue();
@@ -134,7 +124,7 @@ export function Yard({ part }: { part?: "route" | "train" } = {}) {
     const next = { ...counts, [id]: Math.max(0, Math.min(cap, (counts[id as keyof typeof counts] ?? 0) + d)) };
     const sum = COACHES.reduce((n, c) => n + (c.id === "bcn" ? 0 : (next[c.id] ?? 0)), 0);
     if (sum > MAX_COACHES || (sum < 1 && !(next.bcn ?? 0))) return;
-    countsPref.set(encodeCounts(next));
+    saveCounts(next);
   };
 
   return (

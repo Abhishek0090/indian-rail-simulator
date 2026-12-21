@@ -5410,3 +5410,546 @@ button.dp-veh:hover i {
 .ym-wizard-foot {
   background: #0a0f19;
 }
+
+/* Rendered engine and coach pictures (depot.tsx LocoArt / CoachArt). */
+.veh-pic {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  user-select: none;
+}
+
+.dp-art.veh-pic {
+  width: 100%;
+  object-fit: contain;
+}
+
+.dp-art.big.veh-pic {
+  max-width: 520px;
+  margin: 8px auto 4px;
+}
+
+/* The consist strip: every vehicle at one height, so engine and coaches keep their real proportions. */
+.dp-veh .veh-pic {
+  width: auto;
+  max-width: none;
+  height: 34px;
+}
+
+.dp-veh.loco .veh-pic {
+  height: 34px;
+}
+
+/* Ready-made cards: the train itself, coupled, fading out at the tail. */
+.tc-pic {
+  display: flex;
+  align-items: flex-end;
+  gap: 1px;
+  height: 46px;
+  margin: 2px 0 10px;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(90deg, #000 70%, transparent 100%);
+  mask-image: linear-gradient(90deg, #000 70%, transparent 100%);
+}
+
+.tc-pic .veh-pic {
+  flex: none;
+  height: 100%;
+  width: auto;
+  max-width: none;
+}
+
+.tc-make {
+  font-size: 12.5px;
+}
+
+/* Engine cards: one plain line of numbers instead of pills. */
+.dp-line {
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(233, 238, 245, 0.62);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The consist strip keeps its height (the layout around it squeezed it to 18 px, hiding the pictures). */
+.dp-consist {
+  flex: none;
+  min-height: 66px;
+  overflow-y: hidden;
+}
+
+/* ---- Restyle, part 2 ---- */
+
+/* The train as it stands (yard.tsx RakeStrip): the rendered engine and coaches coupled, each code under it. */
+.yd-rake {
+  display: flex;
+  align-items: flex-end;
+  gap: 1px;
+  min-height: 52px;
+  padding: 6px 2px 2px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  flex: none;
+}
+
+.yd-veh {
+  flex: none;
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+}
+
+.yd-veh .veh-pic {
+  height: 30px;
+  width: auto;
+  max-width: none;
+}
+
+.yd-veh small {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: rgba(233, 238, 245, 0.55);
+}
+
+/* Facts as plain text with dots, not pills. */
+.yd-facts {
+  gap: 0;
+}
+
+.yd-facts span {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  font-size: 12px;
+  font-weight: 700;
+  color: rgba(233, 238, 245, 0.7);
+}
+
+.yd-facts span + span::before {
+  content: "·";
+  margin: 0 7px;
+  color: rgba(233, 238, 245, 0.4);
+}
+
+/* Selected cards: a calm highlight (no teal wash, no lift on hover). */
+.dp-card {
+  border-radius: 10px;
+  border-color: rgba(255, 255, 255, 0.08);
+  background: #111826;
+}
+
+.dp-card:hover {
+  transform: none;
+  background: #151d2d;
+}
+
+.dp-card.on {
+  border-color: color-mix(in srgb, var(--route-accent, var(--game)) 75%, transparent);
+  background: color-mix(in srgb, var(--route-accent, var(--game)) 8%, #111826);
+  box-shadow: none;
+}
+
+/* Garage tabs: the same quiet segmented control as Settings. */
+.dp-tabs {
+  border-radius: 10px;
+}
+
+.dp-tabs button {
+  border-radius: 8px;
+}
+
+/* In play: the switch panels on the same flat surface as the HUD cards. */
+.dash-panel {
+  border-color: rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
+  background: rgba(12, 17, 27, 0.9);
+}
+
+.dash-toggle,
+.dash-panel .dash-btn {
+  border-radius: 8px;
+  background: #161d2a;
+}
+
+/* Route cards everywhere: the old per-route colour washes off (they are more specific, so matched here), names
+   upright, and no tall minimum height in the Garage list. */
+.yd-route.yd-route {
+  background-image: none;
+  background-color: #111826;
+  border-width: 1px;
+  border-top-width: 3px;
+  border-radius: 10px;
+}
+
+.yd-route b {
+  font-style: normal;
+  font-size: 16px;
+  font-weight: 800;
+}
+
+.yd-route small {
+  color: rgba(233, 238, 245, 0.62);
+}
+
+.dp-card.yd-route {
+  min-height: 0;
+  padding: 14px 16px;
+}
+
+.dp-card.yd-route.on {
+  background-color: color-mix(in srgb, var(--route-accent) 8%, #111826);
+}
+
+.dp-card.yd-route {
+  border-top-color: var(--route-accent);
+}
+
+/* Free camera: a slider to travel along the train, engine to last coach. */
+.cam-slide {
+  position: absolute;
+  left: 50%;
+  bottom: 22px;
+  transform: translateX(-50%);
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: min(460px, 46vw);
+  padding: 8px 14px;
+  border-radius: 10px;
+  background: rgba(12, 17, 27, 0.88);
+  color: #aab3c2;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  pointer-events: auto;
+}
+.cam-slide input {
+  flex: 1;
+  min-width: 0;
+  accent-color: #f5b02e;
+  cursor: pointer;
+}
+@media (max-width: 700px) and (orientation: portrait) {
+  /* Above the switch rows, in the open part of the scene. */
+  .cam-slide {
+    bottom: 372px;
+    width: min(360px, 84vw);
+  }
+}
+/* Phones held sideways: under the route strip at the top, where the panels and buttons leave room. */
+@media (max-height: 500px) and (orientation: landscape) {
+  .cam-slide {
+    top: 52px;
+    bottom: auto;
+    width: min(320px, 46vw);
+    padding: 6px 10px;
+    gap: 6px;
+    font-size: 9.5px;
+  }
+}
+
+/* Settings: the announcer's voice, with a button to hear it. */
+.ym-setting-ctl {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.ym-btn.small {
+  padding: 7px 14px;
+  font-size: 13px;
+  min-height: 0;
+}
+
+/* Play > Route: a map of India with every route in its own colour, the route list beside it in the same colours. */
+.ym-step-route {
+  grid-template-columns: minmax(260px, 400px) 1fr;
+}
+.ym-map {
+  display: block;
+  background: #0f2236;
+}
+.ym-map-sea {
+  fill: #0f2236;
+}
+.ym-map-land {
+  fill: #1c2a24;
+  stroke: rgba(255, 255, 255, 0.22);
+  stroke-width: 0.7;
+  stroke-linejoin: round;
+}
+.ym-map-line path {
+  stroke: currentColor;
+  opacity: 0.7;
+}
+.ym-map-line.on path:not(.hit) {
+  stroke: currentColor;
+  opacity: 1;
+  filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.8));
+}
+.ym-map-line path.hit {
+  stroke: transparent;
+  opacity: 1;
+  stroke-width: 12px !important;
+}
+.ym-map-line:hover path:not(.hit) {
+  opacity: 1;
+}
+.ym-map-zoom {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.6);
+  stroke-width: 0.8;
+}
+.ym-map-zoom-link {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.3);
+  stroke-width: 0.7;
+  stroke-dasharray: 2 2;
+}
+.ym-map-inset {
+  fill: #0f2236;
+  stroke: rgba(255, 255, 255, 0.4);
+  stroke-dasharray: none;
+}
+.ym-map-city text {
+  font-size: 10px;
+  paint-order: stroke;
+  stroke: rgba(10, 15, 25, 0.85);
+  stroke-width: 3px;
+}
+.ym-map-city.small text {
+  font-size: 8.5px;
+  stroke-width: 2.5px;
+}
+.ym-map-city.small circle {
+  r: 2px;
+}
+.ym-rlist button {
+  border-left: 3px solid var(--rc, transparent);
+}
+.ym-rlist b {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ym-rdot {
+  width: 14px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--rc);
+  flex-shrink: 0;
+}
+@media (max-width: 820px) {
+  .ym-step-route {
+    grid-template-columns: 1fr;
+  }
+  .ym-map {
+    max-width: 400px;
+    width: 100%;
+    justify-self: center;
+  }
+}
+
+/* Play > Route on one screen: the map at a height that fits, the routes in two columns beside it, and pages once
+   there are more than eight. */
+.ym-step-route {
+  grid-template-columns: minmax(240px, 380px) 1fr;
+  align-items: start;
+}
+/* Fits the screen on desktops; on a phone held sideways it keeps a usable size and the step scrolls instead. */
+.ym-step-route .ym-map {
+  max-height: max(240px, calc(100dvh - 300px));
+}
+.ym-rside {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.ym-rside .ym-desc {
+  grid-column: auto;
+}
+.ym-step-route .ym-rlist {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.ym-step-route .ym-rlist button {
+  padding: 9px 12px;
+  align-content: start;
+}
+.ym-step-route .ym-rlist b {
+  font-size: 14.5px;
+}
+.ym-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.ym-pager .ym-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+@media (max-width: 820px) {
+  .ym-step-route {
+    grid-template-columns: 1fr;
+  }
+  .ym-step-route .ym-map {
+    max-height: 46dvh;
+  }
+}
+@media (max-width: 560px) {
+  .ym-step-route .ym-rlist {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Home: carry on with a duty left part-way, above Quick play. */
+.ym-resume {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 12px 16px;
+  border: 1px solid color-mix(in srgb, var(--game) 70%, transparent);
+  border-radius: 10px;
+  background: rgba(12, 17, 27, 0.75);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ym-resume:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--game) 14%, rgba(12, 17, 27, 0.8));
+}
+.ym-resume span {
+  display: grid;
+  gap: 2px;
+}
+.ym-resume b {
+  font-size: 15px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.ym-resume small {
+  color: var(--muted);
+  font-weight: 600;
+}
+.ym-resume .ym-icon {
+  width: 22px;
+  height: 22px;
+  color: var(--game);
+}
+
+/* In a duty: the time-of-day button under the pause button, and its list of times. */
+.tod {
+  position: absolute;
+  top: calc(env(safe-area-inset-top, 0px) + 72px);
+  right: calc(env(safe-area-inset-right, 0px) + 16px);
+  z-index: 7;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  pointer-events: auto;
+}
+.tod-menu {
+  display: grid;
+  min-width: 168px;
+  padding: 6px;
+  border-radius: 12px;
+  background: rgba(12, 17, 27, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
+}
+.tod-menu button {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #e8edf5;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.tod-menu button:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+.tod-menu button.on {
+  background: color-mix(in srgb, var(--game) 22%, transparent);
+}
+.tod-menu small {
+  color: #9aa6b8;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .tod {
+    top: calc(env(safe-area-inset-top, 0px) + 58px);
+    right: calc(env(safe-area-inset-right, 0px) + 10px);
+  }
+  .tod-btn {
+    width: 38px;
+    height: 38px;
+  }
+  .tod-menu {
+    max-height: calc(100dvh - 110px);
+    overflow-y: auto;
+  }
+  .tod-menu button {
+    padding: 6px 9px;
+    font-size: 12px;
+  }
+}
+
+/* In a duty: the frames-per-second meter at the top right, under the time-of-day button. */
+.fps-meter {
+  position: absolute;
+  top: calc(env(safe-area-inset-top, 0px) + 126px);
+  right: calc(env(safe-area-inset-right, 0px) + 16px);
+  z-index: 6;
+  min-width: 46px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: rgba(12, 17, 27, 0.82);
+  font-size: 13px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  pointer-events: none;
+}
+.fps-meter small {
+  font-size: 9px;
+  font-weight: 700;
+  color: #9aa6b8;
+}
+.fps-meter.good {
+  color: #4cd964;
+}
+.fps-meter.ok {
+  color: #ffd447;
+}
+.fps-meter.low {
+  color: #ff5d73;
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  /* Beside the time-of-day button (under it would touch the emergency button). */
+  .fps-meter {
+    top: calc(env(safe-area-inset-top, 0px) + 66px);
+    right: calc(env(safe-area-inset-right, 0px) + 54px);
+    min-width: 38px;
+    font-size: 11px;
+  }
+}

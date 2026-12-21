@@ -227,7 +227,7 @@ export const LOCOS: Record<LocoId, LocoSpec> = {
   },
 };
 
-export type CoachId = "eog" | "gs" | "sl" | "3a" | "pc" | "cc" | "bcn" | "dd";
+export type CoachId = "eog" | "gs" | "sl" | "3a" | "pc" | "cc" | "bcn" | "dd" | "2a" | "1a";
 
 export interface CoachSpec {
   id: CoachId;
@@ -250,6 +250,9 @@ export const COACHES: CoachSpec[] = [
   { id: "bcn", code: "BCN", name: "Covered wagon (freight)", ac: false, seats: 0 },
   // Last, so the coach counts saved on the device keep their meaning.
   { id: "dd", code: "C", name: "AC double-decker chair car", ac: true, seats: 120 },
+  // Added later, after the rest for the same reason.
+  { id: "2a", code: "A", name: "AC 2-tier", ac: true, seats: 54 },
+  { id: "1a", code: "H", name: "AC First Class", ac: true, seats: 24 },
 ];
 
 /** Covered freight wagon (BCNA type): 10.7 m over couplers, about 81 t loaded, 75 km/h. */
@@ -271,8 +274,8 @@ export const FAMILY = {
   icf: { name: "ICF classic", len: 22.3, mass: 47, maxKmh: 110 },
 } as const;
 
-/** Coach liveries: LHB red-grey (standard) and blue-grey (chair-car expresses); ICF blue. */
-export type CoachLivery = "red" | "blue" | "icf";
+/** Coach liveries: LHB red-grey (standard), blue-grey (chair-car expresses) and Rajdhani red with gold; ICF blue. */
+export type CoachLivery = "red" | "blue" | "icf" | "rajdhani";
 
 export interface Rake {
   loco: LocoId;
@@ -332,8 +335,8 @@ export const PRESETS: RakePreset[] = [
   {
     id: "rajdhani",
     name: "Rajdhani (WAP-5)",
-    desc: "WAP-5 at 160 km/h with 16 red LHB AC coaches and a pantry: India's premier express.",
-    rake: { loco: "wap5", locoLivery: "white", family: "lhb", livery: "red", coaches: ["eog", ...many("3a", 12), "pc", ...many("cc", 2), "eog"] },
+    desc: "WAP-5 at 160 km/h with 18 LHB coaches in Rajdhani red and gold: First Class, AC 2-tier, AC 3-tier and a pantry, all AC.",
+    rake: { loco: "wap5", locoLivery: "white", family: "lhb", livery: "rajdhani", coaches: ["eog", "1a", ...many("2a", 4), "pc", ...many("3a", 10), "eog"] },
   },
   {
     id: "diesel-express",
@@ -394,7 +397,7 @@ export function orderCoaches(counts: Partial<Record<CoachId, number>>): CoachId[
   if (eog > 0) out.push("eog");
   out.push(...many("gs", counts.gs ?? 0), ...many("sl", counts.sl ?? 0));
   if ((counts.pc ?? 0) > 0) out.push("pc");
-  out.push(...many("3a", counts["3a"] ?? 0), ...many("cc", counts.cc ?? 0), ...many("dd", counts.dd ?? 0));
+  out.push(...many("1a", counts["1a"] ?? 0), ...many("2a", counts["2a"] ?? 0), ...many("3a", counts["3a"] ?? 0), ...many("cc", counts.cc ?? 0), ...many("dd", counts.dd ?? 0));
   if (eog > 1) out.push("eog");
   return out.slice(0, MAX_COACHES);
 }

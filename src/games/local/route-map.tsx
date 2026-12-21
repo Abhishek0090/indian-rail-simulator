@@ -1,15 +1,39 @@
 import type { RouteId } from "./routes";
 
 /**
- * A schematic map of the Indian Rail Simulator lines: the west coast from Goa to Nashik, with north and central India
- * (Delhi-Agra, and Mumbai to Prayagraj and Sultanpur) in an inset.
- * Positions are real latitudes and longitudes of the main stations, simplified; not a survey map.
+ * A map of India with the Indian Rail Simulator lines on it, each in its own colour (the route list beside it uses
+ * the same colours). The lines round Mumbai and Goa are close together at this scale, so that corner is drawn again
+ * larger in a box over the Bay of Bengal. Positions are real latitudes and longitudes of the main stations and a
+ * outline of the country simplified from the official boundary (see INDIA).
  */
 
 type LatLon = [number, number];
 
+/** Each route's colour, on the map and beside its name in the list. */
+export const ROUTE_COLORS: Record<RouteId, string> = {
+  mumbai: "#4cc9f0",
+  ghat: "#f9c74f",
+  agra: "#f3722c",
+  konkan: "#43aa8b",
+  dudhsagar: "#a7d36b",
+  nashik: "#c77dff",
+  prayagraj: "#ff6b9a",
+  chennai: "#e63946",
+};
+
 /** Main stations along each line, in route order. */
 const LINES: Record<RouteId, LatLon[]> = {
+  chennai: [
+    [13.083, 80.275],
+    [13.108, 80.245],
+    [13.114, 80.16],
+    [13.115, 80.1],
+    [13.143, 79.908],
+    [13.084, 79.67],
+    [13.09, 79.42],
+    [12.94, 79.36],
+    [12.97, 79.137],
+  ],
   mumbai: [
     [19.235, 73.13],
     [19.19, 72.97],
@@ -69,108 +93,155 @@ const LINES: Record<RouteId, LatLon[]> = {
   ],
 };
 
-const CITIES: { name: string; at: LatLon; dx?: number; dy?: number; anchor?: "start" | "end" }[] = [
-  { name: "Mumbai", at: [18.94, 72.835], dx: -8, anchor: "end" },
-  { name: "Kalyan", at: [19.235, 73.13], dx: 8 },
-  { name: "Pune", at: [18.53, 73.87], dx: 8 },
-  { name: "Nashik", at: [19.95, 73.84], dx: -8, anchor: "end" },
-  { name: "Chiplun", at: [17.53, 73.52], dx: 8 },
-  { name: "Ratnagiri", at: [16.99, 73.31], dx: -8, anchor: "end" },
-  { name: "Madgaon", at: [15.27, 73.96], dx: -8, anchor: "end" },
-  { name: "Londa", at: [15.46, 74.51], dx: 8 },
+/**
+ * India's outline as per the Survey of India official boundary: DataMeet's india-composite.geojson (CC-0, from
+ * the LSIB and other public-domain sources), the mainland simplified to about 400 points (to 0.08° as drawn).
+ */
+const INDIA: LatLon[] = [
+  [35.49, 77.52], [35.46, 77.91], [35.97, 78.86], [35.99, 79.34], [35.9, 79.57], [35.64, 79.7], [35.6, 80], [35.42, 80.05],
+  [35.58, 80.21], [35.48, 80.41], [34.71, 80.07], [34.63, 79.79], [34.48, 79.79], [34.45, 79.51], [34.24, 79.61], [34, 79.4],
+  [33.97, 78.89], [33.64, 79.09], [33.62, 78.91], [33.38, 78.94], [33.2, 79.11], [33.19, 79.41], [33, 79.33], [32.68, 79.55],
+  [32.34, 78.97], [32.7, 78.74], [32.53, 78.4], [31.99, 78.78], [31.31, 78.78], [31.45, 79.1], [31.02, 79.43], [30.97, 79.87],
+  [30.76, 80.24], [30.58, 80.22], [30.25, 81.03], [29.75, 80.37], [29.21, 80.3], [28.82, 80.08], [28.55, 80.52], [28.69, 80.57],
+  [28.36, 81.21], [28.13, 81.32], [27.86, 81.88], [27.92, 82.07], [27.68, 82.45], [27.72, 82.71], [27.5, 82.74], [27.45, 83.19],
+  [27.33, 83.32], [27.48, 83.39], [27.35, 83.86], [27.45, 83.85], [27.52, 84.15], [27.34, 84.62], [27.05, 84.64], [26.87, 85.19],
+  [26.76, 85.21], [26.87, 85.63], [26.57, 85.85], [26.62, 86.33], [26.42, 86.73], [26.59, 87.07], [26.45, 87.09], [26.35, 87.34],
+  [26.49, 87.89], [26.36, 88.01], [26.74, 88.19], [27.12, 87.99], [27.79, 88.2], [27.92, 88.12], [28.12, 88.64], [27.86, 88.89],
+  [27.57, 88.76], [27.29, 88.91], [27.14, 88.75], [26.81, 89.13], [26.86, 89.38], [26.7, 89.86], [26.9, 90.36], [26.77, 90.72],
+  [26.81, 91.69], [26.92, 91.89], [26.85, 92.06], [27.29, 92.12], [27.48, 92.02], [27.48, 91.65], [27.76, 91.64], [27.72, 91.92],
+  [27.89, 92.24], [27.79, 92.46], [27.98, 92.73], [28.15, 92.68], [28.2, 92.92], [28.66, 93.43], [28.66, 93.71], [28.93, 94.26],
+  [29.03, 94.37], [29.15, 94.29], [29.3, 94.63], [29.07, 95.26], [29.38, 96.05], [29.19, 96.3], [29.04, 96.19], [29.11, 96.33],
+  [28.73, 96.63], [28.51, 96.41], [28.43, 96.5], [28.54, 96.49], [28.61, 96.71], [28.35, 96.93], [28.2, 97.36], [28.01, 97.4],
+  [27.88, 97.37], [27.61, 96.89], [27.09, 97.14], [27.37, 96.7], [27.28, 96.23], [26.62, 95.15], [26.45, 95.06], [26.07, 95.19],
+  [25.57, 94.9], [25.4, 94.63], [25.21, 94.58], [25.13, 94.74], [24.94, 94.71], [23.85, 94.16], [24.01, 93.75], [23.94, 93.51],
+  [24.08, 93.33], [23.13, 93.39], [23.01, 93.29], [23.04, 93.13], [22.26, 93.2], [21.94, 92.91], [22.16, 92.7], [21.98, 92.6],
+  [23.72, 92.28], [23.65, 92.05], [23.73, 91.96], [23.48, 91.97], [23.3, 91.76], [23.09, 91.84], [22.94, 91.62], [23.26, 91.45],
+  [23.1, 91.35], [23.61, 91.16], [24.11, 91.37], [24.07, 91.59], [24.23, 91.67], [24.14, 91.76], [24.25, 91.74], [24.14, 91.9],
+  [24.34, 91.92], [24.42, 92.16], [24.74, 92.3], [24.9, 92.23], [24.88, 92.5], [25.03, 92.43], [25.19, 92.06], [25.14, 90.44],
+  [25.29, 89.84], [25.95, 89.89], [26.24, 89.68], [25.97, 89.58], [26.01, 89.36], [26.14, 89.16], [26.4, 89.09], [26.41, 88.9],
+  [26.24, 89.05], [26.26, 88.67], [26.35, 88.75], [26.63, 88.4], [26.48, 88.33], [26.36, 88.52], [26.15, 88.18], [25.82, 88.11],
+  [25.81, 88.27], [25.51, 88.54], [25.52, 88.81], [25.26, 89.01], [25.17, 88.92], [25.21, 88.44], [24.95, 88.4], [24.94, 88.14],
+  [24.67, 88.01], [24.38, 88.33], [24.28, 88.74], [23.98, 88.77], [23.86, 88.58], [23.65, 88.56], [23.5, 88.8], [23.26, 88.72],
+  [23.22, 89], [23.01, 88.84], [22.16, 89.1], [21.9, 88.99], [21.64, 89.1], [21.63, 88.92], [21.78, 88.86], [21.62, 88.85],
+  [21.68, 88.72], [22.01, 88.78], [22.08, 88.64], [21.82, 88.55], [21.9, 88.46], [21.61, 88.45], [21.73, 88.27], [21.56, 88.25],
+  [22.15, 88.21], [22.22, 88.02], [22.1, 88.19], [21.7, 87.8], [21.54, 87.09], [21.34, 86.91], [21.14, 86.83], [20.82, 86.97],
+  [20.78, 86.87], [20.72, 87.07], [20.53, 86.73], [20.38, 86.79], [20.29, 86.67], [20.35, 86.8], [19.95, 86.37], [19.7, 85.54],
+  [19.39, 85.04], [18.31, 84.13], [18.03, 83.56], [17.59, 83.21], [17.04, 82.31], [16.56, 82.3], [16.31, 81.71], [16.29, 81.27],
+  [15.71, 80.94], [15.89, 80.68], [15.67, 80.26], [15.07, 80.05], [14.58, 80.2], [14.07, 80.13], [13.28, 80.35], [12.46, 80.16],
+  [11.67, 79.76], [10.31, 79.88], [10.26, 79.29], [9.49, 78.9], [9.34, 78.96], [9.28, 79.19], [9.02, 78.27], [8.37, 78.07],
+  [8.07, 77.55], [8.35, 77.01], [8.9, 76.55], [8.99, 76.67], [8.93, 76.54], [9.36, 76.36], [10.03, 76.27], [11.12, 75.87],
+  [11.71, 75.54], [12, 75.2], [12.84, 74.83], [14.24, 74.52], [14.71, 74.28], [15.08, 73.91], [15.65, 73.79], [16.05, 73.46],
+  [16.38, 73.37], [16.41, 73.47], [16.51, 73.32], [16.5, 73.44], [16.6, 73.32], [17.3, 73.19], [17.29, 73.3], [18.22, 72.93],
+  [18.14, 73.1], [18.32, 73.09], [18.35, 72.92], [18.54, 72.91], [18.47, 73.01], [18.69, 72.86], [18.83, 72.94], [18.72, 73.02],
+  [18.9, 72.91], [19.02, 73.07], [19.19, 72.99], [18.89, 72.81], [19.3, 72.79], [19.29, 72.91], [19.46, 72.74], [19.52, 72.89],
+  [19.53, 72.73], [19.83, 72.66], [20.76, 72.93], [21, 72.73], [21.03, 72.85], [21.09, 72.71], [21.18, 72.79], [21.08, 72.64],
+  [21.21, 72.64], [21.2, 72.74], [21.3, 72.6], [21.68, 72.93], [21.66, 72.54], [21.97, 72.75], [21.98, 72.51], [22.2, 72.59],
+  [22.26, 72.91], [22.31, 72.54], [22.2, 72.43], [22.31, 72.33], [21.92, 72.25], [21.96, 72.16], [21.63, 72.31], [21.2, 72.11],
+  [20.69, 70.82], [21.05, 70.16], [22.31, 68.94], [22.48, 69.07], [22.26, 69.23], [22.54, 70.17], [22.97, 70.45], [23.06, 70.22],
+  [22.95, 70.22], [22.91, 69.88], [22.74, 69.71], [22.84, 69.2], [23.17, 68.63], [23.13, 68.72], [23.23, 68.58], [23.3, 68.68],
+  [23.51, 68.43], [23.88, 68.81], [23.75, 68.51], [23.82, 68.43], [23.58, 68.35], [23.62, 68.17], [23.73, 68.35], [23.73, 68.19],
+  [23.97, 68.36], [23.97, 68.75], [24.31, 68.81], [24.21, 68.87], [24.3, 68.95], [24.29, 69.59], [24.17, 70.03], [24.42, 70.56],
+  [24.25, 70.57], [24.22, 70.71], [24.4, 71.12], [24.44, 71], [24.69, 71.1], [25.4, 70.66], [25.7, 70.66], [25.71, 70.27],
+  [25.94, 70.1], [26.55, 70.17], [26.74, 69.51], [27.18, 69.59], [28.01, 70.37], [28.01, 70.59], [27.71, 70.87], [27.96, 71.9],
+  [28.77, 72.39], [29.03, 72.95], [29.95, 73.4], [30.2, 73.97], [30.49, 73.93], [31.07, 74.7], [31.13, 74.51], [31.43, 74.65],
+  [31.72, 74.49], [31.89, 74.61], [32.23, 75.37], [32.48, 75.1], [32.49, 74.68], [32.84, 74.71], [32.77, 74.37], [33.09, 73.63],
+  [33.89, 73.59], [34.38, 73.4], [34.57, 73.45], [34.56, 73.66], [34.76, 73.73], [34.89, 74.05], [35.12, 74.13], [35.22, 73.75],
+  [35.52, 73.79], [35.53, 73.41], [35.72, 73.13], [35.86, 73.18], [35.85, 72.57], [36.23, 72.55], [36.48, 72.97], [36.7, 73.06],
+  [36.72, 73.85], [36.92, 73.67], [36.83, 74.04], [37.1, 74.69], [36.94, 74.9], [37.03, 75.15], [36.96, 75.42], [36.73, 75.46],
+  [36.75, 75.74], [36.44, 76.03], [36.16, 76.72], [35.86, 76.84], [35.72, 77.35],
 ];
 
-/** The coast north to south, for the sea on the left. */
-const COAST: LatLon[] = [
-  [20.6, 72.88],
-  [20.0, 72.74],
-  [19.45, 72.8],
-  [19.0, 72.8],
-  [18.6, 72.9],
-  [18.1, 73.0],
-  [17.6, 73.12],
-  [17.0, 73.26],
-  [16.4, 73.38],
-  [15.9, 73.6],
-  [15.45, 73.8],
-  [15.0, 73.96],
-  [14.6, 74.08],
-];
+// The whole country: lat 6..37.5, lon 67..98, east-west squeezed by cos 22° (the middle of India).
+const W = 320;
+const H = 350;
+const LON0 = 67;
+const LAT1 = 37.5;
+const K = Math.cos((22 * Math.PI) / 180);
+const S = Math.min(W / ((98 - LON0) * K), H / (LAT1 - 6));
+const india = ([lat, lon]: LatLon) => [(lon - LON0) * K * S, (LAT1 - lat) * S] as const;
 
-// Main map: lat 14.6..20.6, lon 72.4..75.0 into a 300 x 400 box.
-const W = 300;
-const H = 400;
-const main = ([lat, lon]: LatLon) => [((lon - 72.4) / (75.0 - 72.4)) * W, ((20.6 - lat) / (20.6 - 14.6)) * H] as const;
-// Inset for north and central India: lat 18.6..29.0, lon 72.4..82.8 into a 100 x 120 box at the top right.
-const IX = 196;
-const IY = 8;
-const inset = ([lat, lon]: LatLon) => [IX + ((lon - 72.4) / (82.8 - 72.4)) * 96, IY + ((29.0 - lat) / (29.0 - 18.6)) * 120] as const;
-/** Lines drawn in the inset (the rest are on the main map). */
-const NORTH: RouteId[] = ["agra", "prayagraj"];
+// The Mumbai - Goa corner, larger, in a box over the Bay of Bengal.
+const Z = { lat0: 14.9, lat1: 20.3, lon0: 72.5, lon1: 76.8 };
+const BOX = { x: 206, y: 196, w: 104, h: 140 };
+const ZS = Math.min(BOX.w / ((Z.lon1 - Z.lon0) * K), BOX.h / (Z.lat1 - Z.lat0));
+const zoom = ([lat, lon]: LatLon) => [BOX.x + (lon - Z.lon0) * K * ZS, BOX.y + (Z.lat1 - lat) * ZS] as const;
+/** Routes drawn in the box (all of them except Delhi - Agra, which is far north). */
+const IN_BOX: RouteId[] = ["mumbai", "ghat", "nashik", "konkan", "dudhsagar", "prayagraj"];
 
 const path = (pts: LatLon[], proj: (p: LatLon) => readonly [number, number]) => pts.map((p, i) => `${i ? "L" : "M"}${proj(p).map((v) => v.toFixed(1)).join(" ")}`).join(" ");
 
+/** A few cities for bearings, on the whole map and in the box. */
+const CITIES: { name: string; at: LatLon; anchor: "start" | "end" }[] = [
+  { name: "Delhi", at: [28.61, 77.21], anchor: "end" },
+  { name: "Mumbai", at: [18.94, 72.835], anchor: "end" },
+  { name: "Prayagraj", at: [25.45, 81.83], anchor: "start" },
+  { name: "Chennai", at: [13.083, 80.275], anchor: "start" },
+];
+const BOX_CITIES: { name: string; at: LatLon; anchor: "start" | "end" }[] = [
+  { name: "Mumbai", at: [18.94, 72.835], anchor: "start" },
+  { name: "Pune", at: [18.53, 73.87], anchor: "start" },
+  { name: "Nashik", at: [19.95, 73.84], anchor: "start" },
+  { name: "Goa", at: [15.27, 73.96], anchor: "end" },
+];
+
 export function RouteMap({ selected, onPick, names }: { selected: RouteId; onPick: (id: RouteId) => void; names: Record<RouteId, string> }) {
-  const sea = `${path(COAST, main)} L 0 ${H} L 0 0 Z`;
+  const ids = Object.keys(LINES) as RouteId[];
+  // The chosen line is drawn last, on top.
+  const order = [...ids.filter((id) => id !== selected), selected];
+  const line = (id: RouteId, proj: (p: LatLon) => readonly [number, number], width: number) => (
+    <g key={id} className={selected === id ? "ym-map-line on" : "ym-map-line"} style={{ color: ROUTE_COLORS[id] }} onClick={() => onPick(id)}>
+      <title>{names[id]}</title>
+      <path d={path(LINES[id], proj)} className="hit" />
+      <path d={path(LINES[id], proj)} style={{ strokeWidth: selected === id ? width + 1.6 : width }} />
+    </g>
+  );
+  const [zx0, zy0] = india([Z.lat1, Z.lon0]);
+  const [zx1, zy1] = india([Z.lat0, Z.lon1]);
   return (
-    <svg className="ym-map" viewBox={`0 0 ${W} ${H}`} role="group" aria-label="Map of the routes">
-      <rect width={W} height={H} className="ym-map-land" />
-      <path d={sea} className="ym-map-sea" />
-      <text x={16} y={H - 60} className="ym-map-sea-label">
+    <svg className="ym-map" viewBox={`0 0 ${W} ${H}`} role="group" aria-label="Map of India with the routes">
+      <rect width={W} height={H} className="ym-map-sea" />
+      <path d={`${path(INDIA, india)} Z`} className="ym-map-land" />
+      <text x={30} y={H - 70} className="ym-map-sea-label">
         Arabian Sea
       </text>
-      {(Object.keys(LINES) as RouteId[])
-        .filter((id) => !NORTH.includes(id))
-        .map((id) => (
-          <g key={id} className={selected === id ? "ym-map-line on" : "ym-map-line"} onClick={() => onPick(id)}>
-            <title>{names[id]}</title>
-            <path d={path(LINES[id], main)} className="hit" />
-            <path d={path(LINES[id], main)} />
-          </g>
-        ))}
+      <text x={BOX.x + 4} y={BOX.y - 10} className="ym-map-sea-label">
+        Bay of Bengal
+      </text>
+      {order.map((id) => line(id, india, 2.2))}
       {CITIES.map((c) => {
-        const [x, y] = main(c.at);
+        const [x, y] = india(c.at);
         return (
           <g key={c.name} className="ym-map-city">
-            <circle cx={x} cy={y} r={3.4} />
-            <text x={x + (c.dx ?? 6)} y={y + (c.dy ?? 4)} textAnchor={c.anchor ?? "start"}>
+            <circle cx={x} cy={y} r={2.6} />
+            <text x={x + (c.anchor === "end" ? -6 : 6)} y={y + 3.5} textAnchor={c.anchor}>
               {c.name}
             </text>
           </g>
         );
       })}
-      {/* North and central India: Delhi-Agra, and Mumbai to Prayagraj and Sultanpur. */}
-      <rect x={IX - 4} y={IY - 4} width={104} height={128} rx={8} className="ym-map-inset" />
-      {NORTH.map((id) => (
-        <g key={id} className={selected === id ? "ym-map-line on" : "ym-map-line"} onClick={() => onPick(id)}>
-          <title>{names[id]}</title>
-          <path d={path(LINES[id], inset)} className="hit" />
-          <path d={path(LINES[id], inset)} />
-        </g>
-      ))}
-      {(
-        [
-          ["Delhi", LINES.agra[0], 5, "start"],
-          ["Agra", LINES.agra[3], -5, "end"],
-          ["Mumbai", LINES.prayagraj[0], 5, "start"],
-          ["Jhansi", LINES.prayagraj[10], -5, "end"],
-          ["Prayagraj", LINES.prayagraj[14], -5, "end"],
-          ["Sultanpur", LINES.prayagraj[16], -5, "end"],
-        ] as [string, LatLon, number, "start" | "end"][]
-      ).map(([name, at, dx, anchor]) => {
-        const [x, y] = inset(at);
-        return (
-          <g key={name} className="ym-map-city">
-            <circle cx={x} cy={y} r={3} />
-            <text x={x + dx} y={y + 4} textAnchor={anchor}>
-              {name}
-            </text>
-          </g>
-        );
-      })}
-      <text x={IX + 48} y={IY + 134} textAnchor="middle" className="ym-map-note">
-        North and central India
-      </text>
+      {/* The Mumbai - Goa corner, larger. */}
+      <rect x={zx0} y={zy0} width={zx1 - zx0} height={zy1 - zy0} className="ym-map-zoom" />
+      {/* One line from the middle of the corner to the middle of the box: it passes north of the Chennai line. */}
+      <path d={`M${zx1.toFixed(1)} ${((zy0 + zy1) / 2).toFixed(1)} L${BOX.x} ${BOX.y + BOX.h / 2}`} className="ym-map-zoom-link" />
+      <rect x={BOX.x} y={BOX.y} width={BOX.w} height={BOX.h} rx={6} className="ym-map-inset" />
+      <clipPath id="ym-map-box">
+        <rect x={BOX.x} y={BOX.y} width={BOX.w} height={BOX.h} rx={6} />
+      </clipPath>
+      <g clipPath="url(#ym-map-box)">
+        <path d={`${path(INDIA, zoom)} Z`} className="ym-map-land" />
+        {order.filter((id) => IN_BOX.includes(id)).map((id) => line(id, zoom, 2.6))}
+        {BOX_CITIES.map((c) => {
+          const [x, y] = zoom(c.at);
+          return (
+            <g key={c.name} className="ym-map-city small">
+              <circle cx={x} cy={y} r={2.2} />
+              <text x={x + (c.anchor === "end" ? -5 : 5)} y={y + 3} textAnchor={c.anchor}>
+                {c.name}
+              </text>
+            </g>
+          );
+        })}
+      </g>
     </svg>
   );
 }

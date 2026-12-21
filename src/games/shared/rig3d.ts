@@ -77,6 +77,8 @@ export function mat(color: string | number, rough = 0.65, metal = 0, emissive = 
   let m = matCache.get(key);
   if (!m) {
     m = new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal });
+    // A plain colour: mergeStatic may bake it into vertex colours, so parts of many colours draw as one.
+    if (!emissive) m.userData.plain = true;
     if (emissive) {
       m.emissive = new THREE.Color(color);
       m.emissiveIntensity = emissive;

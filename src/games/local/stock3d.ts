@@ -23,6 +23,9 @@ export function mergeStatic<T extends THREE.Object3D>(root: T): T {
   root.updateMatrixWorld(true);
   const inv = root.matrixWorld.clone().invert();
   const byMat = new Map<THREE.Material, { geos: THREE.BufferGeometry[]; cast: boolean }>();
+  // Plain colours (mat(): no texture, nothing switched at runtime) of the same finish merge into one mesh, each part
+  // keeping its colour per vertex: a station of fifty colours draws in a handful of calls.
+  const byFinish = new Map<string, { geos: THREE.BufferGeometry[]; cast: boolean }>();
   const gone: THREE.Mesh[] = [];
   root.traverse((o) => {
     const m = o as THREE.Mesh;
@@ -38,6 +41,21 @@ export function mergeStatic<T extends THREE.Object3D>(root: T): T {
     if (!geo.attributes.normal) geo.computeVertexNormals();
     if (!geo.attributes.uv) geo.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count * 2), 2));
     geo.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld));
+    const mt = m.material as THREE.MeshStandardMaterial;
+    if (mt.userData.plain && mt.isMeshStandardMaterial) {
+      const c = mt.color;
+      const n = geo.attributes.position.count;
+      const col = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) col.set([c.r, c.g, c.b], i * 3);
+      geo.setAttribute("color", new THREE.BufferAttribute(col, 3));
+      const key = `${mt.roughness}|${mt.metalness}|${mt.side}|${mt.flatShading}`;
+      const entry = byFinish.get(key) ?? { geos: [], cast: false };
+      entry.geos.push(geo);
+      entry.cast ||= m.castShadow;
+      byFinish.set(key, entry);
+      gone.push(m);
+      return;
+    }
     const entry = byMat.get(m.material) ?? { geos: [], cast: false };
     entry.geos.push(geo);
     entry.cast ||= m.castShadow;
@@ -57,7 +75,28 @@ export function mergeStatic<T extends THREE.Object3D>(root: T): T {
     mm.receiveShadow = true;
     root.add(mm);
   }
+  for (const [key, { geos, cast }] of byFinish) {
+    const merged = mergeGeometries(geos);
+    for (const g of geos) g.dispose();
+    if (!merged) continue;
+    const mm = new THREE.Mesh(merged, finishMaterial(key));
+    mm.castShadow = cast;
+    mm.receiveShadow = true;
+    root.add(mm);
+  }
   return root;
+}
+
+/** One vertex-coloured material per finish (roughness, metalness, side, flat shading), shared by every merge. */
+const FINISHES = new Map<string, THREE.MeshStandardMaterial>();
+function finishMaterial(key: string) {
+  let m = FINISHES.get(key);
+  if (!m) {
+    const [rough, metal, side, flat] = key.split("|");
+    m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: Number(rough), metalness: Number(metal), side: Number(side) as THREE.Side, flatShading: flat === "true" });
+    FINISHES.set(key, m);
+  }
+  return m;
 }
 
 // ---- shared parts -----------------------------------------------------------------------------
@@ -733,6 +772,7 @@ const LIVERY_COLORS: Record<CoachLivery, { body: string; band: string; low: stri
   red: { body: "#c4c9ce", band: "#a3202b", low: "#a3202b", line: "#e9ecef" },
   blue: { body: "#c4c9ce", band: "#1f4f9c", low: "#1f4f9c", line: "#e9ecef" },
   icf: { body: "#203a7c", band: "#203a7c", low: "#1a2f63", line: "#e8e2cf" },
+  rajdhani: { body: "#8f1d2c", band: "#8f1d2c", low: "#6f1420", line: "#e3bf5a" },
 };
 
 /** Window layout per coach type: count, and whether they are sealed (AC) or barred. */
@@ -741,6 +781,8 @@ const WINDOWS: Record<CoachId, { n: number; ac: boolean }> = {
   gs: { n: 12, ac: false },
   sl: { n: 10, ac: false },
   "3a": { n: 8, ac: true },
+  "2a": { n: 6, ac: true },
+  "1a": { n: 5, ac: true },
   pc: { n: 4, ac: true },
   cc: { n: 13, ac: true },
   bcn: { n: 0, ac: false },
@@ -905,7 +947,7 @@ function destTex(dest: string) {
   });
 }
 
-const CLASS_NAME: Record<CoachId, string> = { eog: "POWER CAR", gs: "GENERAL", sl: "SLEEPER", "3a": "AC 3 TIER", pc: "PANTRY", cc: "AC CHAIR CAR", bcn: "WAGON", dd: "AC DOUBLE DECKER" };
+const CLASS_NAME: Record<CoachId, string> = { eog: "POWER CAR", gs: "GENERAL", sl: "SLEEPER", "3a": "AC 3 TIER", pc: "PANTRY", cc: "AC CHAIR CAR", bcn: "WAGON", dd: "AC DOUBLE DECKER", "2a": "AC 2 TIER", "1a": "AC FIRST CLASS" };
 
 /** A coach: body with its livery sides, curved roof (AC roof units on AC coaches), gangway ends, FIAT or ICF bogies. */
 export function buildCoach(id: CoachId, livery: CoachLivery, label: string, dest: string) {
@@ -1188,6 +1230,88 @@ function swapPantographs(m: THREE.Object3D, len: number) {
   pantograph(m, modelPantoZ[1], WAP7.roof + 0.06, true);
 }
 
+const CAB_WALL = new THREE.MeshStandardMaterial({ color: "#59616b", roughness: 0.85, side: THREE.BackSide });
+const CAB_DESK = new THREE.MeshStandardMaterial({ color: "#2a2f36", roughness: 0.7 });
+const CAB_PANEL = new THREE.MeshStandardMaterial({ color: "#6d7782", roughness: 0.6 });
+const CAB_LAMPS = ["#38d26b", "#ffcf33", "#ff4b4b", "#4cc3ff"].map((c) => new THREE.MeshBasicMaterial({ color: c }));
+
+const CAB_SEAT = new THREE.MeshStandardMaterial({ color: "#3b3f46", roughness: 0.8 });
+const CREW_TROUSERS = new THREE.MeshStandardMaterial({ color: "#1f2a3a", roughness: 0.85 });
+const CREW_SKIN = new THREE.MeshStandardMaterial({ color: "#a5694f", roughness: 0.7 });
+const CREW_HAIR = new THREE.MeshStandardMaterial({ color: "#1a1410", roughness: 0.9 });
+
+/**
+ * A driver's seat with a crew member sitting at the desk (the person model only stands, so the seated figure is
+ * built from simple parts): uniform shirt, dark trousers, hands forward on the controls. The floor is at y = 0,
+ * the figure faces -z.
+ */
+function seatedCrew(shirt: string) {
+  const g = new THREE.Group();
+  const top = new THREE.MeshStandardMaterial({ color: shirt, roughness: 0.8 });
+  // The seat: cushion, backrest, pedestal.
+  mesh(new THREE.BoxGeometry(0.52, 0.1, 0.5), CAB_SEAT, g, 0, 0.5, 0);
+  mesh(new THREE.BoxGeometry(0.5, 0.62, 0.08), CAB_SEAT, g, 0, 0.86, 0.26);
+  mesh(new THREE.CylinderGeometry(0.06, 0.08, 0.45, 8), CAB_SEAT, g, 0, 0.23, 0);
+  // Sitting: thighs along the seat, shins down to the floor, the body upright, the head above.
+  for (const x of [-0.1, 0.1]) {
+    mesh(new THREE.BoxGeometry(0.15, 0.15, 0.46), CREW_TROUSERS, g, x, 0.62, -0.08);
+    mesh(new THREE.BoxGeometry(0.13, 0.5, 0.14), CREW_TROUSERS, g, x, 0.32, -0.3);
+  }
+  mesh(new THREE.BoxGeometry(0.4, 0.58, 0.24), top, g, 0, 0.98, 0.08);
+  mesh(new THREE.BoxGeometry(0.1, 0.08, 0.1), CREW_SKIN, g, 0, 1.31, 0.08);
+  const head = mesh(new THREE.SphereGeometry(0.115, 14, 10), CREW_SKIN, g, 0, 1.45, 0.06);
+  head.scale.set(1, 1.12, 1);
+  mesh(new THREE.SphereGeometry(0.12, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), CREW_HAIR, g, 0, 1.48, 0.08);
+  // Arms: upper arms down the sides, forearms reaching forward to the desk, hands on the controls.
+  for (const x of [-0.25, 0.25]) {
+    mesh(new THREE.BoxGeometry(0.1, 0.34, 0.11), top, g, x, 1.06, 0.08);
+    mesh(new THREE.BoxGeometry(0.09, 0.09, 0.4), top, g, x, 0.9, -0.15);
+    mesh(new THREE.BoxGeometry(0.08, 0.07, 0.09), CREW_SKIN, g, x * 0.9, 0.9, -0.38);
+  }
+  return g;
+}
+
+/**
+ * The inside of a cab of the WAG-9 body, so the windscreens no longer show straight through: walls, floor and
+ * ceiling facing inwards, the control desk under the windscreens with its lamps, and (in the leading cab) the loco
+ * pilot seated at the controls on the left with the assistant on the right, looking ahead. dir -1: a cab facing -z with
+ * its nose at z = at; 1: a cab facing +z (the far end). Measurements from the model: windscreens 2.5-3.25 m up,
+ * the sloping nose about 1.4 m deep, the body about 2.6 m wide inside.
+ */
+export function cabInterior(m: THREE.Object3D, at: number, dir: -1 | 1, manned: boolean) {
+  const g = new THREE.Group();
+  g.position.z = at;
+  if (dir > 0) g.rotation.y = Math.PI;
+  // The shell: front wall just behind the windscreens, back wall at the cab bulkhead.
+  const shell = new THREE.Mesh(new THREE.BoxGeometry(2.56, 1.6, 2.05), CAB_WALL);
+  shell.position.set(0, 2.58, 2.48);
+  g.add(shell);
+  // The desk across the front, its sloping panel with gauges and lamps.
+  mesh(new THREE.BoxGeometry(2.3, 0.62, 0.42), CAB_DESK, g, 0, 2.11, 1.72);
+  const panel = mesh(new THREE.BoxGeometry(2.3, 0.06, 0.38), CAB_PANEL, g, 0, 2.45, 1.75);
+  panel.rotation.x = 0.35;
+  CAB_LAMPS.forEach((lm, i) => {
+    for (const side of [-1, 1]) mesh(new THREE.BoxGeometry(0.06, 0.03, 0.05), lm, g, side * (0.35 + i * 0.12), 2.5, 1.7);
+  });
+  // The two seats at the desk: the loco pilot on the left (as on Indian Railways), the assistant on the right;
+  // crewed in the leading cab, empty at the far end.
+  for (const [x, shirt] of [
+    [-0.62, "#8fb3d9"],
+    [0.62, "#b9cfe6"],
+  ] as const) {
+    if (manned) {
+      const p = seatedCrew(shirt);
+      p.position.set(x, 1.68, 2.3);
+      g.add(p);
+    } else {
+      mesh(new THREE.BoxGeometry(0.52, 0.1, 0.5), CAB_SEAT, g, x, 2.3, 2.3);
+      mesh(new THREE.BoxGeometry(0.5, 0.62, 0.08), CAB_SEAT, g, x, 2.66, 2.56);
+    }
+  }
+  // A few dozen small parts: merged into one draw per material (about a dozen), for slower phones.
+  m.add(mergeStatic(g));
+}
+
 /** The WAP-7 / WAG-9 from its 3D model (3models/), in the rake's livery; null until the model has loaded. */
 function modelElectric(livery0: string, kind: Electric) {
   const m = model("wag9");
@@ -1199,10 +1323,82 @@ function modelElectric(livery0: string, kind: Electric) {
   paint(m, "stripe", livery === "red" ? col.band : livery === "white" ? col.stripe : "#f2c200");
   // On the white livery the lettering (भारतीय रेल, the number) is black.
   if (livery === "white") paint(m, "lettering", "#151515");
+  // Inside the cabs: the leading one crewed, the far one empty.
+  cabInterior(m, 0, -1, true);
+  cabInterior(m, LOCOS[kind].len, 1, false);
   // Kept whole and named like the built-in nose, so the cab view hides it (the cab interior takes over).
   m.name = "nose";
   m.userData.keep = true;
   return m;
+}
+
+/**
+ * A Mumbai local's driving car from the WAG-9 model: the same body and pantographs, in the suburban colours (light
+ * grey with the purple band), stretched to the car's length. Its nose is at z = 0, facing -z. Null until loaded.
+ */
+export function emuCabModel(len: number) {
+  const m = model("wag9");
+  if (!m) return null;
+  swapPantographs(m, LOCOS.wag9.len);
+  paint(m, "body", "#e4e1da");
+  paint(m, "stripe", "#6e2a6a");
+  paint(m, "roof", "#a9adb2");
+  paint(m, "lettering", "#6e2a6a");
+  yellowFront(m);
+  // The motorman and the guard's mate in the leading cab (the rear car is the same body turned round).
+  cabInterior(m, 0, -1, true);
+  cabInterior(m, LOCOS.wag9.len, 1, false);
+  const size = m.userData.size as THREE.Vector3;
+  m.scale.z = (len - 0.12) / size.z;
+  return m;
+}
+
+const EMU_YELLOW = new THREE.MeshStandardMaterial({ color: "#f7d117", roughness: 0.45, metalness: 0.2 });
+
+/**
+ * The local's yellow front, on the model itself: the body and roof faces of the nose that look forward (towards
+ * -z, in the front 2.2 m, above the buffer beam) are split off into a yellow material, so the colour follows the cab's real shape.
+ */
+function yellowFront(m: THREE.Object3D) {
+  m.updateMatrixWorld(true);
+  const inv = m.matrixWorld.clone().invert();
+  const a = new THREE.Vector3();
+  const b = new THREE.Vector3();
+  const c = new THREE.Vector3();
+  const n = new THREE.Vector3();
+  m.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh || Array.isArray(mesh.material) || !["body", "roof"].includes(mesh.material.name)) return;
+    const geo = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
+    const toM = inv.clone().multiply(mesh.matrixWorld);
+    const pos = geo.attributes.position;
+    const keep: number[] = [];
+    const front: number[] = [];
+    for (let t = 0; t < pos.count / 3; t++) {
+      a.fromBufferAttribute(pos, t * 3).applyMatrix4(toM);
+      b.fromBufferAttribute(pos, t * 3 + 1).applyMatrix4(toM);
+      c.fromBufferAttribute(pos, t * 3 + 2).applyMatrix4(toM);
+      n.crossVectors(b.clone().sub(a), c.clone().sub(a)).normalize();
+      const zc = (a.z + b.z + c.z) / 3;
+      // Above the buffer beam (the buffers face forward too, and stay grey).
+      const yc = (a.y + b.y + c.y) / 3;
+      (zc < 2.2 && yc > 1.5 && n.z < -0.3 ? front : keep).push(t);
+    }
+    if (!front.length) return;
+    // Triangles reordered: the rest first, then the front, as two groups with their own materials.
+    const out = new THREE.BufferGeometry();
+    for (const [name, attr] of Object.entries(geo.attributes)) {
+      const src = attr as THREE.BufferAttribute;
+      const arr = new (src.array.constructor as Float32ArrayConstructor)(src.array.length);
+      let k = 0;
+      for (const t of [...keep, ...front]) for (let v = 0; v < 3; v++) for (let i = 0; i < src.itemSize; i++) arr[k++] = src.array[(t * 3 + v) * src.itemSize + i];
+      out.setAttribute(name, new THREE.BufferAttribute(arr, src.itemSize, src.normalized));
+    }
+    out.addGroup(0, keep.length * 3, 0);
+    out.addGroup(keep.length * 3, front.length * 3, 1);
+    mesh.geometry = out;
+    mesh.material = [mesh.material, EMU_YELLOW];
+  });
 }
 
 /** A coach from its 3D model: the LHB coach or the double-decker, painted, with its code plates and boards. */
@@ -1211,9 +1407,17 @@ function modelCoach(id: CoachId, livery: CoachLivery, label: string, dest: strin
   if (!m) return null;
   const size = m.userData.size as THREE.Vector3;
   if (id !== "dd") paint(m, "body", LIVERY_COLORS[livery].band);
-  // The model's length over its ends, centred in the coach's length over the couplers.
+  // Rajdhani: red doors too, and the gold line along the side.
+  if (livery === "rajdhani" && id !== "dd") {
+    paint(m, "doors", LIVERY_COLORS.rajdhani.band);
+    paint(m, "trim", LIVERY_COLORS.rajdhani.line);
+  }
+  // The model fills the coach's length (it is a little shorter, which left a gap at each joint): only the
+  // couplers and gangway bellows sit between coaches.
   const g = new THREE.Group();
-  m.position.z = (coachLen(id, livery === "icf" ? "icf" : "lhb") - size.z) / 2;
+  const slot = coachLen(id, livery === "icf" ? "icf" : "lhb");
+  m.scale.z = (slot - 0.12) / size.z;
+  m.position.z = 0.06;
   g.add(m);
   const code = codeTex(label, CLASS_NAME[id], livery);
   const board = destTex(dest);
@@ -1223,6 +1427,12 @@ function modelCoach(id: CoachId, livery: CoachLivery, label: string, dest: strin
     sidePlate(g, board, 1.6, 0.25, s * (size.x / 2 + 0.02), size.y - 0.75, len / 2, s);
   }
   return g;
+}
+
+/** The joint between two vehicles at z: the couplers meeting, and the gangway bellows between passenger coaches. */
+export function coupling(g: THREE.Object3D, z: number, gangway: boolean) {
+  mesh(new THREE.BoxGeometry(0.32, 0.26, 1.1), mat("#2a2d31", 0.6, 0.5), g, 0, 1.02, z);
+  if (gangway) mesh(new THREE.BoxGeometry(1.3, 2.35, 0.9), mat("#18191c", 0.95), g, 0, 2.38, z);
 }
 
 /** The tail lamp's lens and glow: shared, so one switch blinks every train's (scene3d.ts). */
@@ -1273,6 +1483,10 @@ export function buildRake(r: Rake, dest: string, pantoUp = true) {
   let z = LOCOS[r.loco === "emu" ? "wap7" : r.loco].len;
   const labels = coachLabels(r.coaches);
   r.coaches.forEach((id, i) => {
+    // The joint ahead of this vehicle: coupled to the one in front, and between two passenger coaches the
+    // rubber gangway bellows that join them.
+    const prev = i === 0 ? "loco" : r.coaches[i - 1];
+    coupling(g, z, prev !== "loco" && prev !== "bcn" && id !== "bcn");
     const c = id === "bcn" ? buildWagon() : (modelCoach(id, r.livery, labels[i], dest) ?? buildCoach(id, r.livery, labels[i], dest));
     c.position.z = z;
     g.add(c);
@@ -1288,6 +1502,7 @@ export function buildFreight(wagons: number) {
   g.add(buildWdm3a("blue"));
   let z = LOCOS.wdm3a.len;
   for (let i = 0; i < wagons; i++) {
+    coupling(g, z, false);
     const w = buildWagon();
     w.position.z = z;
     g.add(w);

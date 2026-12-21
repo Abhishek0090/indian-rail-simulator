@@ -9,22 +9,18 @@ const PANEL = "rgba(10, 14, 22, 0.78)";
 const LED = "#ff9f1c";
 const DIM = "rgba(255,255,255,0.6)";
 
-function card(ctx: Ctx, x: number, y: number, w: number, h: number, r = 12, fill = PANEL) {
+/** A HUD panel: one flat, nearly solid surface with a hairline border and a soft shadow (no gradient). */
+function card(ctx: Ctx, x: number, y: number, w: number, h: number, r = 10, fill = PANEL) {
   ctx.save();
-  ctx.shadowColor = "rgba(0,0,0,0.35)";
-  ctx.shadowBlur = 14;
-  ctx.shadowOffsetY = 4;
-  if (fill === PANEL) {
-    const g = ctx.createLinearGradient(0, y, 0, y + h);
-    g.addColorStop(0, "rgba(28, 36, 52, 0.86)");
-    g.addColorStop(1, "rgba(9, 12, 20, 0.86)");
-    ctx.fillStyle = g;
-  } else ctx.fillStyle = fill;
+  ctx.shadowColor = "rgba(0,0,0,0.3)";
+  ctx.shadowBlur = 10;
+  ctx.shadowOffsetY = 3;
+  ctx.fillStyle = fill === PANEL ? "rgba(12, 17, 27, 0.88)" : fill;
   ctx.beginPath();
   ctx.roundRect(x, y, w, h, r);
   ctx.fill();
   ctx.restore();
-  ctx.strokeStyle = "rgba(255,255,255,0.1)";
+  ctx.strokeStyle = "rgba(255,255,255,0.08)";
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.roundRect(x + 0.5, y + 0.5, w - 1, h - 1, r);
@@ -38,7 +34,8 @@ function card(ctx: Ctx, x: number, y: number, w: number, h: number, r = 12, fill
 }
 
 /** A small capital label heading part of a panel. */
-function sectionLabel(ctx: Ctx, s: string, x: number, y: number, color = "#7ee0d2", align: CanvasTextAlign = "left") {
+/** A small panel heading: quiet grey by default (colour only where it means something, like a caution). */
+function sectionLabel(ctx: Ctx, s: string, x: number, y: number, color = "rgba(233,238,245,0.5)", align: CanvasTextAlign = "left") {
   ctx.font = `900 9px ${FONT}`;
   ctx.letterSpacing = "1.5px";
   txt(ctx, s, x, y, 9, color, align, 900);
@@ -129,7 +126,7 @@ function speedo(ctx: Ctx, cx: number, cy: number, r: number, g: LocalGame, clock
 function brakeBox(ctx: Ctx, x: number, y: number, h: number, g: LocalGame) {
   const w = 96;
   const { bp, bc, mr } = g.brakeGauges;
-  sectionLabel(ctx, "AIR BRAKES", x + w / 2, y + 12, "#7ee0d2", "center");
+  sectionLabel(ctx, "AIR BRAKES", x + w / 2, y + 12, "rgba(233,238,245,0.5)", "center");
   const top = y + 24;
   const bh = h - 50;
   const bar = (bx: number, frac: number, color: string, label: string, value: number) => {
@@ -149,7 +146,7 @@ function brakeBox(ctx: Ctx, x: number, y: number, h: number, g: LocalGame) {
 function signalBox(ctx: Ctx, x: number, y: number, g: LocalGame, clock: number) {
   const sig = g.nextSignal;
   const w = 74;
-  sectionLabel(ctx, "SIGNAL", x + w / 2, y + 12, "#7ee0d2", "center");
+  sectionLabel(ctx, "SIGNAL", x + w / 2, y + 12, "rgba(233,238,245,0.5)", "center");
   const lit = (a: Aspect | null) => (a === "G" ? [1] : a === "Y" ? [3] : a === "YY" ? [0, 3] : a === "R" ? [2] : []);
   const shown = sig && sig.dist < 1400;
   const on = lit(shown ? sig.aspect : null);
@@ -436,7 +433,7 @@ function drawHud(ctx: Ctx, v: View, g: LocalGame, clock: number) {
       ctx.fillRect(pad + 12, pad + nh - 26, (nw - 24) * frac, 3);
     }
     txt(ctx, show.en.toUpperCase(), pad + 12, pad + 36, small ? 17 : 20, "#ffd447", "left", 900, nw - 24);
-    txt(ctx, show.mr, pad + 12, pad + 58, small ? 11 : 12, "#ffffff", "left", 700, nw - 24);
+    txt(ctx, show.ta ?? show.mr, pad + 12, pad + 58, small ? 11 : 12, "#ffffff", "left", 700, nw - 24);
     if (g.phase !== "dwell") txt(ctx, fmtDist(g.stopAt(h) - g.pos), pad + nw - 12, pad + 14, 11, "#ffffff", "right", 900);
     const [lt, lc] = lateText(g.lateness);
     txt(ctx, `due ${fmtClock(g.start + h.due).slice(0, 5)}`, pad + 12, pad + nh - 12, 10, DIM, "left", 700);

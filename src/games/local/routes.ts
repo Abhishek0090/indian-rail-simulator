@@ -15,11 +15,13 @@ export interface Station {
   big: boolean;
   /** How the English announcement says it, when the board abbreviates. */
   spoken?: string;
+  /** Name in Tamil (Tamil Nadu stations: on the boards and in the Tamil announcements). */
+  ta?: string;
 }
 
 export type Theme = "suburban" | "town" | "ghat" | "plains" | "konkan";
-export type Lang = "mr" | "hi" | "en";
-export type RouteId = "mumbai" | "ghat" | "agra" | "konkan" | "dudhsagar" | "nashik" | "prayagraj";
+export type Lang = "mr" | "hi" | "en" | "ta";
+export type RouteId = "mumbai" | "ghat" | "agra" | "konkan" | "dudhsagar" | "nashik" | "prayagraj" | "chennai";
 
 /** A real end of a train's run, beyond the stretch you drive when it is a through train. */
 export interface End {
@@ -27,6 +29,8 @@ export interface End {
   en: string;
   /** In Devanagari, for the Hindi and Marathi announcements. */
   hi: string;
+  /** In Tamil, for the Tamil announcements. */
+  ta?: string;
 }
 
 /**
@@ -39,6 +43,8 @@ export interface Service {
   back: number;
   en: string;
   hi: string;
+  /** The name in Tamil, on Tamil Nadu routes. */
+  ta?: string;
   from: End;
   to: End;
   stops: string[];
@@ -46,7 +52,10 @@ export interface Service {
   vb?: boolean;
 }
 
-const E = (en: string, hi: string): End => ({ en, hi });
+const E = (en: string, hi: string, ta?: string): End => ({ en, hi, ta });
+const MAS_END = E("Chennai Central", "चेन्नई सेंट्रल", "சென்னை சென்ட்ரல்");
+const MYS_END = E("Mysuru", "मैसूरु", "மைசூரு");
+const SBC_END = E("KSR Bengaluru", "केएसआर बेंगलुरु", "கே.எஸ்.ஆர். பெங்களூரு");
 const CSMT_END = E("Chhatrapati Shivaji Maharaj Terminus", "छत्रपति शिवाजी महाराज टर्मिनस");
 const LTT_END = E("Lokmanya Tilak Terminus", "लोकमान्य तिलक टर्मिनस");
 const NZM_END = E("Hazrat Nizamuddin", "हज़रत निज़ामुद्दीन");
@@ -143,6 +152,26 @@ const GHAT: Station[] = [
 ];
 
 /** Hazrat Nizamuddin to Agra Cantt: India's fastest stretch, flat and straight through Haryana and Braj. */
+/**
+ * Chennai Central to Katpadi (for Vellore), on the main line towards Bengaluru: the suburban stretch to Tiruvallur,
+ * Arakkonam junction, then out across the plains. Chainage approximate.
+ */
+const CHENNAI: Station[] = [
+  { en: "Chennai Central", mr: "चेन्नई सेंट्रल", ta: "சென்னை சென்ட்ரல்", km: 0, fast: true, big: true },
+  { en: "Perambur", mr: "पेरम्बूर", ta: "பெரம்பூர்", km: 5.6, fast: true, big: false },
+  { en: "Villivakkam", mr: "विल्लिवाक्कम", ta: "வில்லிவாக்கம்", km: 8.6, fast: false, big: false },
+  { en: "Ambattur", mr: "अंबत्तूर", ta: "அம்பத்தூர்", km: 14.0, fast: false, big: false },
+  { en: "Avadi", mr: "आवडी", ta: "ஆவடி", km: 21.8, fast: false, big: true },
+  { en: "Tiruninravur", mr: "तिरुनिन्रवूर", ta: "திருநின்றவூர்", km: 30.0, fast: false, big: false },
+  { en: "Tiruvallur", mr: "तिरुवल्लूर", ta: "திருவள்ளூர்", km: 41.8, fast: true, big: true },
+  { en: "Kadambattur", mr: "कडम्बत्तूर", ta: "கடம்பத்தூர்", km: 50.5, fast: false, big: false },
+  { en: "Tiruvalangadu", mr: "तिरुवालंगाडु", ta: "திருவாலங்காடு", km: 59.6, fast: false, big: false },
+  { en: "Arakkonam Jn", mr: "अरक्कोणम जं.", ta: "அரக்கோணம் சந்திப்பு", km: 68.6, fast: true, big: true, spoken: "Arakkonam Junction" },
+  { en: "Sholinghur", mr: "शोलिंगुर", ta: "சோளிங்கர்", km: 88.4, fast: false, big: false },
+  { en: "Walajah Road", mr: "वालाजा रोड", ta: "வாலாஜா ரோடு", km: 104.2, fast: false, big: true },
+  { en: "Katpadi Jn", mr: "काटपाडी जं.", ta: "காட்பாடி சந்திப்பு", km: 129.3, fast: true, big: true, spoken: "Katpadi Junction" },
+];
+
 const AGRA: Station[] = [
   { en: "H. Nizamuddin", mr: "हज़रत निज़ामुद्दीन", km: 0, fast: true, big: true, spoken: "Hazrat Nizamuddin" },
   { en: "Tughlakabad", mr: "तुग़लकाबाद", km: 11.2, fast: false, big: false },
@@ -332,7 +361,7 @@ export const ROUTES: RouteDef[] = [
     id: "mumbai",
     name: "Mumbai Local",
     tag: "Kalyan → CSMT • Central line",
-    desc: "Motorman of a 12-car local: 25 stations, packed platforms, people hanging from the doors.",
+    desc: "Motorman of a 12-car local: 25 stations and packed platforms, from Kalyan to CSMT.",
     stations: MUMBAI,
     langs: ["mr", "hi", "en"],
     emu: true,
@@ -429,6 +458,7 @@ export const ROUTES: RouteDef[] = [
       { no: 12050, back: 12049, en: "Gatimaan Express", hi: "गतिमान एक्सप्रेस", from: NZM_END, to: E("Virangana Lakshmibai Jhansi", "वीरांगना लक्ष्मीबाई झांसी"), stops: [] },
       { no: 12280, back: 12279, en: "Taj Express", hi: "ताज एक्सप्रेस", from: NZM_END, to: E("Virangana Lakshmibai Jhansi", "वीरांगना लक्ष्मीबाई झांसी"), stops: ["Faridabad", "Mathura Jn", "Raja Ki Mandi"] },
       { no: 12780, back: 12779, en: "Goa Express", hi: "गोवा एक्सप्रेस", from: NZM_END, to: E("Vasco da Gama", "वास्को द गामा"), stops: ["Mathura Jn"] },
+      { no: 22222, back: 22221, en: "Rajdhani Express", hi: "राजधानी एक्सप्रेस", from: NZM_END, to: CSMT_END, stops: [] },
       { no: 20172, back: 20171, en: "Vande Bharat Express", hi: "वंदे भारत एक्सप्रेस", from: NZM_END, to: E("Rani Kamlapati", "रानी कमलापति"), stops: [], vb: true },
     ],
     trainName: "Nizamuddin–Agra",
@@ -494,6 +524,7 @@ export const ROUTES: RouteDef[] = [
       { no: 10111, back: 10112, en: "Konkan Kanya Express", hi: "कोंकण कन्या एक्सप्रेस", from: CSMT_END, to: MAO_END, stops: ["Sangameshwar Road", "Ratnagiri", "Vilavade", "Rajapur Road", "Vaibhavwadi Road", "Kankavli", "Sindhudurg", "Kudal", "Sawantwadi Road", "Thivim", "Karmali"] },
       { no: 12051, back: 12052, en: "Jan Shatabdi Express", hi: "जन शताब्दी एक्सप्रेस", from: CSMT_END, to: MAO_END, stops: ["Ratnagiri", "Kankavli", "Kudal", "Sawantwadi Road", "Thivim", "Karmali"] },
       { no: 12619, back: 12620, en: "Matsyagandha Express", hi: "मत्स्यगंधा एक्सप्रेस", from: LTT_END, to: E("Mangaluru Central", "मंगलुरु सेंट्रल"), stops: ["Sangameshwar Road", "Ratnagiri", "Rajapur Road", "Kankavli", "Kudal", "Thivim", "Karmali"] },
+      { no: 22119, back: 22120, en: "Tejas Express", hi: "तेजस एक्सप्रेस", from: CSMT_END, to: MAO_END, stops: ["Ratnagiri", "Kudal", "Karmali"] },
       { no: 22229, back: 22230, en: "Vande Bharat Express", hi: "वंदे भारत एक्सप्रेस", from: CSMT_END, to: MAO_END, stops: ["Ratnagiri", "Kankavli", "Thivim"], vb: true },
     ],
     trainName: "Chiplun–Madgaon",
@@ -580,6 +611,8 @@ export const ROUTES: RouteDef[] = [
       { no: 20103, back: 20104, en: "LTT Gorakhpur Superfast Express", hi: "एलटीटी गोरखपुर सुपरफ़ास्ट एक्सप्रेस", from: LTT_END, to: GKP_END, stops: [] },
       { no: 15017, back: 15018, en: "LTT Gorakhpur Express", hi: "एलटीटी गोरखपुर एक्सप्रेस", from: LTT_END, to: GKP_END, stops: ["Titwala", "Asangaon", "Igatpuri", "Devlali"] },
       { no: 12109, back: 12110, en: "Panchavati Express", hi: "पंचवटी एक्सप्रेस", from: CSMT_END, to: E("Manmad", "मनमाड"), stops: ["Igatpuri", "Devlali"] },
+      { no: 12534, back: 12533, en: "Pushpak Express", hi: "पुष्पक एक्सप्रेस", from: CSMT_END, to: E("Lucknow", "लखनऊ"), stops: [] },
+      { no: 22221, back: 22222, en: "Rajdhani Express", hi: "राजधानी एक्सप्रेस", from: CSMT_END, to: NZM_END, stops: [] },
       { no: 22223, back: 22224, en: "Vande Bharat Express", hi: "वंदे भारत एक्सप्रेस", from: CSMT_END, to: E("Sainagar Shirdi", "साईनगर शिरडी"), stops: [], vb: true },
     ],
     trainName: "Kalyan–Nashik",
@@ -675,6 +708,48 @@ ROUTES.push({
     },
   ],
   trainName: "LTT–Sultanpur",
+  start: 6 * 3600,
+});
+
+// Added after the rest, so the saved route numbers of the others stay the same.
+ROUTES.push({
+  id: "chennai",
+  name: "Chennai → Katpadi",
+  tag: "Chennai Central → Katpadi • Tamil Nadu",
+  desc: "Out of Chennai Central through the suburbs to Arakkonam junction, then across the Tamil plains to Katpadi for Vellore. Announcements in Tamil, Hindi and English.",
+  stations: CHENNAI,
+  langs: ["ta", "hi", "en"],
+  emu: false,
+  scale: [[0, 0.12]],
+  lineKmh: 110,
+  limits: [
+    [0, 3, 30],
+    [3, 12, 80],
+    [66, 71, 60],
+    [126, 130, 60],
+  ],
+  grades: [],
+  tunnels: [],
+  bridges: [],
+  themes: [
+    [0, 24, "suburban"],
+    [24, 39, "plains"],
+    [39, 45, "town"],
+    [45, 66, "plains"],
+    [66, 72, "town"],
+    [72, 125, "plains"],
+    [125, 131, "town"],
+  ],
+  platform: 600,
+  tracks: 2,
+  services: ["Express", "Passenger (all stops)"],
+  trains: [
+    { no: 12007, back: 12008, en: "Shatabdi Express", hi: "शताब्दी एक्सप्रेस", ta: "சதாப்தி எக்ஸ்பிரஸ்", from: MAS_END, to: MYS_END, stops: [] },
+    { no: 12639, back: 12640, en: "Brindavan Express", hi: "वृंदावन एक्सप्रेस", ta: "பிருந்தாவன் எக்ஸ்பிரஸ்", from: MAS_END, to: SBC_END, stops: ["Arakkonam Jn"] },
+    { no: 12607, back: 12608, en: "Lalbagh Express", hi: "लालबाग एक्सप्रेस", ta: "லால்பாக் எக்ஸ்பிரஸ்", from: MAS_END, to: SBC_END, stops: ["Perambur", "Arakkonam Jn"] },
+    { no: 20607, back: 20608, en: "Vande Bharat Express", hi: "वंदे भारत एक्सप्रेस", ta: "வந்தே பாரத் எக்ஸ்பிரஸ்", from: MAS_END, to: MYS_END, stops: [], vb: true },
+  ],
+  trainName: "Chennai–Katpadi",
   start: 6 * 3600,
 });
 

@@ -11,6 +11,9 @@
 
 export type SlotId = keyof typeof SLOTS;
 
+/** How long the announcement tune (pa-tune) plays before it fades: the game's voice follows it. */
+export const PA_TUNE_S = 2.55;
+
 /**
  * The slots: file name (any of .mp3, .ogg, .m4a, .wav), what to record, and whether it loops.
  * `ref` is the speed in km/h a running loop was recorded at: it is sped up or slowed down from there.
@@ -47,6 +50,7 @@ export const SLOTS = {
   thunder: { loop: false, what: "Monsoon thunder: a crack and a long rolling rumble, 4-8 s" },
   // Station.
   "station-crowd": { loop: true, what: "Platform crowd murmur with vendors (chai, samosa), no announcements" },
+  "pa-tune": { loop: false, what: "The tune before a station announcement (the game reads its own announcement after it)" },
   "station-pa": { loop: false, what: "A platform announcement as heard on the platform (yatri kripya dhyan dein ...)" },
 } as const satisfies Record<string, { loop: boolean; what: string; ref?: number }>;
 
@@ -74,6 +78,12 @@ export class SampleBank {
   cut(id: string): [number, number] | null {
     const list = this.cuts[id];
     return Array.isArray(list) && list.length ? list[Math.floor(Math.random() * list.length)] : null;
+  }
+
+  /** Every take listed for a recording (empty when it has none). */
+  takes(id: string): [number, number][] {
+    const list = this.cuts[id];
+    return Array.isArray(list) ? list : [];
   }
 
   /** The files whose slot name starts with `prefix` (all the station announcements, say). */

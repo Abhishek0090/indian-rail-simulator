@@ -9,7 +9,7 @@ import { addEnvironment } from "../shared/world3d";
 
 import { type Aspect, BUFFER, CAR_LEN, CARS, type Crossing, fmtClock, type LocalGame, LOOP_TURN, type Station, WHISTLE } from "./engine";
 import { buildDesk, type DeskHandles, drawDesk, poseDesk } from "./cab-console";
-import { bendTree, TrackBender } from "./curves";
+import { bendAt, bendTree, TrackBender } from "./curves";
 import {
   broadleafGeometry,
   crownMaterial,
@@ -28,9 +28,9 @@ import {
   windTime,
 } from "./landscape";
 import { loadModels, model, modelsSettled, modelsVersion, paint } from "./models";
-import { graphicsLevel, menuCamera } from "./progress";
+import { graphicsLevel, graphicsPref, menuCamera } from "./progress";
 import { rangeAt, type Theme } from "./routes";
-import { buildFreight, buildRake, mergeStatic, pantograph, TAIL_GLOW, TAIL_LENS } from "./stock3d";
+import { buildFreight, buildRake, coupling, emuCabModel, mergeStatic, pantograph, TAIL_GLOW, TAIL_LENS } from "./stock3d";
 import { mainSpan, otherAt, type TrafficTrain } from "./traffic";
 import { coachLen, LOCOS, PRESETS } from "./trains";
 
@@ -155,11 +155,18 @@ const QUALITY = {
 
 // ---- small helpers ----------------------------------------------------------------------
 
+/** Colours by name, worked out once: the crowd is laid out again every frame at a stop, hundreds of parts each time. */
+const COLORS = new Map<string, THREE.Color>();
+function colorOf(name: string) {
+  let c = COLORS.get(name);
+  if (!c) COLORS.set(name, (c = new THREE.Color(name)));
+  return c;
+}
+
 /** Instanced meshes placed fresh every frame. */
 class Scatter {
   readonly mesh: THREE.InstancedMesh;
   private tmp = new THREE.Object3D();
-  private col = new THREE.Color();
   private n = 0;
   /** Places nothing may stand (tracks, stations, roads): checked for each part added; see updateCity. */
   keepOut: ((x: number, z: number, half: number) => boolean) | null = null;
@@ -195,7 +202,7 @@ class Scatter {
     t.scale.set(sx, sy, sz);
     t.updateMatrix();
     this.mesh.setMatrixAt(this.n, t.matrix);
-    this.mesh.setColorAt(this.n, this.col.set(color));
+    this.mesh.setColorAt(this.n, colorOf(color));
     this.n++;
     return true;
   }
@@ -447,6 +454,13 @@ function stationBoardTex(st: Station) {
     c.fillRect(0, 0, 512, 170);
     c.fillStyle = "#ffd60a";
     c.fillRect(6, 6, 500, 158);
+    // Tamil Nadu boards: Tamil, Hindi and English, three lines.
+    if (st.ta) {
+      centreText(c, st.ta, 256, 36, 34, "#111", 480);
+      centreText(c, st.mr, 256, 82, 30, "#111", 480);
+      centreText(c, st.en.toUpperCase(), 256, 132, 40, "#111", 480);
+      return;
+    }
     centreText(c, st.mr, 256, 52, st.mr.length > 14 ? 30 : 46, "#111", 480);
     centreText(c, st.en.toUpperCase(), 256, 120, st.en.length > 10 ? 44 : 54, "#111", 480);
   });
@@ -543,6 +557,19 @@ function coachSideTex(kind: CarKind) {
 }
 
 /** The cab front: yellow nose, black band with the two windscreens, LED destination, twin headlights, grey skirt. */
+/** A Mumbai local's destination board: the station in orange on black, F for a fast local, S for a slow one. */
+function emuBoardTex(dest: string, fast: boolean) {
+  return cachedTexture(`emu-board|${dest}|${fast}`, 360, 80, (c) => {
+    c.fillStyle = "#111";
+    c.fillRect(0, 0, 360, 80);
+    c.font = "900 46px ui-monospace, Consolas, monospace";
+    c.textAlign = "center";
+    c.textBaseline = "middle";
+    c.fillStyle = "#ff8c1a";
+    c.fillText(`${dest}  ${fast ? "F" : "S"}`, 180, 42, 330);
+  });
+}
+
 function cabFrontTex(dest: string, fast: boolean) {
   return cachedTexture(`emu-front2|${dest}|${fast}`, 512, 464, (c) => {
     const yellow = c.createLinearGradient(0, 0, 0, 464);
@@ -696,20 +723,25 @@ function skylineTex(evening: boolean, hills = false, flat = false) {
 
 // ---- the sky by the hour ------------------------------------------------------------------
 
-/** Sky colours through the day: [hour, zenith, horizon]. Night, dawn, sunrise, day, golden hour, sunset, dusk. */
+/**
+ * Sky colours through the day: [hour, zenith, horizon]. Night, dawn, sunrise, a soft warm morning, a white midday,
+ * a warming afternoon, the golden evening from 5 pm, sunset about 6, dusk, and night from about 7:45 pm.
+ */
 const SKY_KEYS: [number, string, string][] = [
   [0, "#040817", "#0e1830"],
   [4.6, "#040817", "#0e1830"],
   [5.4, "#18204a", "#a2587a"],
   [6.0, "#33508f", "#f08a5d"],
   [6.6, "#4a78b8", "#ffc790"],
-  [7.6, "#3f86d6", "#cfe2f1"],
-  [16.6, "#3f86d6", "#cfe2f1"],
-  [17.6, "#3d66aa", "#ffc382"],
-  [18.3, "#2d3374", "#ff8a52"],
-  [18.9, "#1c1f55", "#c45a5e"],
-  [19.6, "#0d1338", "#3f3160"],
-  [20.4, "#040817", "#0e1830"],
+  [8.2, "#4f8bd4", "#f2e2c6"],
+  [10.8, "#3f86d6", "#d4e5f2"],
+  [14.2, "#3f86d6", "#cfe2f1"],
+  [15.9, "#4a7cc4", "#eedab6"],
+  [17.0, "#3d66aa", "#ffc382"],
+  [17.8, "#2d3374", "#ff8a52"],
+  [18.4, "#1c1f55", "#c45a5e"],
+  [19.1, "#0d1338", "#3f3160"],
+  [19.8, "#040817", "#0e1830"],
   [24, "#040817", "#0e1830"],
 ];
 
@@ -917,10 +949,51 @@ function buildModelEmu(dest: string, fast: boolean) {
   let width = BODY_W;
   let height = BODY_Y0 + BODY_H;
   for (let i = 0; i < CARS; i++) {
+    // The driving cars at both ends are the WAG-9's body in the local's colours (the rear one turned round).
+    if (i === 0 || i === CARS - 1) {
+      const cab = emuCabModel(CAR_LEN);
+      if (!cab) return null;
+      const car = new THREE.Group();
+      car.position.z = i * CAR_LEN;
+      if (i > 0) coupling(g, i * CAR_LEN, true);
+      if (i === 0) {
+        cab.position.z = 0.06;
+        car.name = "nose";
+        car.userData.keep = true;
+      } else {
+        cab.rotation.y = Math.PI;
+        cab.position.z = CAR_LEN - 0.06;
+      }
+      car.add(cab);
+      // The yellow front on the sloping part of the nose (1.8 m to 3.33 m up, leaning back 0.5 m); the rear
+      // car's is turned round with it.
+      const end = new THREE.Group();
+      if (i > 0) {
+        end.rotation.y = Math.PI;
+        end.position.z = CAR_LEN;
+      }
+      // A flat panel laid on the nose between two heights (y, z on its slope), a little proud of it.
+      const slab = (y0: number, z0: number, y1: number, z1: number, w: number, m: THREE.Material) => {
+        const lean = Math.atan2(z1 - z0, y1 - y0);
+        const tilt = new THREE.Group();
+        tilt.position.set(0, (y0 + y1) / 2 + Math.sin(lean) * 0.03, (z0 + z1) / 2 - Math.cos(lean) * 0.03);
+        tilt.rotation.x = lean;
+        const face = new THREE.Mesh(new THREE.PlaneGeometry(w, Math.hypot(y1 - y0, z1 - z0)), m);
+        face.rotation.y = Math.PI;
+        tilt.add(face);
+        end.add(tilt);
+      };
+      // The destination board, under the windscreens (the yellow is the model's own front, see emuCabModel).
+      slab(2.12, 0.94, 2.4, 1.01, 1.25, new THREE.MeshStandardMaterial({ map: emuBoardTex(dest, fast), roughness: 0.5 }));
+      car.add(end);
+      g.add(car);
+      continue;
+    }
     const m = model("lhb");
     if (!m) return null;
     const size = m.userData.size as THREE.Vector3;
-    const sz = (CAR_LEN - 0.5) / size.z;
+    // Each car fills its length; the bellows join it to the next (a 0.5 m gap left the cars looking unattached).
+    const sz = (CAR_LEN - 0.12) / size.z;
     const sx = BODY_W / size.x;
     width = size.x * sx;
     height = size.y;
@@ -929,9 +1002,10 @@ function buildModelEmu(dest: string, fast: boolean) {
     paint(m, "doors", "#ebe8e1");
     paint(m, "trim", "#6e2a6a");
     m.scale.set(sx, 1, sz);
-    m.position.z = 0.25;
+    m.position.z = 0.06;
     const car = new THREE.Group();
     car.position.z = i * CAR_LEN;
+    if (i > 0) coupling(g, i * CAR_LEN, true);
     car.add(m);
     const kind = RAKE[i];
     // The suburban livery: a purple band under the windows and a maroon line along the skirt.
@@ -954,36 +1028,17 @@ function buildModelEmu(dest: string, fast: boolean) {
     }
     g.add(car);
   }
-  // Driving cabs at both ends: the painted front with its destination board, a yellow roof cap, the skirt,
-  // buffers, coupler and twin headlights.
-  const front = new THREE.MeshStandardMaterial({ map: cabFrontTex(dest, fast), roughness: 0.35, metalness: 0.2 });
-  const yellow = mat("#f7d117", 0.45, 0.2);
-  const grey = mat("#7d848b", 0.6, 0.4);
-  const nose = g.children[0];
-  for (const [z0, dir] of [
-    [0.22, -1],
-    [CARS * CAR_LEN - 0.22, 1],
-  ] as const) {
-    const at = dir < 0 ? nose : g;
-    const zz = dir < 0 ? z0 : z0;
-    const face = new THREE.Mesh(new THREE.PlaneGeometry(width - 0.04, height - BODY_Y0 + 0.05), front);
-    face.position.set(0, (BODY_Y0 + height) / 2, zz + dir * 0.04);
-    face.rotation.y = dir < 0 ? Math.PI : 0;
-    at.add(face);
-    const cap = mesh(new THREE.BoxGeometry(width - 0.1, 0.18, 2.2), yellow, at, 0, height - 0.02, zz - dir * 1.1);
-    cap.castShadow = false;
-    mesh(new THREE.BoxGeometry(width - 0.2, 0.75, 0.5), grey, at, 0, BODY_Y0 - 0.15, zz + dir * 0.05);
-    for (const x of [-1.2, 1.2]) {
-      const b = mesh(new THREE.CylinderGeometry(0.2, 0.24, 0.5, 14), grey, at, x, BODY_Y0 - 0.1, zz + dir * 0.45);
-      b.rotation.x = Math.PI / 2;
-      mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.06, 16), mat("#d9dcdf", 0.4, 0.6), at, x, BODY_Y0 - 0.1, zz + dir * 0.72).rotation.x = Math.PI / 2;
-    }
-    mesh(new THREE.BoxGeometry(0.35, 0.3, 0.7), mat("#33373c", 0.5, 0.6), at, 0, BODY_Y0 - 0.2, zz + dir * 0.45);
-  }
-  const lampY = BODY_Y0 + (height - BODY_Y0) * (1 - 293 / 464);
-  for (const x of [-1.22, 1.22]) {
-    const hg = glow(0xfff2c0, 1.8);
-    hg.position.set(x, lampY, 0.05);
+  // Headlights at the WAG-9 body's lamps: the roof pair and the pair low on the nose.
+  for (const [x, y, z] of [
+    [-0.26, 4.32, 1.85],
+    [0.26, 4.32, 1.85],
+    [-0.72, 1.9, 0.3],
+    [0.72, 1.9, 0.3],
+  ]) {
+    const hg = glow(0xfff2c0, 1.4);
+    hg.position.set(x, y, z);
+    // Lit only in the dark with HEAD on, like the engines' (see the scene's headlight update).
+    hg.userData.headGlow = true;
     g.add(hg);
   }
   return mergeStatic(g);
@@ -1301,6 +1356,14 @@ interface StationView {
    * is shifted over to a loop line your train is routed into (userData.baseX: their place across).
    */
   fixed: THREE.Object3D[];
+  /**
+   * The buildings, each kept apart from the merged station with materials of its own, so one standing between the
+   * free camera and your train can turn see-through: its box (in the station's space), materials and opacity now.
+   */
+  solid: { box: THREE.Box3; fade: number }[];
+  /** The buildings merged into a few meshes: their materials and the opacity of each building (by its number). */
+  solidMats: THREE.Material[];
+  solidFade: { value: Float32Array };
 }
 
 /** A person with a load on the head: a porter's trunk or a vendor's basket. */
@@ -1595,13 +1658,62 @@ function stationHouse(st: Station) {
   const name = cachedTexture(`house|${st.en}`, 512, 96, (c) => {
     c.fillStyle = "#ffd60a";
     c.fillRect(0, 0, 512, 96);
-    centreText(c, `${st.mr}  •  ${st.en.toUpperCase()}`, 256, 50, 36, "#111", 490);
+    centreText(c, `${st.ta ?? st.mr}  •  ${st.en.toUpperCase()}`, 256, 50, 36, "#111", 490);
   });
   const b = new THREE.Mesh(new THREE.PlaneGeometry(16, 3), new THREE.MeshStandardMaterial({ map: name }));
   b.position.set(-5.05, 5.6, 0);
   b.rotation.y = -Math.PI / 2;
   g.add(b);
   return g;
+}
+
+/**
+ * A station's buildings merged into one mesh per material, few draws in all, while each can still fade on its own
+ * for the free camera: every vertex carries its building's number (bid) and the shader takes the opacity from a
+ * small table (bFade), shared by the station's copies of the materials. The objects are removed from the station.
+ */
+function mergeSolids(g: THREE.Object3D, objs: THREE.Object3D[], toStation: THREE.Matrix4) {
+  const fade = { value: new Float32Array(16).fill(1) };
+  const byMat = new Map<THREE.Material, THREE.BufferGeometry[]>();
+  objs.forEach((o, k) => {
+    o.updateMatrixWorld(true);
+    o.traverse((c) => {
+      const m = c as THREE.Mesh;
+      if (!m.isMesh || Array.isArray(m.material)) return;
+      const geo = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+      for (const name of Object.keys(geo.attributes)) if (name !== "position" && name !== "normal" && name !== "uv") geo.deleteAttribute(name);
+      if (!geo.attributes.normal) geo.computeVertexNormals();
+      if (!geo.attributes.uv) geo.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count * 2), 2));
+      geo.setAttribute("bid", new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count).fill(k), 1));
+      geo.applyMatrix4(new THREE.Matrix4().multiplyMatrices(toStation, m.matrixWorld));
+      const list = byMat.get(m.material) ?? [];
+      list.push(geo);
+      byMat.set(m.material, list);
+    });
+    o.removeFromParent();
+  });
+  const mats: THREE.Material[] = [];
+  for (const [material, geos] of byMat) {
+    const merged = mergeGeometries(geos);
+    for (const x of geos) x.dispose();
+    if (!merged) continue;
+    const own = material.clone();
+    own.onBeforeCompile = (sh) => {
+      sh.uniforms.bFade = fade;
+      sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nattribute float bid;\nvarying float vBid;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvBid = bid;");
+      sh.fragmentShader = sh.fragmentShader
+        .replace("#include <common>", "#include <common>\nuniform float bFade[16];\nvarying float vBid;")
+        .replace("#include <color_fragment>", "#include <color_fragment>\ndiffuseColor.a *= bFade[int(vBid + 0.5)];");
+    };
+    own.customProgramCacheKey = () => "station-solid";
+    mats.push(own);
+    const mesh = new THREE.Mesh(merged, own);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.userData.keep = true;
+    g.add(mesh);
+  }
+  return { mats, fade };
 }
 
 function buildStation(st: Station, left: boolean, terminus: boolean, PLATFORM_LEN: number, emu: boolean): StationView {
@@ -1752,6 +1864,7 @@ function buildStation(st: Station, left: boolean, terminus: boolean, PLATFORM_LE
     if (!st.big) h.scale.set(0.6, 0.6, 0.45);
     h.position.set(s0 * (PLAT_EDGE + PLAT_W + (st.big ? 6 : 4)), 0, st.big ? 0 : -25);
     if (s0 > 0) h.rotation.y = Math.PI;
+    h.userData.solid = true;
     g.add(h);
   }
   if (st.big && !terminus && !emu) siding(g, st, PLATFORM_LEN);
@@ -1854,19 +1967,47 @@ function buildStation(st: Station, left: boolean, terminus: boolean, PLATFORM_LE
     const span = PLATFORM_LEN + 80;
     b.position.set(side * (40 + hash(i, st.km + 5) * 18), 0, -span / 2 + ((i + 0.5) / blocks) * span);
     b.rotation.y = (side < 0 ? Math.PI / 2 : -Math.PI / 2) + (hash(i, 9) - 0.5) * 0.3;
+    b.userData.solid = true;
     g.add(b);
   }
   // The station master (3models/peoples) by the stop board, facing the line.
   const sm = model("person");
   if (sm) {
-    sm.position.set(s0 * (PLAT_EDGE + 2.2), PLAT_Y, PLATFORM_LEN / 2 - 22);
+    // In uniform: white shirt, black trousers and cap, the green flag held out to the train.
+    paint(sm, "outfit_top", "#f4f4ef");
+    paint(sm, "outfit_bottom", "#16181c");
+    paint(sm, "outfit_shoes", "#101010");
+    const h = (sm.userData.size as THREE.Vector3).y;
+    const cap = mesh(new THREE.CylinderGeometry(0.13, 0.12, 0.07, 14), mat("#16181c", 0.6), sm, 0, h - 0.03, 0);
+    cap.castShadow = false;
+    mesh(new THREE.BoxGeometry(0.28, 0.015, 0.1), mat("#16181c", 0.6), sm, 0, h - 0.06, 0.1).castShadow = false;
+    mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.6, 6), mat("#8a6a42", 0.8), sm, 0.3, h * 0.62, 0.18).rotation.x = 0.5;
+    const flag = mesh(new THREE.PlaneGeometry(0.34, 0.24), new THREE.MeshStandardMaterial({ color: "#1f9d3a", roughness: 0.8, side: THREE.DoubleSide }), sm, 0.3, h * 0.62 + 0.3, 0.33);
+    flag.rotation.y = Math.PI / 2;
+    // At the front end, a few metres behind the STOP board: beside the engine's cab when it stands at the platform.
+    sm.position.set(s0 * (PLAT_EDGE + 2.2), PLAT_Y, -MARKER + 8);
     sm.rotation.y = s0 < 0 ? Math.PI / 2 : -Math.PI / 2;
     g.add(sm);
   }
+  // The buildings' boxes, taken before their meshes are merged into the rest.
+  g.updateMatrixWorld(true);
+  const toStation = g.matrixWorld.clone().invert();
+  const solidObjs = g.children.filter((o) => o.userData.solid);
+  const solid = solidObjs.map((o) => ({ box: new THREE.Box3().setFromObject(o).applyMatrix4(toStation), fade: 1 }));
+  const { mats: solidMats, fade: solidFade } = mergeSolids(g, solidObjs, toStation);
   mergeStatic(g);
   // Room for the crowd and the passengers getting off.
   const people = new People(g, Math.ceil(crowd.length * 1.45) + 6);
-  return { group: g, people, crowd, lastCount: -1, side: s0, fixed };
+  // Nothing in a station moves against the station except the parts on the main lines (fixed) and the crowd (its
+  // instances): the rest have their matrices worked out once here, not again every frame.
+  const moving = new Set<THREE.Object3D>();
+  for (const o of fixed) o.traverse((x) => moving.add(x));
+  g.traverse((o) => {
+    if (o === g || moving.has(o)) return;
+    o.updateMatrix();
+    o.matrixAutoUpdate = false;
+  });
+  return { group: g, people, crowd, lastCount: -1, side: s0, fixed, solid, solidMats, solidFade };
 }
 
 // ---- signals ------------------------------------------------------------------------------
@@ -2085,8 +2226,8 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
   /** Sets the dome, sun, moon and stars for the hour; returns the horizon colour (for the haze). */
   const paintSky = (hour: number, rainy: boolean) => {
     skyColors(hour, skyTop, skyHor);
-    bodyDir(hour, 6.1, 12.6, 1.2, sunDir);
-    bodyDir(hour, 18.7, 11.4, 0.95, moonDir);
+    bodyDir(hour, 6.1, 12.1, 1.2, sunDir);
+    bodyDir(hour, 18.3, 11.4, 0.95, moonDir);
     if (rainy) {
       // Monsoon cloud: the colours greyed and dimmed, no sun or stars to be seen.
       const grey = tmpCol.set("#7d8489").multiplyScalar(Math.max(0.12, Math.min(1, (sunDir.y + 0.1) * 3)));
@@ -2248,6 +2389,8 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
   // The terrain: rebuilt with the town scenery and sliding with it.
   const land = new Land(city, q.fineLand);
   let cityBase = Number.NaN;
+  /** Counts the town's rebuilds: a block hidden before one is not put back by its old place. */
+  let cityBuild = 0;
   let cityKey = "";
 
   // Overhead masts every 60 m, as a pool that walks with the train.
@@ -2307,6 +2450,28 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
   const buildingMat = new THREE.MeshStandardMaterial({ map: winTex, roughness: 0.85, emissiveMap: litTex, emissive: 0x000000 });
   buildingMat.userData.window = true;
   const buildings = new Scatter(unitBox, buildingMat, 520, city, false);
+  // See-through copies of the blocks standing between the free camera and your train (see fadeBlockers).
+  // Each copy has its own opacity (ghostA), so every block fades out and back in on its own.
+  const ghostMat = buildingMat.clone();
+  ghostMat.transparent = true;
+  ghostMat.depthWrite = false;
+  ghostMat.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace("#include <common>", "#include <common>\nattribute float ghostA;\nvarying float vGhostA;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvGhostA = ghostA;");
+    sh.fragmentShader = sh.fragmentShader
+      .replace("#include <common>", "#include <common>\nvarying float vGhostA;")
+      .replace("#include <color_fragment>", "#include <color_fragment>\ndiffuseColor.a *= vGhostA;");
+  };
+  ghostMat.customProgramCacheKey = () => "city-ghost";
+  const ghostGeo = unitBox.clone();
+  const ghostA = new THREE.InstancedBufferAttribute(new Float32Array(24).fill(1), 1);
+  ghostGeo.setAttribute("ghostA", ghostA);
+  const ghosts = new THREE.InstancedMesh(ghostGeo, ghostMat, 24);
+  ghosts.count = 0;
+  ghosts.frustumCulled = false;
+  ghosts.castShadow = false;
+  city.add(ghosts);
   const tanks = new Scatter(new THREE.CylinderGeometry(0.8, 0.8, 1.4, 10).translate(0, 0.7, 0), new THREE.MeshStandardMaterial({ roughness: 0.6 }), 520, city, false);
   const huts = new Scatter(unitBox, new THREE.MeshStandardMaterial({ roughness: 0.9 }), 360, city, false);
   const tarps = new Scatter(unitBox, new THREE.MeshStandardMaterial({ roughness: 0.7 }), 360, city, false);
@@ -2619,7 +2784,8 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
     doorList = [];
     if (g.freight) return doorList;
     if (g.emu) {
-      for (let c = 0; c < CARS; c++) for (const u of [0.17, 0.5, 0.83]) doorList.push(c * CAR_LEN + 0.3 + (CAR_LEN - 0.6) * (1 - u));
+      // Not the two driving cars at the ends: they are the WAG-9 body, which has no passenger doors.
+      for (let c = 1; c < CARS - 1; c++) for (const u of [0.17, 0.5, 0.83]) doorList.push(c * CAR_LEN + 0.3 + (CAR_LEN - 0.6) * (1 - u));
     } else if (g.rake.loco === "t18") {
       for (let c = 0; c < 16; c++) doorList.push(c * 24 + 2, c * 24 + 22);
     } else {
@@ -2677,9 +2843,12 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
     sv.people.update(list);
   };
 
-  // Your train, its cab, and the passengers hanging out of the doors.
+  // Your train and its cab.
   let trainKey = "";
   let train = new THREE.Group();
+  /** The local's headlight glows, and the train they were found in. */
+  let emuGlows: THREE.Object3D[] = [];
+  let emuGlowsOf: THREE.Object3D | null = null;
   /** Platform lamps and coach windows are lit (dusk to dawn). */
   let lampsOn = false;
   /** Your train's pantographs and where each is between folded (0) and raised (1). */
@@ -2695,14 +2864,15 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
   // The diesels share the WDM-3A cab, the electrics the WAP-7 cab.
   const cabOf = (g: LocalGame): CabKind => (g.rake.loco === "t18" ? "t18" : LOCOS[g.rake.loco].kind === "diesel" ? "wdm3a" : "wap7");
   /** Driver's eye, and the headlights, per cab. */
-  const EYE: Record<CabKind, { y: number; z: number; lampY: number; lampZ: number }> = {
-    wap7: { y: 3.35, z: 2.25, lampY: 4.2, lampZ: 0.2 },
-    wdm3a: { y: 3.55, z: 5.4, lampY: 2.8, lampZ: 0.6 },
-    t18: { y: 3.2, z: 4.75, lampY: 1.85, lampZ: 0.35 },
+  // lampY/lampZ: the headlight (on the WAP-7 it sits above the raked windscreen, about a metre back from the buffers);
+  // lowX/lowY/lowZ: the two lower lamps on the nose (lowX 0: none).
+  const EYE: Record<CabKind, { y: number; z: number; lampY: number; lampZ: number; lowX: number; lowY: number; lowZ: number }> = {
+    wap7: { y: 3.35, z: 2.25, lampY: 4.32, lampZ: 1.85, lowX: 0.72, lowY: 1.9, lowZ: 0.3 },
+    wdm3a: { y: 3.55, z: 5.4, lampY: 2.8, lampZ: 0.6, lowX: 0.62, lowY: 1.55, lowZ: 0.5 },
+    t18: { y: 3.2, z: 4.75, lampY: 1.85, lampZ: 0.35, lowX: 0, lowY: 0, lowZ: 0 },
   };
   const { cab } = emuCab;
   scene.add(cab);
-  const hangers = new People(scene, 230);
   const headBeam = new THREE.SpotLight(0xfff2cc, 0, 260, 0.32, 0.5, 1.2);
   headBeam.position.set(0, BODY_Y0 + BODY_H - 0.3, -0.5);
   headBeam.target.position.set(0, 0, -60);
@@ -2714,9 +2884,13 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
   // The 3D models (3models/) load in the background; trains and stations are rebuilt with them as they arrive.
   loadModels();
   let othersVersion = modelsVersion();
-  // Night and tunnel lights on the front of your engine.
-  const engineGlow = [glow(0xfff2c0, 2.2), glow(0xfff2c0, 2.2)];
-  for (const s of engineGlow) scene.add(s);
+  // Night and tunnel lights on the front of your engine: the twin headlight up top and the two lower lamps on the
+  // nose. They ride with the train (not bent with the track, and shifted with it into a loop line).
+  const engineGlow = [glow(0xfff2c0, 2.2), glow(0xfff2c0, 2.2), glow(0xfff6dc, 1.5), glow(0xfff6dc, 1.5)];
+  for (const s of engineGlow) {
+    s.userData.noBend = true;
+    scene.add(s);
+  }
   // The hazard flasher on the nose: an amber lamp blinking.
   const flasher = glow(0xffa21a, 2.6);
   flasher.visible = false;
@@ -2752,7 +2926,7 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
   const wx = { hemi: 1, sun: 1, env: 1, night: false };
   const setWeather = (g: LocalGame) => {
     const hour = (g.clock / 3600) % 24;
-    const night = hour >= 19.5 || hour < 5;
+    const night = hour >= 19.3 || hour < 5;
     const key = `${g.weather}|${night}`;
     if (key === wxKey) return;
     wxKey = key;
@@ -2795,7 +2969,8 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
   /** A length of proper track for loops and turnouts: stone ballast (its own, not scrolling), concrete sleepers, rails. */
   const sleeperGeo1 = new THREE.BoxGeometry(2.6, 0.12, 0.24);
   const sleeperMat1 = mat("#a29d94", 0.9);
-  const trackPiece = (len: number) => {
+  /** keep(z): whether a sleeper at local z is laid (a turnout leaves out those that would sit on the main line's). */
+  const trackPiece = (len: number, keep: (z: number) => boolean = () => true) => {
     const t = new THREE.Group();
     const tex = ballastTex.clone();
     tex.repeat.set(1, len / SLEEPER_TILE);
@@ -2810,11 +2985,15 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
     const n = Math.floor(len / SLEEPER);
     const sl = new THREE.InstancedMesh(sleeperGeo1, sleeperMat1, n);
     const o = new THREE.Object3D();
+    let laid = 0;
     for (let i = 0; i < n; i++) {
-      o.position.set(0, 0.04, -len / 2 + (i + 0.5) * SLEEPER);
+      const z = -len / 2 + (i + 0.5) * SLEEPER;
+      if (!keep(z)) continue;
+      o.position.set(0, 0.04, z);
       o.updateMatrix();
-      sl.setMatrixAt(i, o.matrix);
+      sl.setMatrixAt(laid++, o.matrix);
     }
+    sl.count = laid;
     sl.receiveShadow = true;
     sl.frustumCulled = false;
     t.add(sl);
@@ -2837,8 +3016,12 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
     });
     // The turnouts: angled track from your line across to the loop at each end, with the points on your line.
     const tl = Math.hypot(LOOP_TURN, STN_LOOP_X);
-    const turns = [0, 1].map(() => {
-      const t = trackPiece(tl);
+    // Where a turnout still runs over the main line (less than 2.7 m out, its sleepers would cross the main line's),
+    // it has none of its own: the main line's sleepers carry both, as on real points. The piece is centred halfway
+    // out and turned, so its lateral offset is STN_LOOP_X / 2 + side * slope * z.
+    const slope = -STN_LOOP_X / tl;
+    const turns = [1, -1].map((side) => {
+      const t = trackPiece(tl, (z) => Math.abs(STN_LOOP_X / 2 + side * slope * z) > 2.7);
       o.add(t);
       return t;
     });
@@ -3009,6 +3192,177 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
   let devicePixels = 1;
   let lookYaw = 0;
   let lookPitch = 0;
+  let lookAlong = 0;
+  /** The free camera's distance, as a share of the full one: less while the ground or a tree is in the way. */
+  let freeArm = 1;
+  const armA = new THREE.Vector3();
+  const armB = new THREE.Vector3();
+  const armHit = new THREE.Vector3();
+  const armC = new THREE.Vector3();
+  const armRay = new THREE.Ray();
+  const armCaster = new THREE.Raycaster();
+  const armBox = new THREE.Box3();
+  const armInv = new THREE.Matrix4();
+  /**
+   * How far the free camera can go from `from` towards `to` (0..1 of the way) before the ground or a tree is in the
+   * way (buildings turn see-through instead: fadeBlockers). The shader's bend moves things ahead of the train
+   * sideways, so the line is first moved back by the same amount.
+   */
+  const clearShare = (from: THREE.Vector3, to: THREE.Vector3) => {
+    const len = from.distanceTo(to);
+    if (len < 1) return 1;
+    let near = len;
+    // The line in an object's own space (moved only, never turned or scaled), then the nearest box it meets.
+    const into = (o: THREE.Object3D) => {
+      armInv.copy(o.matrixWorld).invert();
+      armA.set(from.x - bendAt(from.z), from.y, from.z).applyMatrix4(armInv);
+      armB.set(to.x - bendAt(to.z), to.y, to.z).applyMatrix4(armInv);
+      armRay.origin.copy(armA);
+      armRay.direction.subVectors(armB, armA).normalize();
+    };
+    const hit = (box: THREE.Box3) => {
+      if (box.containsPoint(armA)) return;
+      if (armRay.intersectBox(box, armHit)) near = Math.min(near, armA.distanceTo(armHit));
+    };
+    // The ground (embankments, cuttings, hills), by its own triangles (a few hundred): the camera stays above it.
+    armA.set(from.x - bendAt(from.z), from.y, from.z);
+    armB.set(to.x - bendAt(to.z), to.y, to.z);
+    armCaster.set(armA, armB.sub(armA).normalize());
+    armCaster.far = len;
+    const ground = armCaster.intersectObject(land.mesh, false)[0];
+    if (ground) near = Math.min(near, Math.max(0, ground.distance - 1.5));
+    // Trees, last: only when the camera would end up inside one (a tree between you and the train is fine; in a forest it
+    // would otherwise jump at every trunk). The crown's box from the shape, scaled and moved per tree.
+    for (const sc of [trees, forest, palmCrowns]) {
+      const tm = sc.mesh;
+      if (!tm.visible || !tm.count) continue;
+      const gb = tm.geometry.boundingBox ?? (tm.geometry.computeBoundingBox(), tm.geometry.boundingBox!);
+      const r0 = Math.max(-gb.min.x, gb.max.x, -gb.min.z, gb.max.z);
+      into(tm);
+      // Where the camera stops now, in the trees' space.
+      armC.lerpVectors(armA, armB, Math.min(1, near / len));
+      const e = tm.instanceMatrix.array;
+      for (let i = 0; i < tm.count; i++) {
+        const o = i * 16;
+        const x = e[o + 12], y = e[o + 13], z = e[o + 14];
+        const sh = Math.max(Math.hypot(e[o], e[o + 1], e[o + 2]), Math.hypot(e[o + 8], e[o + 9], e[o + 10]));
+        const r = r0 * sh + 1;
+        if (Math.abs(armC.x - x) > r || Math.abs(armC.z - z) > r) continue;
+        const sy = Math.hypot(e[o + 4], e[o + 5], e[o + 6]);
+        armHitBox.set(armMin.set(x - r, y + gb.min.y * sy - 1, z - r), armMax.set(x + r, y + gb.max.y * sy + 1, z + r));
+        if (armHitBox.containsPoint(armC)) hit(armHitBox);
+      }
+    }
+    // A step clear of the wall.
+    return near >= len ? 1 : Math.max(0.05, near / len);
+  };
+  /** How close to the camera's line a building turns see-through, metres. */
+  const ARM_PAD = 3;
+  /** Town blocks taken out of the town and drawn see-through: their index and real place. */
+  const hidden = new Map<number, { mx: THREE.Matrix4; a: number }>();
+  let hiddenBuild = -1;
+  const fadeWant = new Set<number>();
+  const NO_BLOCK = new THREE.Matrix4().makeScale(0, 0, 0);
+  const ghostCol = new THREE.Color();
+  /** The camera's line, from the train (from) to the camera (to), in an object's own space. */
+  const segInto = (o: THREE.Object3D, from: THREE.Vector3, to: THREE.Vector3) => {
+    armInv.copy(o.matrixWorld).invert();
+    armA.set(from.x - bendAt(from.z), from.y, from.z).applyMatrix4(armInv);
+    armB.set(to.x - bendAt(to.z), to.y, to.z).applyMatrix4(armInv);
+    armRay.origin.copy(armA);
+    armRay.direction.subVectors(armB, armA).normalize();
+    return armA.distanceTo(armB);
+  };
+  /** Whether a box stands on the line (or round the camera), not beyond the camera. */
+  const onLine = (box: THREE.Box3, len: number) => box.containsPoint(armB) || (!box.containsPoint(armA) && !!armRay.intersectBox(box, armHit) && armA.distanceTo(armHit) <= len);
+  /**
+   * Free camera: the buildings between it and your train turn see-through, so the whole train stays in view.
+   * Town blocks and station buildings fade out and back in. from null (any other view): all come back.
+   */
+  const fadeBlockers = (from: THREE.Vector3 | null, to: THREE.Vector3, dt: number) => {
+    const m = buildings.mesh;
+    if (hiddenBuild !== cityBuild) {
+      // The town was rebuilt: the old indices mean nothing now.
+      hidden.clear();
+      ghosts.count = 0;
+      hiddenBuild = cityBuild;
+    }
+    fadeWant.clear();
+    if (from && m.visible && m.count) {
+      const len = segInto(m, from, to);
+      const lo = armBox.makeEmpty().expandByPoint(armA).expandByPoint(armB);
+      const live = m.instanceMatrix.array;
+      for (let i = 0; i < m.count; i++) {
+        // Upright blocks: place and size straight from the matrix (the real one, for a block already hidden).
+        const e = hidden.get(i)?.mx.elements ?? live;
+        const o = hidden.has(i) ? 0 : i * 16;
+        const x = e[o + 12], y = e[o + 13], z = e[o + 14], hx = e[o] / 2 + ARM_PAD, hz = e[o + 10] / 2 + ARM_PAD;
+        if (x + hx < lo.min.x || x - hx > lo.max.x || z + hz < lo.min.z || z - hz > lo.max.z || y > lo.max.y) continue;
+        if (onLine(armHitBox.set(armMin.set(x - hx, y, z - hz), armMax.set(x + hx, y + e[o + 5] + ARM_PAD, z + hz)), len)) fadeWant.add(i);
+      }
+    }
+    // Blocks newly in the way leave the town for the see-through copy (fully solid at first), then fade out;
+    // blocks out of the way fade back in and, once solid, return to the town.
+    let changed = false;
+    for (const i of fadeWant) {
+      if (hidden.has(i) || hidden.size >= ghosts.instanceMatrix.count) continue;
+      const mx = new THREE.Matrix4();
+      m.getMatrixAt(i, mx);
+      hidden.set(i, { mx, a: 1 });
+      m.setMatrixAt(i, NO_BLOCK);
+      changed = true;
+    }
+    for (const [i, h] of hidden) {
+      const target = fadeWant.has(i) ? 0.18 : 1;
+      h.a += (target - h.a) * Math.min(1, dt * 6);
+      if (target === 1 && h.a > 0.985) {
+        m.setMatrixAt(i, h.mx);
+        hidden.delete(i);
+        changed = true;
+      }
+    }
+    if (changed) m.instanceMatrix.needsUpdate = true;
+    if (hidden.size || ghosts.count) {
+      let k = 0;
+      for (const [i, h] of hidden) {
+        ghosts.setMatrixAt(k, h.mx);
+        ghostA.setX(k, h.a);
+        if (m.instanceColor) {
+          m.getColorAt(i, ghostCol);
+          ghosts.setColorAt(k, ghostCol);
+        }
+        k++;
+      }
+      ghosts.count = k;
+      ghosts.instanceMatrix.needsUpdate = true;
+      ghostA.needsUpdate = true;
+      if (ghosts.instanceColor) ghosts.instanceColor.needsUpdate = true;
+    }
+    // Station buildings: a smooth fade to see-through and back.
+    for (const sv of stations.values()) {
+      if (!sv.solid.length) continue;
+      const len = from && sv.group.visible ? segInto(sv.group, from, to) : 0;
+      let see = false;
+      sv.solid.forEach((b, k) => {
+        const target = from && sv.group.visible && onLine(armHitBox.copy(b.box).expandByScalar(ARM_PAD), len) ? 0.18 : 1;
+        if (Math.abs(b.fade - target) >= 0.005) {
+          b.fade += (target - b.fade) * Math.min(1, dt * 6);
+          if (Math.abs(b.fade - target) < 0.01) b.fade = target;
+        }
+        sv.solidFade.value[k] = b.fade;
+        if (b.fade < 0.999) see = true;
+      });
+      for (const mm of sv.solidMats) {
+        if (mm.transparent !== see) {
+          mm.transparent = see;
+          mm.needsUpdate = true;
+        }
+      }
+    }
+  };
+  const armHitBox = new THREE.Box3();
+  const armMin = new THREE.Vector3();
+  const armMax = new THREE.Vector3();
   let qualityCheck = -9;
   // Sharpness first. On High the 3D view is drawn at the screen's full density up to a pixel budget (a phone's
   // 3x screen in full; a big monitor at up to 2x). When frames run slow for a while, the shadows lighten first
@@ -3027,7 +3381,8 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
     const budget = Math.sqrt(3.8e6 / Math.max(1, view.w * view.h));
     return Math.min(devicePixels, Math.max(q.ratio, budget));
   };
-  const floorRatio = (top: number) => Math.min(top, devicePixels >= 2 ? 2 : 1);
+  // Phones keep 2x for sharp text and edges, unless even the lightest level (lite 3) is too slow: then 1.25x.
+  const floorRatio = (top: number) => Math.min(top, devicePixels >= 2 ? (lite >= 3 ? 1.25 : 2) : 1);
   const applyRatio = () => {
     const top = topRatio();
     renderer.setPixelRatio(Math.max(floorRatio(top), top * resScale));
@@ -3042,6 +3397,9 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
     }
     for (const s of [trees, palmTrunks, palmCrowns]) s.mesh.castShadow = q.treeShadows && lite < 1;
     renderer.shadowMap.autoUpdate = lite < 2;
+    // The lightest level: no shadows at all (and, in updateStations, no stations beyond a kilometre ahead).
+    const shadows = q.shadows && lite < 3;
+    if (sun.castShadow !== shadows) sun.castShadow = shadows;
   };
   const pace = () => {
     const now = performance.now();
@@ -3054,16 +3412,29 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
     resCheck = now;
     const top = topRatio();
     if (frameAvg > 24) {
+      // Lighter step by step: the shadows (two steps), the pixels down to their floor, then (on Auto, under about
+      // 25 fps) the lightest level: no shadows, nearer stations only, a lower pixel floor on phones.
       if (q.shadows && lite < 2) {
         lite++;
         applyLite();
       } else if (top * resScale > floorRatio(top) + 0.01) {
         resScale = Math.max(floorRatio(top) / top, resScale * 0.85);
         applyRatio();
+      } else if (lite < 3 && frameAvg > 40 && Math.round(graphicsPref.get()) === 0) {
+        // Only a device really struggling (under about 25 fps) and on Auto: a level picked in Settings is kept.
+        lite = 3;
+        applyLite();
       }
     } else if (frameAvg < 15) {
-      // Recover in reverse: the pixels first, then the shadows.
-      if (resScale < 1) {
+      // Recover in reverse: the pixels first, then the lightest level, then the shadows.
+      if (resScale < 1 && top * resScale < (lite >= 3 ? Math.min(top, devicePixels >= 2 ? 2 : 1) : top) - 0.01) {
+        resScale = Math.min(1, resScale * 1.1);
+        applyRatio();
+      } else if (lite >= 3) {
+        lite = q.shadows ? 2 : 0;
+        applyLite();
+        applyRatio();
+      } else if (resScale < 1) {
         resScale = Math.min(1, resScale * 1.1);
         applyRatio();
       } else if (lite > 0) {
@@ -3112,6 +3483,7 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
     }
     cityKey = key;
     cityBase = g.pos;
+    cityBuild++;
     city.position.z = 0;
     const pos = g.pos;
     const SLOT = 26;
@@ -3370,7 +3742,7 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
     const near = new Set<string>();
     route.forEach((st, i) => {
       const z = zOf(g.stationPos(i));
-      if (z > 450 || z < -1700) return;
+      if (z > 450 || z < (lite >= 3 ? -1000 : -1700)) return;
       const hi = haltIdx.get(i);
       const h = hi !== undefined ? g.halts[hi] : null;
       const left = h ? h.left : hash(i, 13) > 0.5;
@@ -3557,27 +3929,6 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
     }
   };
 
-  let hangT = 0;
-  const updateHangers = (g: LocalGame, clock: number) => {
-    if (clock - hangT < 0.15) return;
-    hangT = clock;
-    const load = g.emu ? g.passengers : 0;
-    const perDoor = load > 2600 ? 3 : load > 1500 ? 2 : load > 700 ? 1 : 0;
-    const list: Person[] = [];
-    for (let c = 0; c < CARS && perDoor > 0; c++) {
-      for (const u of [0.17, 0.5, 0.83]) {
-        const dz = c * CAR_LEN + 0.3 + (CAR_LEN - 0.6) * (1 - u);
-        for (const side of [-1, 1]) {
-          for (let k = 0; k < perDoor; k++) {
-            const look = c * 97 + Math.round(u * 10) * 13 + k * 7 + (side > 0 ? 3 : 0);
-            const out = k === 0 && g.kmh > 5 ? 0.25 + Math.sin(clock * 3 + look) * 0.04 : 0;
-            list.push({ x: side * (BODY_W / 2 - 0.15 - k * 0.45), y: BODY_Y0, z: dz + (k - 1) * 0.4, look, ry: side > 0 ? -Math.PI / 2 : Math.PI / 2, lean: side * out });
-          }
-        }
-      }
-    }
-    hangers.update(list);
-  };
 
   return {
     // Ready once the 3D models are in (or the wait for them is over): the loading screen can go.
@@ -3609,14 +3960,14 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
         if (level !== quality) setQuality(level);
       }
       // Screenshot scripts (#showroom in the address) reach the game to set up a shot.
-      if (showroom) Object.assign(window, { localGame: g, localScene: scene, localRes: { resScale, lite, frameAvg: Math.round(frameAvg), ratio: renderer.getPixelRatio() } });
+      if (showroom) Object.assign(window, { localGame: g, localScene: scene, localCamera: camera, localRes: { resScale, lite, frameAvg: Math.round(frameAvg), ratio: renderer.getPixelRatio() } });
       const portrait = view.w < view.h;
       origin = g.pos;
       const theme = rangeAt(g.routeDef.themes, g.kmAt(g.pos), "plains");
       // The hour of the train's clock: evening colours at dusk and dawn and through the night.
       const hour = (g.clock / 3600) % 24;
       setWeather(g);
-      setSky(hour >= 17.2 || hour < 6, theme !== "suburban", theme === "plains" || (theme === "town" && g.routeDef.id === "agra"));
+      setSky(hour >= 17 || hour < 6, theme !== "suburban", theme === "plains" || (theme === "town" && g.routeDef.id === "agra"));
       applyWeatherSky(g);
       // Dusk to dawn: the platform lamps and the coach windows come on.
       const lit = !!evening;
@@ -3672,12 +4023,31 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
       headBeam.intensity = g.headlight ? (dark ? (wx.night ? 110 : 60) : 0) + tunnelDim * 90 : 0;
       const lampY = g.emu ? BODY_Y0 + BODY_H * (1 - 293 / 464) : EYE[cabOf(g)].lampY;
       const lampZ = g.emu ? 0.05 : EYE[cabOf(g)].lampZ;
+      // Where the front of your train is across: shifted into a loop line with the rest of it.
+      const noseX = trainShift.value[0];
+      const lamps = EYE[cabOf(g)];
       engineGlow.forEach((s, i) => {
-        // The headlight's glow shows only in the dark (dusk, night, rain, tunnels): in daylight it was a white blob.
-        s.visible = !g.emu && g.headlight && dark;
+        // The lamps glow only in the dark (dusk, night, rain, tunnels): in daylight they were white blobs.
+        const lower = i >= 2;
+        s.visible = !g.emu && g.headlight && dark && (!lower || lamps.lowX > 0);
         s.material.opacity = 1;
-        s.position.set((i ? 1 : -1) * (cabOf(g) === "t18" ? 0.72 : 0.26), lampY, lampZ);
+        const side = i % 2 ? 1 : -1;
+        if (lower) s.position.set(noseX + side * lamps.lowX, lamps.lowY, lamps.lowZ);
+        else s.position.set(noseX + side * (cabOf(g) === "t18" ? 0.72 : 0.26), lampY, lampZ);
       });
+      // The local's lamps are part of the train: the same rule, found once per train built.
+      if (g.emu) {
+        if (emuGlowsOf !== train) {
+          emuGlowsOf = train;
+          emuGlows = [];
+          train.traverse((o) => {
+            if (o.userData.headGlow) emuGlows.push(o);
+          });
+        }
+        for (const o of emuGlows) o.visible = g.headlight && dark;
+      }
+      headBeam.position.x = noseX;
+      headBeam.target.position.x = noseX;
       ballastTex.offset.y = (g.pos / SLEEPER_TILE) % 1;
       // The sleepers slide with the train, one spacing at a time.
       for (const sg of sleeperGroups) sg.position.z = ((g.pos % SLEEPER) + SLEEPER) % SLEEPER;
@@ -3725,7 +4095,6 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
           o.rotation.set(-(o.userData.lean as number), 0, sweep);
         });
       }
-      updateHangers(g, clock);
 
       // The live desk in the loco cab: a few repaints a second while you look at it.
       if (g.view === "cab" && g.phase !== "done" && !g.ghost && !g.emu && clock - deskT > 0.2) {
@@ -3795,6 +4164,7 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
       // The look-around eases after the finger or mouse, so a drag glides instead of stepping.
       const ease = 1 - Math.exp(-Math.min(0.1, dt || 0.016) * 14);
       lookYaw += (g.camYaw - lookYaw) * ease;
+      lookAlong += (g.camAlong - lookAlong) * ease;
       lookPitch += (g.camPitch - lookPitch) * ease;
       const shake = Math.min(1, g.kmh / 100);
       const want = new THREE.Vector3();
@@ -3874,8 +4244,19 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
         const a = lookYaw;
         const e = Math.max(0.04, Math.min(1.35, 0.3 + lookPitch));
         const D = (portrait ? 34 : 26) / z;
-        look.set(0, 2.4, 8);
+        // The slider carries it along the train; in a loop the coaches stand to one side, so it follows them there.
+        const along = 8 + lookAlong * Math.max(0, g.trainLen - 16);
+        const si = Math.min(SHIFT_N - 1, along / trainShiftStep.value);
+        const i0 = Math.floor(si);
+        const sx = trainShift.value[i0] + (trainShift.value[Math.min(SHIFT_N - 1, i0 + 1)] - trainShift.value[i0]) * (si - i0);
+        look.set(sx, 2.4, along);
         want.set(-Math.sin(a) * Math.cos(e) * D, Math.sin(e) * D + 1.5, Math.cos(a) * Math.cos(e) * D).add(look);
+        // Never inside the ground or a tree: with one in the way it slides in to just this side of it quickly (about
+        // a tenth of a second, so a drag does not jump), and goes back out gently once the way is clear. Buildings in
+        // the way turn see-through instead (below).
+        const share = clearShare(look, want);
+        freeArm += (share - freeArm) * Math.min(1, dt * (share < freeArm ? 14 : 2.5));
+        want.lerpVectors(look, want, freeArm);
         fov = portrait ? 70 : 55;
       } else if (g.ghost && menuCamera.showroom) {
         // Showroom (the menu's train picker): close in on the engine and walk slowly round its front.
@@ -3897,6 +4278,7 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
       if (nose) nose.visible = mode !== "cab";
       if (mode !== "track") trackCam = null;
       // Title screen on a wide screen: frame the train to the right of the main menu.
+      fadeBlockers(mode === "free" ? look : null, want, dt);
       // In the showroom (full-screen Garage), frame it in the see-through space on the right.
       if (g.ghost && !portrait && view.w > 820) camera.setViewOffset(view.w, view.h, menuCamera.showroom ? -view.w * 0.3 : -view.w * 0.2, 0, view.w, view.h);
       else if (camera.view) camera.clearViewOffset();
@@ -3911,7 +4293,12 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
         if (!tn.t.visible) continue;
         const half = tn.lining.scale.z / 2 + 40;
         const inHill = mode !== "cab" && mode !== "window" && mode !== "rear" && Math.abs(camPos.z - tn.t.position.z) < half && camPos.x > -60 && camPos.x < DOWN_X + 60;
-        tn.hill.visible = !inHill;
+        // The free camera can swing round anywhere: inside the hill's cone itself, it goes too.
+        const hp = tn.hill.getWorldPosition(armHit);
+        const hs = tn.hill.scale;
+        const across = Math.hypot((camPos.x - bendAt(camPos.z) - hp.x) / hs.x, (camPos.z - hp.z) / hs.z);
+        const inCone = mode === "free" && across < 1 && camPos.y - hp.y < hs.y * (1 - across) + 2;
+        tn.hill.visible = !inHill && !inCone;
         tn.lining.visible = !inHill;
         for (const p of tn.portals) p.visible = !inHill;
       }

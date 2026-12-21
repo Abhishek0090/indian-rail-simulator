@@ -118,6 +118,8 @@ export const xzeroMode = storedNumber("indian-train-yatra:xzero-mode");
 export const xzeroLevel = storedNumber("indian-train-yatra:xzero-level", 1);
 export const xzeroBoard = storedNumber("indian-train-yatra:xzero-board");
 export const mutedPref = storedNumber("indian-train-yatra:muted");
+/** The frames-per-second meter in a duty (1 shown, the default). */
+export const fpsPref = storedNumber("indian-train-yatra:show-fps", 1);
 /** The player profile shared by every game's menu, on this device only. */
 export const playerName = storedText("indian-train-yatra:player");
 export const avatarPref = storedNumber("indian-train-yatra:avatar");
