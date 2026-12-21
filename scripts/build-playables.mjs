@@ -59,7 +59,7 @@ const out = join(root, PLATFORM);
 
 const GAMES = [
   // assets: files the game fetches by relative path, copied beside index.html. The menu photo is optional.
-  { id: "local", def: "localDef", file: "local", title: "Indian Rail Simulator", assets: ["public/menu-wap7.jpg?", ...["wag9", "lhb", "dd", "building1", "building2", "building3", "building4", "person"].map((m) => `public/models/${m}.glb?`), "public/sounds/index.json", "public/sounds/cuts.json?", ...listSounds().map((f) => `public/sounds/${f}`)] },
+  { id: "local", def: "localDef", file: "local", title: "Indian Rail Simulator", assets: ["public/menu-wap7.jpg?", "public/loader-train-side.webp?", ...["wag9", "lhb", "dd", "building1", "building2", "building3", "building4", "person"].map((m) => `public/models/${m}.glb?`), "public/sounds/index.json", "public/sounds/cuts.json?", ...listSounds().map((f) => `public/sounds/${f}`)] },
 ];
 const only = args;
 

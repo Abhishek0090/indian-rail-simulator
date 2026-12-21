@@ -518,7 +518,8 @@ function drawHud(ctx: Ctx, v: View, g: LocalGame, clock: number) {
   if (g.phase === "dwell") {
     const dw = small ? 230 : 270;
     const dx = (v.w - dw) / 2;
-    const dy = v.h * (small ? 0.44 : 0.4);
+    // At the top, under the message banner, so it never covers the train.
+    const dy = below + 60;
     card(ctx, dx, dy, dw, 36, 14);
     if (g.guardReady) {
       txt(ctx, "READY ✓  POWER UP", v.w / 2, dy + 18, 14, "#4cd964", "center", 900);

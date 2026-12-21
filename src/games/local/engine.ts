@@ -687,8 +687,19 @@ export class LocalGame implements ArcadeGame {
     return id === "panto" ? this.panto : id === "vcb" ? this.vcb : id === "sand" ? this.sanding > 0 : false;
   }
 
-  /** Sounds the horn; it counts for any level crossing whose whistle board you have passed. */
+  /** The horn is being held (HORN, H or Space): it sounds until let go; the desk lamp shows it. */
+  hornHeld = false;
+
+  /** The horn button or key let go: the horn stops. */
+  hold(action: Action, down: boolean) {
+    if (down || !this.hornHeld || (action !== "kick" && action !== "punch")) return;
+    this.hornHeld = false;
+    this.ev.onSound?.("hornstop");
+  }
+
+  /** Sounds the horn (held until let go); it counts for any level crossing whose whistle board you have passed. */
   private horn() {
+    this.hornHeld = true;
     const h = this.emu ? "emu" : LOCOS[this.rake.loco].horn;
     this.ev.onSound?.(h === "emd" ? "airhorn3" : h === "vb" ? "vbhorn" : h === "emu" ? "emuhorn" : h === "alco" ? "alcohorn" : "airhorn");
     for (const c of this.crossings) if (!c.passed && c.pos > this.pos && c.pos - this.pos < WHISTLE + 60) c.horn = true;

@@ -95,6 +95,13 @@ Node.js 20.9 or newer.
 - **Sound:** all synthesised (Web Audio), per engine class: three-phase whine, tap-changer growl, Alco and EMD
   diesels, horns, brakes, start-up sounds and station chimes.
 
+## Loading
+
+The page opens on a loading screen at once (it is in the HTML, `src/components/boot-loader.tsx`): a small
+running train, sleepers and masts sweeping past. It fades when the 3D scene is ready and the train models are in
+(the scene's `ready()`), after 12 s at most. If models are still loading in play, a small "Loading trains…"
+sign shows at the bottom.
+
 ## Sound
 
 Recordings go in `public/sounds/` under fixed slot names (horns, loco hum and motors, diesel idle and full,
@@ -102,8 +109,9 @@ rolling wheels, rail joint, points, squeals, air, pass-by, platform crowd, platf
 list, with what to record and how to cut loops, is in `public/sounds/README.md`; the code is
 `src/games/shared/samples.ts` and `audio.ts`. Any slot without a file plays the game's synthesised sound.
 `npm run dev` / `npm run build` write `public/sounds/index.json` (`npm run sounds` does it by hand).
-Recorded so far: the loco horn (`horn-alco`, a WDM-3D at Pune, three blasts listed in `cuts.json` and played one
-at a time; it also stands in for the WAP-7 and EMD horns) and two platform announcements (`station-pa`,
+Recorded so far: the loco horn (`horn-alco`, a WDM-3D at Pune, three blasts listed in `cuts.json`; it also stands
+in for the WAP-7 and EMD horns). The driver's horn is held: HORN, H or Space sound it from the start of a blast,
+loop the blast's steady middle while held and fade it out on release (a tap gives half a second; 8 s at most) and two platform announcements (`station-pa`,
 `station-pa-2`), one picked at random at each station. The EMU and Vande Bharat horns are still synthesised.
 
 - **Wheels over joints and points** are timed per axle: the engine reports each rail joint (every 39 m) and each
@@ -126,7 +134,7 @@ at a time; it also stands in for the WAP-7 and EMD horns) and two platform annou
 | ← → / C | Change camera |
 | + - / wheel | Zoom (Free camera) |
 | Enter / Space | Depart after the guard's signal |
-| H | Horn |
+| H (hold) | Horn: sounds for as long as you hold it (tap: a short blast) |
 | U, B, N | Pantograph, VCB, sand |
 | Q E / mouse drag | Look around (Free camera) |
 | P / Esc | Pause |

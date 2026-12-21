@@ -366,7 +366,7 @@ function Menu(props: HomeUiProps) {
             </Link>
           )}
           <span>
-            {duties.toLocaleString()} {duties === 1 ? "duty" : "duties"} done • by {AUTHOR}
+            {duties.toLocaleString()} {duties === 1 ? "duty" : "duties"} done • Made by {AUTHOR}
           </span>
         </div>
       </nav>

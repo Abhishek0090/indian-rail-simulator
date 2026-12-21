@@ -4779,3 +4779,634 @@ button.dp-veh:hover i {
     bottom: calc(var(--safe-bottom) + 12px + 58px + 10px);
   }
 }
+
+/* ---- Loading screens (components/boot-loader.tsx): a train running, sleepers and masts sweeping past ---- */
+.boot-loader {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: radial-gradient(ellipse at 70% 30%, #1a1238 0%, #0b0f1d 55%, #070a14 100%);
+  color: #e9eef5;
+  transition: opacity 0.5s ease;
+  /* A failsafe: it fades out by itself if the game never says it is ready. */
+  animation: boot-out 0.6s ease 25s forwards;
+}
+
+.boot-loader.done {
+  opacity: 0;
+  pointer-events: none;
+}
+
+@keyframes boot-out {
+  to {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+
+.boot-title {
+  margin: 0;
+  font: 900 clamp(16px, 2.2vw, 22px) / 1.1 system-ui, sans-serif;
+  letter-spacing: 0.02em;
+}
+
+.boot-sub {
+  margin: 0;
+  font: 700 14px/1.2 system-ui, sans-serif;
+  color: #7ee0d2;
+  letter-spacing: 0.06em;
+}
+
+.boot-dots::after {
+  content: "";
+  animation: boot-dots 1.2s steps(4) infinite;
+}
+
+@keyframes boot-dots {
+  0% {
+    content: "";
+  }
+  25% {
+    content: ".";
+  }
+  50% {
+    content: "..";
+  }
+  75% {
+    content: "...";
+  }
+}
+
+/* A small icon, not a banner: about 180 px across. */
+.rt {
+  width: min(180px, 46vw);
+  height: auto;
+  overflow: hidden;
+}
+
+.rt-sleepers {
+  animation: rt-sleepers 0.22s linear infinite;
+}
+
+.rt-masts {
+  animation: rt-masts 1.1s linear infinite;
+}
+
+.rt-train {
+  animation: rt-bob 0.36s ease-in-out infinite alternate;
+}
+
+.rt-wheel {
+  animation: rt-spin 0.42s linear infinite;
+}
+
+.rt-lamp {
+  filter: drop-shadow(0 0 4px #fff2b0);
+}
+
+@keyframes rt-sleepers {
+  to {
+    transform: translateX(-14px);
+  }
+}
+
+@keyframes rt-masts {
+  to {
+    transform: translateX(-80px);
+  }
+}
+
+@keyframes rt-bob {
+  to {
+    transform: translateY(0.9px);
+  }
+}
+
+@keyframes rt-spin {
+  to {
+    transform: rotate(-360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rt-sleepers,
+  .rt-masts,
+  .rt-train,
+  .rt-wheel {
+    animation-duration: 3s;
+  }
+}
+
+/* In play: a small sign while the trains' 3D models are still loading. */
+.scene-loading {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--safe-bottom) + 24px);
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 14px 6px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 14px;
+  background: rgba(10, 16, 28, 0.82);
+  color: #e9eef5;
+  font: 800 12px/1 system-ui, sans-serif;
+  letter-spacing: 0.04em;
+  z-index: 4;
+  pointer-events: none;
+}
+
+.rt.mini {
+  width: 72px;
+}
+
+/* ---- Ready-made train cards (depot.tsx PresetCards): livery strip, traction, name, make-up, specs ---- */
+.tc-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 10px;
+}
+
+.tc-grid.compact {
+  grid-template-columns: repeat(auto-fill, minmax(196px, 1fr));
+}
+
+.tc {
+  position: relative;
+  display: grid;
+  gap: 4px;
+  align-content: start;
+  min-width: 0;
+  padding: 16px 14px 13px 16px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.035);
+  color: inherit;
+  text-align: left;
+  overflow: hidden;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+/* Traction accent down the left edge. */
+.tc::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: var(--tc-accent, #2ec4b6);
+  opacity: 0.85;
+}
+
+.tc:hover {
+  border-color: rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.tc.on {
+  border-color: color-mix(in srgb, var(--tc-accent, #2ec4b6) 70%, transparent);
+  background: color-mix(in srgb, var(--tc-accent, #2ec4b6) 10%, rgba(255, 255, 255, 0.03));
+}
+
+.tc-livery {
+  position: absolute;
+  left: 3px;
+  right: 0;
+  top: 0;
+  height: 4px;
+  opacity: 0.9;
+}
+
+.tc-kind {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--tc-accent, #2ec4b6);
+}
+
+.tc-name {
+  font-size: 15.5px;
+  font-weight: 800;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-right: 18px;
+}
+
+.tc-make {
+  font-size: 12.5px;
+  color: rgba(233, 238, 245, 0.72);
+}
+
+.tc-desc {
+  font-size: 12px;
+  line-height: 1.35;
+  color: rgba(233, 238, 245, 0.55);
+}
+
+.tc-specs {
+  display: flex;
+  gap: 14px;
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  font-size: 11px;
+  color: rgba(233, 238, 245, 0.55);
+  white-space: nowrap;
+}
+
+.tc-specs em {
+  font-style: normal;
+  font-size: 13px;
+  font-weight: 800;
+  color: #e9eef5;
+  font-variant-numeric: tabular-nums;
+}
+
+.tc-check {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--tc-accent, #2ec4b6);
+  color: #0b0f16;
+}
+
+/* Menu panels: dark, thin scrollbars, and no sideways scrolling. */
+.ym-panel-body {
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+}
+
+.ym-panel-body::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.ym-panel-body::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.ym-panel-body::-webkit-scrollbar-thumb {
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.2);
+}
+
+/* The wizard footer on a solid band, so Back and Next never sit over a card. */
+.ym-wizard-foot {
+  background: rgba(8, 12, 22, 0.98);
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+/* =====================================================================================================
+   Design pass: a calm, grown-up train-simulator look. Upright type (no italics), flat dark surfaces with
+   1 px borders, smaller corners, one accent used sparingly, plain-text specs instead of pills, and even
+   spacing. These rules come last on purpose, so they win over the older styles above.
+   ===================================================================================================== */
+.ym {
+  --ym-surface: rgba(12, 17, 27, 0.94);
+  --ym-card: #111826;
+  --ym-card-hover: #151d2d;
+  --ym-border: rgba(255, 255, 255, 0.08);
+  --ym-text-2: rgba(233, 238, 245, 0.68);
+  --ym-text-3: rgba(233, 238, 245, 0.5);
+}
+
+/* Type: upright and steady. */
+.ym-logo-title {
+  font-style: normal;
+  font-weight: 800;
+  letter-spacing: -0.015em;
+  text-shadow: none;
+}
+
+.ym-logo-sub {
+  font-size: 11px;
+  letter-spacing: 0.18em;
+  color: var(--ym-text-2);
+}
+
+.ym-panel-head h2 {
+  font-style: normal;
+  font-weight: 800;
+  font-size: 21px;
+  letter-spacing: -0.01em;
+}
+
+.ym-panel-head p {
+  font-size: 13px;
+  color: var(--ym-text-3);
+}
+
+.ym-route h3 {
+  font-style: normal;
+  font-weight: 800;
+  font-size: 17px;
+  letter-spacing: -0.005em;
+}
+
+.ym-sub {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: var(--ym-text-3);
+}
+
+/* Home: menu items as quiet rows, Quick play as one solid button. */
+.ym-quick,
+.ym-item {
+  border-radius: 10px;
+}
+
+.ym-item b {
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+.ym-item:hover {
+  background: rgba(255, 255, 255, 0.05);
+  transform: none;
+}
+
+.ym-quick {
+  background: var(--game);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+
+.ym-quick b {
+  font-size: 19px;
+  letter-spacing: 0.03em;
+}
+
+/* Panels: one surface, more room inside. */
+.ym-panel {
+  border-radius: 14px;
+  border-color: var(--ym-border);
+  background: var(--ym-surface);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+}
+
+.ym-panel-head {
+  padding: 18px 26px;
+  border-bottom-color: var(--ym-border);
+}
+
+.ym-panel-body {
+  padding: 22px 26px 26px;
+}
+
+.ym-back {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  border-color: var(--ym-border);
+  font-size: 20px;
+}
+
+/* Buttons: compact and solid. */
+.ym-btn {
+  padding: 10px 18px;
+  border-radius: 8px;
+  border-color: var(--ym-border);
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.ym-btn.primary:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+/* Route cards: flat, with one thin line of the route's colour across the top (no colour washes). */
+.ym-route.yd-route,
+.yd-route {
+  --route-accent: #2ec4b6;
+  border: 1px solid var(--ym-border);
+  border-top: 3px solid var(--route-accent);
+  border-radius: 10px;
+  background: var(--ym-card);
+  box-shadow: none;
+}
+
+.yd-route.mumbai {
+  --route-accent: #a78bfa;
+}
+
+.yd-route.ghat {
+  --route-accent: #4ade80;
+}
+
+.yd-route.agra {
+  --route-accent: #f59e0b;
+}
+
+.yd-route.konkan {
+  --route-accent: #2dd4bf;
+}
+
+.yd-route.dudhsagar {
+  --route-accent: #60a5fa;
+}
+
+.yd-route.nashik {
+  --route-accent: #facc15;
+}
+
+.yd-route.prayagraj {
+  --route-accent: #f472b6;
+}
+
+.ym-route.on {
+  border-color: var(--route-accent, var(--game));
+  box-shadow: none;
+}
+
+.ym-route em,
+.yd-route em {
+  font-size: 10.5px;
+  letter-spacing: 0.1em;
+  color: var(--route-accent, var(--game));
+}
+
+.ym-route p {
+  color: var(--ym-text-2);
+  line-height: 1.45;
+}
+
+.ym-routes {
+  gap: 14px;
+}
+
+/* Facts as plain text separated by dots, not pills. */
+.ym-facts {
+  gap: 0;
+  margin: 6px 0 2px;
+}
+
+.ym-facts li {
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ym-text-2);
+}
+
+.ym-facts li + li::before {
+  content: "·";
+  margin: 0 7px;
+  color: var(--ym-text-3);
+}
+
+.ym-trains {
+  color: var(--ym-text-3);
+}
+
+/* Settings rows and other list cards: the same flat card. */
+.ym-setting {
+  border-radius: 10px;
+  border-color: var(--ym-border);
+  background: var(--ym-card);
+}
+
+/* Segmented choices: square-ish, quieter. */
+.gx-seg {
+  border-radius: 9px;
+}
+
+.gx-seg button {
+  border-radius: 7px;
+}
+
+/* Cards and lists breathe a little more. */
+.tc-grid {
+  gap: 12px;
+}
+
+/* Every scroll area in the menus: thin and dark. */
+.ym * {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
+}
+
+.ym ::-webkit-scrollbar {
+  width: 8px;
+  height: 6px;
+}
+
+.ym ::-webkit-scrollbar-thumb {
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.ym ::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* The wizard footer sits exactly at the bottom edge of the scroll area: no negative margins (they made the whole
+   step scroll sideways) and no offset below the edge (content showed under it). */
+.ym-wizard {
+  overflow-x: hidden;
+}
+
+.ym-wizard-foot {
+  bottom: 0;
+  margin: 0;
+  padding: 14px 0 4px;
+}
+
+/* The home title: upright all the way (the browser slants <em> by default). */
+.ym-logo-title em {
+  font-style: normal;
+}
+
+/* Loading train (boot-loader.tsx): the rendered WAP-7 and coaches, fading in at the front and out at the tail,
+   riding gently; the sleepers run past underneath. Overrides the older drawn-train rules above. */
+.rt {
+  position: relative;
+  display: block;
+  width: min(300px, 64vw);
+}
+
+.rt-img {
+  display: block;
+  width: 100%;
+  height: auto;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 7%, #000 62%, transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0, #000 7%, #000 62%, transparent 100%);
+  animation: rt-ride 0.4s ease-in-out infinite alternate;
+}
+
+.rt-rails {
+  display: block;
+  height: 5px;
+  margin-top: -6px;
+  background:
+    linear-gradient(#aab2bb, #aab2bb) 0 0 / 100% 1.5px no-repeat,
+    repeating-linear-gradient(90deg, rgba(120, 108, 92, 0.9) 0 4px, transparent 4px 11px) 0 2px / 100% 3px repeat-x;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 10%, #000 90%, transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0, #000 10%, #000 90%, transparent 100%);
+  animation: rt-rails 0.18s linear infinite;
+}
+
+@keyframes rt-ride {
+  to {
+    transform: translateY(0.8px);
+  }
+}
+
+@keyframes rt-rails {
+  to {
+    background-position: 0 0, -11px 2px;
+  }
+}
+
+.rt.mini {
+  width: 120px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rt-img,
+  .rt-rails {
+    animation-duration: 3s;
+  }
+}
+
+/* The loading train is a long, level side view: a little wider, the rails right under the wheels. */
+.rt {
+  width: min(360px, 72vw);
+}
+
+.rt-rails {
+  margin-top: -2px;
+}
+
+.rt.mini {
+  width: 140px;
+}
+
+/* The footer reaches down over the panel's bottom padding (26 px), so nothing shows beneath it. */
+.ym-wizard-foot {
+  bottom: -26px;
+  margin: 0 0 -26px;
+  padding: 14px 0 30px;
+}
+
+.ym-wizard-foot {
+  background: #0a0f19;
+}

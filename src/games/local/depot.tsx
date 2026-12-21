@@ -16,7 +16,7 @@ import {
   VB_PRESET,
 } from "./progress";
 import { ROUTES } from "./routes";
-import { coachLabels, COACHES, type CoachId, isFreight, type LocoId, LOCOS, MAX_COACHES, MAX_WAGONS, PRESETS, type Rake, rakeMass, rakeMaxKmh } from "./trains";
+import { coachLabels, COACHES, type CoachId, isFreight, type LocoId, LOCOS, MAX_COACHES, MAX_WAGONS, PRESETS, type Rake, rakeLen, rakeMass, rakeMaxKmh } from "./trains";
 import { Facts, RakeStrip } from "./yard";
 
 /**
@@ -270,37 +270,74 @@ export function CoachArt({ id, livery, className }: { id: CoachId; livery: strin
 
 const hp = (kw: number) => `${(Math.round((kw * 1.341) / 10) * 10).toLocaleString()} hp`;
 
-/** A whole train in miniature: the engine and a few coaches. */
-function MiniTrain({ rake }: { rake: Rake }) {
-  const shown = rake.loco === "t18" || rake.loco === "emu" ? [] : rake.coaches.filter((c, i, a) => a.indexOf(c) === i).slice(0, 3);
-  return (
-    <span className="dp-mini" aria-hidden="true">
-      <LocoArt id={rake.loco} livery={rake.locoLivery} />
-      {shown.map((c) => (
-        <CoachArt key={c} id={c} livery={rake.livery} />
-      ))}
-    </span>
-  );
+
+/** Traction label and accent colour of a ready-made train. */
+function tractionOf(rake: Rake) {
+  if (rake.loco === "t18") return { label: "Vande Bharat · trainset", accent: "#4ea1ff" };
+  if (isFreight(rake)) return { label: "Freight", accent: "#c9894a" };
+  if (LOCOS[rake.loco].kind === "diesel") return { label: "Diesel · passenger", accent: "#ffb020" };
+  return { label: "Electric · passenger", accent: "#2ec4b6" };
 }
 
-/** The ready-made trains as cards. compact: for the Play step (shorter text). */
+/** The train's colours as a slim strip: the engine (body and band), then its coaches or wagons. */
+function liveryStrip(rake: Rake) {
+  const loco = locoPaint(rake.loco, rake.locoLivery);
+  if (rake.loco === "t18") return `linear-gradient(90deg, ${loco.body} 0 70%, ${loco.band} 70% 76%, ${loco.body} 76% 100%)`;
+  const tail = isFreight(rake) ? "#6b3a26" : coachPaint(rake.livery).body;
+  return `linear-gradient(90deg, ${loco.body} 0 20%, ${loco.band} 20% 24%, #0b0f16 24% 25%, ${tail} 25% 100%)`;
+}
+
+/**
+ * The ready-made trains as cards: the train's colours as a slim strip, its traction, name, make-up, and its top
+ * speed, weight and length. compact: for the Play step (no description).
+ */
 export function PresetCards({ compact = false, onPick }: { compact?: boolean; onPick?: (i: number) => void }) {
   const preset = Math.round(presetPref.useValue());
   return (
-    <div className={compact ? "dp-presets compact" : "dp-presets"} role="radiogroup" aria-label="Ready-made trains">
+    <div className={compact ? "tc-grid compact" : "tc-grid"} role="radiogroup" aria-label="Ready-made trains">
       {PRESETS.map((p, i) => {
         const loco = LOCOS[p.rake.loco];
-        const wagons = p.rake.coaches.every((c) => c === "bcn");
+        const t = tractionOf(p.rake);
+        const vb = p.rake.loco === "t18";
+        // The engine class is on the make-up line: the name drops its bracket.
+        const name = p.name.replace(/\s*\([^)]*\)\s*$/, "");
+        const makeUp = vb ? "16-car trainset" : `${loco.cls} + ${p.rake.coaches.length} ${isFreight(p.rake) ? "wagons" : "coaches"}`;
+        const on = preset === i;
         return (
-          <button key={p.id} type="button" role="radio" aria-checked={preset === i} className={preset === i ? "dp-card on" : "dp-card"} onClick={() => (onPick ? onPick(i) : presetPref.set(i))}>
-            <MiniTrain rake={p.rake} />
-            <b>{p.name}</b>
-            {!compact && <small>{p.desc}</small>}
-            <span className="dp-stats">
-              <span>{p.rake.loco === "t18" ? "16 cars" : `${loco.cls} + ${p.rake.coaches.length} ${wagons ? "wagons" : "coaches"}`}</span>
-              <span>{rakeMaxKmh(p.rake)} km/h</span>
-              {p.rake.loco !== "t18" && <span>{Math.round(rakeMass(p.rake)).toLocaleString()} t</span>}
+          <button
+            key={p.id}
+            type="button"
+            role="radio"
+            aria-checked={on}
+            className={on ? "tc on" : "tc"}
+            style={{ "--tc-accent": t.accent } as React.CSSProperties}
+            onClick={() => (onPick ? onPick(i) : presetPref.set(i))}
+          >
+            <span className="tc-livery" style={{ background: liveryStrip(p.rake) }} aria-hidden="true" />
+            <span className="tc-kind">{t.label}</span>
+            <b className="tc-name">{name}</b>
+            <span className="tc-make">{makeUp}</span>
+            {!compact && <small className="tc-desc">{p.desc}</small>}
+            <span className="tc-specs">
+              <span>
+                <em>{rakeMaxKmh(p.rake)}</em> km/h
+              </span>
+              {!vb && (
+                <span>
+                  <em>{Math.round(rakeMass(p.rake)).toLocaleString()}</em> t
+                </span>
+              )}
+              <span>
+                <em>{Math.round(rakeLen(p.rake))}</em> m
+              </span>
             </span>
+            {on && (
+              <span className="tc-check" aria-hidden="true">
+                <svg viewBox="0 0 16 16" width="12" height="12">
+                  <path d="M3 8.5l3 3 7-7" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </span>
+            )}
           </button>
         );
       })}

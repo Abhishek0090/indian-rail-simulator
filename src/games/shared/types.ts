@@ -35,6 +35,8 @@ export type Sound =
   /** The station's PA recording, quiet in the background (Station Chaiwala). */
   | "pa"
   | "passhorn"
+  /** The driver lets go of the horn: a held horn fades out. */
+  | "hornstop"
   /** Thunder after a lightning strike: a crack, then the long rumble. */
   | "thunder"
   /** WDM-3A (Alco) diesel horn. */
@@ -190,6 +192,8 @@ export interface Scene3D<G extends ArcadeGame = ArcadeGame> {
   render(game: G, clock: number, dt: number): void;
   project: Project;
   dispose(): void;
+  /** False while it is still getting ready (3D models loading): the shell shows a loading screen meanwhile. */
+  ready?(): boolean;
 }
 
 export interface SetupChoice {

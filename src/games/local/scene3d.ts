@@ -1776,7 +1776,7 @@ function buildStation(st: Station, left: boolean, terminus: boolean, PLATFORM_LE
         c.fill();
       }
     });
-    const ballast = new THREE.MeshStandardMaterial({ map: stones, roughness: 0.95 });
+    const ballast = new THREE.MeshStandardMaterial({ map: stones, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 });
     const sleeperMat = mat("#a29d94", 0.9);
     const head = mat("#d9dee4", 0.18, 0.95);
     const web = mat("#6a4a36", 0.75, 0.35);
@@ -1786,10 +1786,11 @@ function buildStation(st: Station, left: boolean, terminus: boolean, PLATFORM_LE
       [PLATFORM_LEN / 2 + 70, 1],
     ] as const) {
       const xo = new THREE.Group();
-      // The bed, flush with the ground so it never covers the main lines where it joins them.
+      // The bed lies a few centimetres under the main lines' (and is pushed back in the depth test), so where
+      // the diagonal crosses them their sleepers and rails always show on top; 4 mm apart, it flickered over them.
       const bed = new THREE.Mesh(new THREE.PlaneGeometry(3.2, diag), ballast);
       bed.rotation.x = -Math.PI / 2;
-      bed.position.y = 0.006;
+      bed.position.y = -0.035;
       bed.receiveShadow = true;
       xo.add(bed);
       const sleepers = new THREE.InstancedMesh(new THREE.BoxGeometry(2.6, 0.12, 0.24), sleeperMat, n);
@@ -2800,9 +2801,10 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
     tex.repeat.set(1, len / SLEEPER_TILE);
     tex.offset.set(0, 0);
     tex.needsUpdate = true;
-    const bed = new THREE.Mesh(new THREE.PlaneGeometry(3.6, len), new THREE.MeshStandardMaterial({ map: tex, bumpMap: tex, bumpScale: 2.5, roughness: 0.95 }));
+    // Under the main lines' bed (and pushed back), so a turnout never covers the line it leaves.
+    const bed = new THREE.Mesh(new THREE.PlaneGeometry(3.6, len), new THREE.MeshStandardMaterial({ map: tex, bumpMap: tex, bumpScale: 2.5, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 }));
     bed.rotation.x = -Math.PI / 2;
-    bed.position.y = 0.012;
+    bed.position.y = -0.035;
     bed.receiveShadow = true;
     t.add(bed);
     const n = Math.floor(len / SLEEPER);
@@ -2897,7 +2899,8 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
     const tl = Math.hypot(140, LOOP_X);
     const tb = new THREE.Mesh(new THREE.PlaneGeometry(3.6, tl), ballastMat);
     tb.rotation.x = -Math.PI / 2;
-    tb.position.set(0, 0.012, -tl / 2);
+    // Under the main line's bed, so it never covers your line where it leaves it.
+    tb.position.set(0, -0.035, -tl / 2);
     turn.add(tb);
     turn.rotation.y = Math.atan2(LOOP_X, 140);
     turn.position.set(-LOOP_X, 0, 140);
@@ -3577,6 +3580,10 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
   };
 
   return {
+    // Ready once the 3D models are in (or the wait for them is over): the loading screen can go.
+    ready() {
+      return !modelsWait();
+    },
     resize(w, h, pixelRatio) {
       devicePixels = pixelRatio;
       view.w = w;
@@ -3666,9 +3673,9 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
       const lampY = g.emu ? BODY_Y0 + BODY_H * (1 - 293 / 464) : EYE[cabOf(g)].lampY;
       const lampZ = g.emu ? 0.05 : EYE[cabOf(g)].lampZ;
       engineGlow.forEach((s, i) => {
-        // Lit whenever HEAD is on, as Indian locos run them; faint by day, bright in the dark.
-        s.visible = !g.emu && g.headlight;
-        s.material.opacity = dark ? 1 : 0.35;
+        // The headlight's glow shows only in the dark (dusk, night, rain, tunnels): in daylight it was a white blob.
+        s.visible = !g.emu && g.headlight && dark;
+        s.material.opacity = 1;
         s.position.set((i ? 1 : -1) * (cabOf(g) === "t18" ? 0.72 : 0.26), lampY, lampZ);
       });
       ballastTex.offset.y = (g.pos / SLEEPER_TILE) % 1;
@@ -3745,6 +3752,7 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
             slip: g.slipping,
             head: g.headlight,
             flash: g.flasher,
+            horn: g.hornHeld,
             sigAspect: sig && sig.dist < 1600 ? sig.aspect : null,
             sigName: sig && sig.dist < 1600 ? sig.s.name : "",
             sigDist: sig ? sig.dist : 0,
@@ -3826,7 +3834,8 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
         const a = -lookYaw;
         const D = (portrait ? 18 : 14) / z;
         look.set(0, 2.4, 6);
-        want.set(-Math.sin(a) * D - 3, 2.4 + lookPitch * 10, -Math.cos(a) * D - 4);
+        // Nearly over the rails: 3 m out it stood on the line of overhead masts, a pole in front of the lens.
+        want.set(-Math.sin(a) * D - 0.8, 2.4 + lookPitch * 10, -Math.cos(a) * D - 4);
         fov = portrait ? 72 : 55;
       } else if (mode === "window") {
         // A window seat a few coaches back, looking out and a little ahead (the HUD draws the window and its bars).
@@ -3844,10 +3853,21 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
         fov = (portrait ? 78 : 60) / z;
       } else if (mode === "track") {
         // A camera on a post by the line: the train runs past it, then it jumps ahead again.
-        if (trackCam === null || trackCam < g.pos - g.trainLen - 30 || trackCam > g.pos + 700) trackCam = g.pos + 260 + g.v * 6;
-        // Dragging turns the camera on its post: sideways along the line, up and down.
-        want.set(-7, 2.2, zOf(trackCam));
-        look.set(0, 2.2 + lookPitch * 12, Math.min(zOf(trackCam) + 30, Math.max(zOf(trackCam) - 40, 20)) - lookYaw * 30);
+        // The post goes on dry land beside the line (never on a bridge, in a tunnel or over a river), near enough
+        // to see the train coming (closer when it is slow or standing); it turns to follow the train.
+        if (trackCam === null || trackCam < g.pos - g.trainLen - 30 || trackCam > g.pos + 700) {
+          let p = g.pos + 70 + g.v * 7;
+          for (let tries = 0; tries < 20; tries++) {
+            const blocked = g.bridgesP.some(([a, b]) => p > a - 40 && p < b + 40) || g.tunnelsP.some(([a, b]) => p > a - 40 && p < b + 40);
+            if (!blocked) break;
+            p += 60;
+          }
+          trackCam = p;
+        }
+        const camZ = zOf(trackCam);
+        want.set(-7.5, 2.4, camZ);
+        // Looks at the train: its front while it comes, the coaches as they pass.
+        look.set(0, 2.2, Math.max(camZ + 12, Math.min(g.trainLen * 0.5, 2)));
         fov = (portrait ? 70 : 50) / z;
       } else if (mode === "free") {
         // Free camera: round the train at any angle and from any height; drag to turn it, pinch or wheel to zoom.

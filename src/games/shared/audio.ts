@@ -520,14 +520,16 @@ export class Sfx {
       this.noise(0.5, 0.08, 6000);
     },
     // An electric bell ringing at a level crossing.
-    airhorn: () => this.hornOf("horn-wap7", (p, v) => this.airHorn([311 * p, 392 * p], 0.95, 2.4, 0.1 * v)),
+    // The driver's horn sounds for as long as it is held (hornstop lets go).
+    airhorn: () => this.startHorn("horn-wap7", () => this.airHorn([311, 392], 0.95, 2.4, 0.1, true)),
+    hornstop: () => this.releaseHorn(),
     // Alco: lower and rougher than the electrics' horn.
-    alcohorn: () => this.hornOf("horn-alco", (p, v) => this.airHorn([262 * p, 330 * p], 1.0, 3.0, 0.1 * v)),
+    alcohorn: () => this.startHorn("horn-alco", () => this.airHorn([262, 330], 1.0, 3.0, 0.1, true)),
     // EMD three-chime: higher, three notes, less distortion.
-    airhorn3: () => this.hornOf("horn-emd", (p, v) => this.airHorn([370 * p, 466 * p, 554 * p], 1.0, 1.6, 0.09 * v)),
+    airhorn3: () => this.startHorn("horn-emd", () => this.airHorn([370, 466, 554], 1.0, 1.6, 0.09, true)),
     vbhorn: () => this.hornOf("horn-vb", () => this.vbHorn()),
     // EMU: one shorter, higher reed.
-    emuhorn: () => this.hornOf("horn-emu", (p, v) => this.airHorn([494 * p], 0.6, 2.0, 0.08 * v)),
+    emuhorn: () => this.startHorn("horn-emu", () => this.airHorn([494], 0.6, 2.0, 0.08, true)),
     // A train on the other line sounding its horn as it comes: further off, pitched up by its approach.
     passhorn: () => {
       const doppler = 343 / (343 - Math.max(-120, Math.min(120, this.passClosing)));
@@ -944,10 +946,15 @@ export class Sfx {
   }
 
   /** Two-tone locomotive air horn: the air hits, the pitch settles, a harsh reedy sound, then it dies away. */
-  private airHorn(freqs = [311, 392], dur = 0.95, drive = 2.4, vol = 0.1) {
-    if (!this.ctx || !this.master || this.muted) return;
+  /**
+   * The air horn, synthesised. With `hold`, it sounds until the returned stop(at) is called (the driver holding
+   * the horn); otherwise for `dur` seconds.
+   */
+  private airHorn(freqs = [311, 392], dur = 0.95, drive = 2.4, vol = 0.1, hold = false): { stop: (at: number) => void } | null {
+    if (!this.ctx || !this.master || this.muted) return null;
     const ctx = this.ctx;
     const t = ctx.currentTime;
+    const oscs: OscillatorNode[] = [];
     const shaper = ctx.createWaveShaper();
     const curve = new Float32Array(256);
     for (let i = 0; i < 256; i++) {
@@ -962,8 +969,10 @@ export class Sfx {
     const env = ctx.createGain();
     env.gain.setValueAtTime(0.0001, t);
     env.gain.exponentialRampToValueAtTime(vol, t + 0.06);
-    env.gain.setValueAtTime(vol, t + dur - 0.18);
-    env.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    if (!hold) {
+      env.gain.setValueAtTime(vol, t + dur - 0.18);
+      env.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    }
     shaper.connect(bp).connect(env).connect(this.master);
     for (const f of freqs) {
       for (const [type, detune] of [
@@ -979,9 +988,85 @@ export class Sfx {
         g.gain.value = 0.35 / Math.sqrt(freqs.length / 2);
         o.connect(g).connect(shaper);
         o.start(t);
-        o.stop(t + dur + 0.05);
+        if (!hold) o.stop(t + dur + 0.05);
+        oscs.push(o);
       }
     }
+    return {
+      stop: (at: number) => {
+        env.gain.cancelScheduledValues(at);
+        env.gain.setValueAtTime(vol, at);
+        env.gain.exponentialRampToValueAtTime(0.0001, at + 0.2);
+        for (const o of oscs) o.stop(at + 0.25);
+      },
+    };
+  }
+
+  /** The horn being held now: its stop, and when it started (a tap still sounds a short blast). */
+  private hornVoice: { stop: (at: number) => void; started: number } | null = null;
+  private hornSafety: ReturnType<typeof setTimeout> | null = null;
+
+  /**
+   * One take of a recorded horn, held: it plays from the start of the blast, then loops the blast's steady middle
+   * for as long as the horn is held; stop(at) fades it out. Null when there is no recording for the slot.
+   */
+  private recordedHorn(id: SlotId): { stop: (at: number) => void } | null {
+    if (!this.ctx || !this.bank) return null;
+    const buf = this.bank.get(id);
+    if (!buf) return null;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const [from, to] = this.bank.cut(id) ?? [0, buf.duration];
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    // The steady part of the blast: after its attack, before it starts to die away.
+    const loopStart = from + 0.45;
+    const loopEnd = to - 0.5;
+    if (loopEnd - loopStart > 0.3) {
+      src.loop = true;
+      src.loopStart = loopStart;
+      src.loopEnd = loopEnd;
+    }
+    const g = ctx.createGain();
+    g.gain.value = 0.7;
+    src.connect(g).connect(this.master!);
+    src.start(t, from);
+    return {
+      stop: (at: number) => {
+        g.gain.cancelScheduledValues(at);
+        g.gain.setValueAtTime(0.7, at);
+        g.gain.linearRampToValueAtTime(0, at + 0.25);
+        src.stop(at + 0.3);
+      },
+    };
+  }
+
+  /**
+   * The driver presses the horn: it sounds until hornstop (the horn let go). The recording if there is one (the
+   * loco horns fall back on the recorded diesel horn), else the synthesised horn. At least half a second; a horn
+   * held (or stuck) for 8 s lets go by itself.
+   */
+  private startHorn(id: SlotId, synth: () => { stop: (at: number) => void } | null) {
+    if (!this.ctx || this.muted) return;
+    this.releaseHorn(true);
+    const voice = this.recordedHorn(id) ?? (id === "horn-wap7" || id === "horn-emd" ? this.recordedHorn("horn-alco") : null) ?? synth();
+    if (!voice) return;
+    this.hornVoice = { stop: voice.stop, started: this.ctx.currentTime };
+    if (this.hornSafety) clearTimeout(this.hornSafety);
+    this.hornSafety = setTimeout(() => this.releaseHorn(), 8000);
+  }
+
+  /** The horn let go: it fades out (not before half a second, so a tap is still a short blast). */
+  private releaseHorn(now = false) {
+    const v = this.hornVoice;
+    if (!v || !this.ctx) return;
+    this.hornVoice = null;
+    if (this.hornSafety) {
+      clearTimeout(this.hornSafety);
+      this.hornSafety = null;
+    }
+    const t = this.ctx.currentTime;
+    v.stop(now ? t : Math.max(t, v.started + 0.5));
   }
 
   /** Vande Bharat: an electronic two-note horn, cleaner than an air horn. */

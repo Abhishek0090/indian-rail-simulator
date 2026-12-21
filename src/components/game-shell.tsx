@@ -26,6 +26,7 @@ import {
 } from "@/platform/host";
 
 import { ArcadeMenu } from "./arcade-menu";
+import { hideBootLoader, RunningTrain } from "./boot-loader";
 import { Lever } from "./lever";
 import { useInstallPrompt } from "./pwa";
 
@@ -168,6 +169,9 @@ export function GameShell({ def }: { def: GameDef }) {
   /** Touch points for pinch zoom, and the last pinch distance. */
   const touchesRef = useRef(new Map<number, { x: number; y: number }>());
   const dashOpen = useDashOpen();
+  /** The 3D scene is still getting ready in play (models loading): a small loading sign shows. */
+  const [sceneBusy, setSceneBusy] = useState(false);
+  const busyRef = useRef(false);
   const pinchRef = useRef<number | null>(null);
   const stickRef = useRef<HTMLDivElement>(null);
   const heldRef = useRef(new Set<string>());
@@ -446,6 +450,10 @@ export function GameShell({ def }: { def: GameDef }) {
     let sceneSettled = !def.scene3d;
     let saveSettled = false;
     let drawn = false;
+    let booted = false;
+    let busyCheck = 0;
+    // Never keep the loading screen up for long, whatever happens.
+    const bootTimeout = setTimeout(hideBootLoader, 12000);
     void saveLoaded.then(() => {
       saveSettled = true;
     });
@@ -542,6 +550,20 @@ export function GameShell({ def }: { def: GameDef }) {
           firstFrameReady();
         }
         if (sceneSettled && saveSettled) gameReady();
+        // The loading screen goes once the 3D scene is in and has its models (or has given up waiting for them).
+        if (!booted && sceneSettled && (!scene3d || scene3d.ready?.() !== false)) {
+          booted = true;
+          hideBootLoader();
+        }
+      }
+      // In play, a small loading sign while the scene is still getting its models ready.
+      if (now - busyCheck > 300) {
+        busyCheck = now;
+        const busy = s === "playing" && !!scene3d && scene3d.ready?.() === false;
+        if (busy !== busyRef.current) {
+          busyRef.current = busy;
+          setSceneBusy(busy);
+        }
       }
       if (s === "playing" && gameRef.current) {
         const g = gameRef.current;
@@ -584,6 +606,7 @@ export function GameShell({ def }: { def: GameDef }) {
     );
     return () => {
       disposed = true;
+      clearTimeout(bootTimeout);
       scene3d?.dispose();
       cancelAnimationFrame(raf);
       observer.disconnect();
@@ -649,7 +672,11 @@ export function GameShell({ def }: { def: GameDef }) {
         const button = def.buttons?.find((b) => b.keys.includes(e.code));
         if (button) {
           e.preventDefault();
-          if (!e.repeat) act(button.action);
+          if (!e.repeat) {
+            act(button.action);
+            // Held too, so letting go of the key reaches the game (the horn sounds while H is held).
+            holdAction(button.action, true);
+          }
           return;
         }
         const action = KEY_ACTIONS[e.code];
@@ -913,6 +940,12 @@ export function GameShell({ def }: { def: GameDef }) {
             </div>
           </div>
           {hud.chase && def.hud !== "minimal" && <div className="chase-banner">{def.chaseText}</div>}
+          {sceneBusy && (
+            <div className="scene-loading" role="status">
+              <RunningTrain className="mini" />
+              <span>Loading trains…</span>
+            </div>
+          )}
           {def.lever && (
             <Lever
               def={def.lever}

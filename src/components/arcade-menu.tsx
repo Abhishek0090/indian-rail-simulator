@@ -101,7 +101,7 @@ function Menu({ def, ui }: { def: GameDef<ArcadeGame>; ui: HomeUiProps }) {
               ‹ All games
             </Link>
           )}
-          <span>by {AUTHOR}</span>
+          <span>Made by {AUTHOR}</span>
         </div>
       </nav>
 

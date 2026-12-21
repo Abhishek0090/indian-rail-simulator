@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 
+import { BootLoader } from "@/components/boot-loader";
 import { PhoneLandscape, ServiceWorker } from "@/components/pwa";
 import { ARCADE_NAME, AUTHOR } from "@/games/shared/constants";
 import { GAME_DESCRIPTION, SITE_URL } from "@/lib/site";
@@ -44,6 +45,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
   return (
     <html lang="en">
       <body>
+        <BootLoader />
         {children}
         <ServiceWorker />
         <PhoneLandscape />

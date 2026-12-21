@@ -51,7 +51,8 @@ optional: if a file is missing, the game uses its own synthesised sound for it.
 | `station-pa-2`, `station-pa-3` ... | one-shot | More platform announcements: each station plays one of them at random. **Present:** `station-pa-2`, a 19.5 s announcement |
 
 **Several takes in one file:** list them in `cuts.json` as `{ "slot": [[from, to], ...] }` (seconds), and each
-play uses one take at random, faded out at its end. The horn recording has three blasts listed there.
+play uses one take at random, faded out at its end. The driver's horn holds a take: it loops the take's middle
+(0.45 s after its start to 0.5 s before its end) while HORN is held. The horn recording has three blasts listed there.
 
 `joint` and `points` are single wheel hits on purpose: the game plays one for every axle of the train, one
 after another at the train's speed, so a 24-coach rake sounds like a 24-coach rake.
