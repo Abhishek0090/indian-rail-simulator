@@ -2925,21 +2925,27 @@ export function buildRake(r: Rake, dest: string, pantoUp = true) {
             : r.loco === "wap4" || r.loco === "wag7"
               ? buildBoxCab(r.locoLivery, pantoUp, r.loco)
               : buildWap7(r.locoLivery, pantoUp, r.loco as Electric);
-  g.add(loco);
+  // The engine and the coaches merge apart, so the coaches can stand back from it while it couples up.
+  const front = new THREE.Group();
+  front.add(loco);
+  const rest = new THREE.Group();
+  rest.userData.isRake = true;
   let z = LOCOS[r.loco === "emu" ? "wap7" : r.loco].len;
   const labels = coachLabels(r.coaches);
   r.coaches.forEach((id, i) => {
     // The joint ahead of this vehicle: coupled to the one in front, and between two passenger coaches the
     // rubber gangway bellows that join them.
     const prev = i === 0 ? "loco" : r.coaches[i - 1];
-    coupling(g, z, prev !== "loco" && prev !== "bcn" && id !== "bcn");
+    coupling(rest, z, prev !== "loco" && prev !== "bcn" && id !== "bcn");
     const c = id === "bcn" ? buildWagon() : id === "eog" ? buildPowerCar(r.livery, labels[i], coachLen(id, r.family)) : (modelCoach(id, r.livery, labels[i], dest) ?? buildCoach(id, r.livery, labels[i], dest));
     c.position.z = z;
-    g.add(c);
+    rest.add(c);
     z += coachLen(id, r.family);
   });
-  if (r.coaches.length) tailLamp(g, z - 0.05);
-  return mergeStatic(g);
+  if (r.coaches.length) tailLamp(rest, z - 0.05);
+  g.add(mergeStatic(front), mergeStatic(rest));
+  g.userData.rake = rest;
+  return g;
 }
 
 /** A freight train: a diesel (or electric) and a string of box wagons. */

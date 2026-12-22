@@ -1,12 +1,15 @@
+import { buzz } from "@/lib/stored";
 import { FREE_LIFELINES } from "../shared/constants";
 import { hash, pick, rand } from "../shared/random";
 import { PA_TUNE_S } from "../shared/samples";
 import type { Action, ArcadeEvents, ArcadeGame, Speech, TrackHit } from "../shared/types";
 
-import { announcerPref, coinsPref, dutyKey, resumeNext, resumePref, savedDuty, type SavedDuty, dutiesPref, kavachPref, pickService, realisticPref, selectedRake, selectedRoute, servicePref, startForTime, startViewPref, voicePref, weatherPref, xpPref } from "./progress";
-import { type End, LineMap, rangeAt, routeById, type RouteDef, type Service, type Station } from "./routes";
+import { announcerPref, coinsPref, couplingPref, dutyKey, engineChangePref, failuresPref, mapPref, freeRoamPref, lessonsOn, lessonsPref, timeFlowPref, resumeNext, resumePref, savedDuty, type SavedDuty, dutiesPref, kavachPref, pickService, realisticPref, selectedRake, selectedRoute, servicePref, startForTime, startViewPref, voicePref, weatherPref, xpPref } from "./progress";
+import { type AchievementId, ACHIEVEMENTS, bump, hornCrossings, noteDuty, onTimeArrivals, perfectStops, unlock } from "./achievements";
+import { checkMissions } from "./missions";
+import { type End, LineMap, rangeAt, routeById, type RouteDef, ROUTES, type Service, type Station } from "./routes";
 import { brakeCurve, type KavachInfo, mainSpan, otherAt, type OtherTrain, scheduleRun, type SignalKind, stepTrain, type TrafficTrain, type Weather } from "./traffic";
-import { coachById, coachLabels, coachLen, isFreight, LOCOS, type Rake, rakeLen, rakeMass, rakeMaxKmh } from "./trains";
+import { coachById, coachLabels, coachLen, fixedSet, isFreight, type LocoId, LOCOS, type Rake, rakeLen, rakeMass, rakeMaxKmh } from "./trains";
 
 /** Seconds from a station announcement's tune to its voice: the tune, then a breath. */
 const PA_SPEAK_AFTER = PA_TUNE_S + 0.35;
@@ -45,6 +48,9 @@ export interface Vehicle {
 export type Notch = -5 | -4 | -3 | -2 | -1 | 0 | 1 | 2 | 3 | 4;
 export type Aspect = "G" | "YY" | "Y" | "R";
 export type Phase = "select" | "dwell" | "run" | "done";
+/** The dynamic brake's share of its effort at speed v (m/s): fading below 10 km/h. */
+const dbLoad = (v: number) => Math.min(1, v / 2.8);
+
 /** Reverse moves: top speed (km/h) and how far back (m) behind the furthest point reached. */
 const REVERSE_KMH = 15;
 const REVERSE_LIMIT = 400;
@@ -169,6 +175,22 @@ export class LocalGame implements ArcadeGame {
   notch: Notch = -4;
   passengers = 0;
   carried = 0;
+  /** Coupling at the start: 0 coupled, 1 the engine backing onto its coaches, 2 brake test (apply), 3 brake test (release). */
+  couple = 0;
+  /** Where the engine's nose stands once coupled: the train's place at the platform. */
+  private coupleHome = 0;
+  /** The halt (index into halts) where the engine is changed on this duty, or -1. */
+  changeAt = -1;
+  /** Seconds left of the old engine being uncoupled (stage 4). */
+  private changeT = 0;
+  /** Ticket money taken this shift, rupees: each passenger pays by the kilometre, at their coach's fare. */
+  revenue = 0;
+  /** The shift's fares when this duty began. */
+  private revenueStart = 0;
+  /** Ride comfort, 0-100: the emergency brake on the move takes it down, smooth running brings it back. */
+  comfort = 100;
+  /** Complaints already made this duty (at 70 and at 40). */
+  private complained = 0;
   points = 0;
   halts: Halt[] = [];
   /** Index into halts of the next stop. */
@@ -203,6 +225,19 @@ export class LocalGame implements ArcadeGame {
    * than 400 m (REVERSE_LIMIT) behind the furthest point it reached.
    */
   reverse = false;
+  /**
+   * The loco brake (SA9, the independent brake): 0 off, 0.5 half, 1 full, as set; locoBc is how far it has applied
+   * (its cylinders fill over a second or so). It brakes the engine's own wheels only: strong on a light train, little
+   * on a long heavy one; at a stand it holds the train. Not on the multiple units (EMU, Vande Bharat).
+   */
+  locoBrake = 0;
+  private locoBc = 0;
+  /**
+   * The dynamic brake: 0 off, 1-3. The traction motors work as generators and slow the train (rheostatic on the
+   * diesels and the older electrics, regenerative, back to the wire, on the three-phase ones and the multiple
+   * units). Strong at speed, fading below about 10 km/h; cut out when power is applied.
+   */
+  dynBrake = 0;
   /** The furthest point reached (for the reverse limit) and how long the train has stood still. */
   private furthest = 0;
   private stillT = 0;
@@ -231,6 +266,40 @@ export class LocalGame implements ArcadeGame {
   view: View = "cab";
   /** Realistic mode (Settings): the crew raises the pantograph, closes the VCB and waits for air; wheels can slip. */
   readonly realistic: boolean;
+  /**
+   * Free roam (Settings): drive as you like. Every signal shows clear, a halt counts if you stop there and is passed
+   * by without a word against you if you don't, and no points or rating are ever lost (Kavach and the overspeed
+   * brake still look after the train).
+   */
+  freeRoam = false;
+  /**
+   * A breakdown on the way (Settings: Breakdowns), at most one a duty, planned as the train first moves off and
+   * struck somewhere along the line: the overhead power lost (the VCB trips; electrics and multiple units), the diesel
+   * shut down by its protection, a hot axle (60 km/h for the rest of the run), a signal failed at red (wait for the
+   * calling-on), or a coach's brakes binding (until the train stops and the guard releases them).
+   */
+  failure: { kind: "ohe" | "engine" | "hotaxle" | "signal" | "brakes"; at: number; fired: boolean } | null = null;
+  failPlanned = false;
+  /**
+   * How fast the sky's time runs against the timetable's (Settings, Time of day passes): 1 real time, 20 fast. The
+   * timetable, due times and lateness keep real seconds; the sky, the sun, the lamps and the light follow skyClock.
+   */
+  private skyRate = 1;
+  /**
+   * Driving lessons (Settings; on for a new player): a guided drive, one step at a time, each instruction shown until
+   * it is done. -1: no lessons this duty.
+   */
+  lesson = -1;
+  private lessonHalt = -1;
+  /** A change of weather on the way (weather Auto only): when (seconds into the duty) and to what. */
+  private weatherShift: { at: number; to: Weather } | null = null;
+  /** Seconds left without line voltage after an overhead power trip. */
+  private lineDead = 0;
+  private hotAxle = false;
+  private binding = false;
+  /** The points and rating a free roam keeps (any loss is put back). */
+  private roamFloor = { points: 0, rating: 0 };
+  private roamTold = false;
   /** Pantograph up (the diesel: engine running). */
   panto = true;
   /** Main circuit breaker (VCB) closed. */
@@ -280,9 +349,30 @@ export class LocalGame implements ArcadeGame {
     const fast = this.choose(setup.service ? Number(setup.service) : servicePref.get());
     this.configKey = this.pickKey();
     this.realistic = !ghost && realisticPref.get() === 1;
+    this.freeRoam = !ghost && freeRoamPref.get() === 1;
+    this.badgesNow = [];
+    this.skyRate = !ghost && timeFlowPref.get() === 1 ? 20 : 1;
+    this.lesson = !ghost && lessonsOn(dutiesPref.get()) ? 0 : -1;
+    this.lessonHalt = -1;
+    this.failure = null;
+    this.failPlanned = false;
+    this.lineDead = 0;
+    this.hotAxle = false;
+    this.binding = false;
+    this.roamTold = false;
     // The camera picked in Settings for the start of a run.
     if (!ghost && startViewPref.get() === 1) this.view = "chase";
     this.begin(fast, true);
+    // Coupling up: the engine stands ahead of its coaches and backs on (loco-hauled trains, not during the lessons).
+    this.couple = 0;
+    if (!ghost && this.lesson < 0 && couplingPref.get() === 1 && !fixedSet(this.rake)) {
+      const gap = Math.round(rand(110, 170));
+      this.coupleHome = this.pos;
+      this.pos += gap;
+      this.furthest = this.pos;
+      this.couple = 1;
+      this.say("COUPLE UP", `Your engine is ${gap} m ahead of its coaches. Reverser back (X), power gently, buffer up under 5 km/h. SIDE view (C) shows the gap`, "info");
+    }
     // The menu's Resume: pick up the saved duty where it was left.
     if (!ghost && resumeNext.on) {
       resumeNext.on = false;
@@ -304,11 +394,18 @@ export class LocalGame implements ArcadeGame {
       up: this.up,
       fast: this.fast,
       t: this.t,
-      pos: this.pos,
+      // Saved while coupling up: resumed coupled, at the platform.
+      pos: this.couple === 1 ? this.coupleHome : this.pos,
       next: this.next,
       points: this.points,
       carried: this.carried,
       passengers: this.passengers,
+      revenue: this.revenue,
+      revenueStart: this.revenueStart,
+      loco: this.rake.loco,
+      locoLivery: this.rake.locoLivery,
+      changeAt: this.changeAt,
+      comfort: this.comfort,
       dutyPoints: this.dutyPoints,
       rating: this.rating,
       stats: { ...this.stats },
@@ -330,16 +427,29 @@ export class LocalGame implements ArcadeGame {
       this.duty = s.duty;
       this.begin(s.fast, s.up);
     }
+    // After an engine change: the engine that took over.
+    if (s.loco && s.loco in LOCOS && s.loco !== this.rake.loco && !fixedSet(this.rake)) {
+      this.rake = { ...this.rake, loco: s.loco as LocoId, locoLivery: s.locoLivery ?? LOCOS[s.loco as LocoId].liveries[0].id };
+      this.setTrain();
+    }
+    this.changeAt = s.changeAt ?? -1;
     this.t = s.t;
     this.pos = s.pos;
     this.furthest = s.pos;
     this.v = 0;
     this.reverse = false;
+    this.locoBrake = 0;
+    this.locoBc = 0;
+    this.dynBrake = 0;
     this.notch = -4;
     this.next = s.next;
     this.points = s.points;
     this.carried = s.carried;
     this.passengers = s.passengers;
+    this.revenue = s.revenue ?? 0;
+    this.revenueStart = s.revenueStart ?? this.revenue;
+    this.comfort = s.comfort ?? 100;
+    this.complained = this.comfort < 40 ? 2 : this.comfort < 70 ? 1 : 0;
     this.dutyPoints = s.dutyPoints;
     this.rating = s.rating;
     this.stats = { ...s.stats };
@@ -350,6 +460,7 @@ export class LocalGame implements ArcadeGame {
     this.paHalt = s.paHalt ?? -1;
     this.pending = null;
     this.phaseT = 0;
+    this.couple = 0;
     if (s.dwell) {
       // Saved at a platform: the stop carries on, doors open, with the time it had left.
       this.phase = "dwell";
@@ -444,7 +555,13 @@ export class LocalGame implements ArcadeGame {
   }
 
   get mass() {
-    return rakeMass(this.rake);
+    // Backing on: the engine alone.
+    return this.couple === 1 ? LOCOS[this.rake.loco].mass : rakeMass(this.rake);
+  }
+
+  /** Metres between the engine and its coaches while it backs on (0 once coupled). */
+  get coupleGap() {
+    return this.couple === 1 ? Math.max(0, this.pos - this.coupleHome) : 0;
   }
 
   get maxKmh() {
@@ -462,7 +579,8 @@ export class LocalGame implements ArcadeGame {
 
   /** Brake pipe and brake cylinder pressures for the cab gauges, kg/cm²: 5 and 0 when released. */
   get brakeGauges() {
-    const bc = Math.min(1.7, this.brakeFrac) * 2.2;
+    // The loco brake fills the engine's cylinders to 3.5 at full.
+    const bc = Math.max(Math.min(1.7, this.brakeFrac) * 2.2, this.locoBc * 3.5);
     const charged = Math.min(5, Math.max(0, this.mr - 1));
     return { bp: Math.max(0, charged - Math.min(1, this.brakeFrac) * 1.6 - Math.max(0, this.brakeFrac - 1) * 4.8), bc, mr: this.mr };
   }
@@ -538,6 +656,8 @@ export class LocalGame implements ArcadeGame {
     for (const s of this.signals) if (s.loop && p >= s.pos && p <= s.pos + 120 + this.trainLen) lim = Math.min(lim, 30);
     // Dense fog: the fog rule, 75 km/h.
     if (this.weather === "fog") lim = Math.min(lim, 75);
+    // A hot axle: 60 km/h for the rest of the run.
+    if (this.hotAxle) lim = Math.min(lim, 60);
     return lim;
   }
 
@@ -553,6 +673,8 @@ export class LocalGame implements ArcadeGame {
   aspect(i: number): Aspect {
     const s = this.signals[i];
     if (!s) return "G";
+    // Free roam: every signal clear.
+    if (this.freeRoam) return "G";
     const red = (j: number) => (this.signals[j]?.hold ?? 0) > 0 || this.occ.has(j);
     if (red(i)) return "R";
     const a: Aspect = red(i + 1) ? "Y" : red(i + 2) ? "YY" : "G";
@@ -607,9 +729,10 @@ export class LocalGame implements ArcadeGame {
       kind: this.emu ? ("emu" as const) : this.diesel ? ("diesel" as const) : ("electric" as const),
       variant: this.emu ? ("emu" as const) : LOCOS[this.rake.loco].sound,
       kmh: this.kmh,
-      brake: this.brakeFrac,
+      brake: Math.max(this.brakeFrac, this.locoBc),
       speed: Math.min(1, this.kmh / 140),
-      load: this.tractionReady ? Math.max(0, this.notch) / 4 : 0,
+      // Dynamic braking loads the motors (and the diesel runs up to feed the blowers).
+      load: this.tractionReady ? Math.max(Math.max(0, this.notch) / 4, this.dynBrake && this.v > 0.5 ? (this.dynBrake / 3) * 0.6 * dbLoad(this.v) : 0) : 0,
       powered: this.tractionReady,
       compressor: this.tractionReady && this.mr < 9.4,
       inside: this.view === "cab",
@@ -631,10 +754,16 @@ export class LocalGame implements ArcadeGame {
    * began (t), so due times and lateness keep their meaning; the sky, the lamps and the light follow the clock.
    */
   setHour(hour: number, label: string) {
-    let start = hour * 3600 - this.t;
+    // The sky shows this hour now (its clock may run fast: see skyRate).
+    let start = hour * 3600 - this.t * this.skyRate;
     while (start < 0) start += 86400;
     this.start = start;
     this.say(label.toUpperCase(), `The clock moves to ${fmtClock(this.clock).slice(0, 5)}`, "info");
+  }
+
+  /** The sky's clock (seconds of the day): the timetable clock, or faster with Time of day passes: Fast. */
+  get skyClock() {
+    return this.start + this.t * this.skyRate;
   }
 
   /** Projected seconds late (+) or early (-) at the next halt. */
@@ -735,10 +864,108 @@ export class LocalGame implements ArcadeGame {
       this.say("ENGINE CRANKING", "The diesel fires up in a few seconds", "info");
       return;
     }
+    if (this.lineDead > 0) {
+      this.say("NO LINE VOLTAGE", "Wait for the overhead power to come back", "bad");
+      return;
+    }
     this.panto = true;
     this.startT = 0;
     this.ev.onSound?.("panto");
     this.say("STARTING UP", "Pantograph up, then the VCB closes", "info");
+  }
+
+  /** Plans the duty's breakdown as the train first moves off, strikes it on the way, and clears what clears itself. */
+  private stepFailure(dt: number) {
+    if (this.ghost) return;
+    if (!this.failPlanned && this.phase === "run") {
+      this.failPlanned = true;
+      if (failuresPref.get() === 1 && !this.freeRoam && Math.random() < 0.6) {
+        const kinds: NonNullable<LocalGame["failure"]>["kind"][] = ["signal", "brakes"];
+        kinds.push(this.diesel ? "engine" : "ohe");
+        if (!this.emu) kinds.push("hotaxle");
+        const kind = kinds[Math.floor(Math.random() * kinds.length)];
+        const room = Math.max(0, this.lineEnd - this.pos);
+        this.failure = { kind, at: this.pos + room * (0.25 + Math.random() * 0.4), fired: false };
+      }
+    }
+    const f = this.failure;
+    if (f && !f.fired && this.pos >= f.at && this.phase === "run") {
+      f.fired = true;
+      if (f.kind === "ohe") {
+        this.vcb = false;
+        this.lineDead = 10 + Math.random() * 8;
+        this.ev.onSound?.("vcb");
+        this.say("VCB TRIPPED", "Overhead line power lost: coast. Close it again (ENGINE START) once the line is back", "bad");
+      } else if (f.kind === "engine") {
+        this.panto = false;
+        this.cranking = 0;
+        this.ev.onSound?.("clank");
+        this.say("ENGINE SHUT DOWN", "Low lube oil pressure tripped the diesel. Restart it: ENGINE START", "bad");
+      } else if (f.kind === "hotaxle") {
+        this.hotAxle = true;
+        // Its own message, not the plain speed-restriction notice.
+        this.lastLimit = Math.min(this.lastLimit, this.limit);
+        this.ev.onSound?.("bell");
+        this.say("HOT AXLE", "The hot box detector flagged a coach: 60 km/h for the rest of the run", "bad");
+      } else if (f.kind === "signal") {
+        const s = this.signals.find((x) => !x.passed && x.pos - this.pos > 900);
+        if (s) {
+          s.hold = 1e6;
+          s.callOn = true;
+          this.say("SIGNAL FAILURE AHEAD", "The next signal is stuck at red: stop at it, wait for the calling-on, then 15 km/h", "bad");
+        }
+      } else {
+        this.binding = true;
+        this.say("BRAKES BINDING", "A coach's brakes are dragging: stop, and the guard will release them", "bad");
+      }
+    }
+    if (this.lineDead > 0) {
+      this.lineDead -= dt;
+      if (this.lineDead <= 0) this.say("LINE VOLTAGE BACK", "Close the VCB: ENGINE START", "good");
+    }
+    if (this.binding && this.stillT > 6) {
+      this.binding = false;
+      this.say("BRAKES RELEASED", "The guard released the binding brakes. Carry on", "good");
+    }
+  }
+
+  /** The steps of the driving lessons: what to do, and when it counts as done. */
+  private static LESSONS: { title: string; text: string; done: (g: LocalGame) => boolean }[] = [
+    { title: "LESSON 1: THE GUARD", text: "Passengers are boarding. Wait for the guard's bell and green flag before you move", done: (g) => g.guardReady || g.phase === "run" },
+    { title: "LESSON 2: RELEASE THE BRAKES", text: "Move the controller up to N (↑, W, or drag the lever). The brake cylinders empty", done: (g) => g.notch >= 0 },
+    { title: "LESSON 3: POWER", text: "Notch up to P2-P4 (↑ again). Heavy trains are slow to start: be patient", done: (g) => g.kmh > 12 },
+    { title: "LESSON 4: LIMITS AND SIGNALS", text: "The red circle is the speed limit; the signal panel shows the next aspect. Green: line speed. Yellow: be ready to stop", done: (g) => g.kmh > 35 || g.lessonT > 14 },
+    { title: "LESSON 5: THE HORN", text: "Sound the horn (H, or HORN) at every W/L board before a level crossing. Kavach brakes you if you overspeed", done: (g) => g.lessonT > 12 },
+    { title: "LESSON 6: STOPPING", text: "Brake early for the halt: B1-B4 (↓). Aim the front at the STOP board, then hold B4 until the guard rings", done: (g) => g.lessonDone },
+  ];
+  /** Seconds on the current lesson step, and whether the halt in the last step was reached. */
+  lessonT = 0;
+  lessonDone = false;
+
+  private stepLesson() {
+    if (this.lesson < 0 || this.ghost) return;
+    const steps = LocalGame.LESSONS;
+    // The last step ends at the next halt the train stops at.
+    if (this.lesson === steps.length - 1) {
+      if (this.lessonHalt < 0) this.lessonHalt = this.next;
+      this.lessonDone = this.next > this.lessonHalt;
+    }
+    const step = steps[this.lesson];
+    if (step.done(this)) {
+      this.lesson++;
+      this.lessonT = 0;
+      if (this.lesson >= steps.length) {
+        this.lesson = -1;
+        lessonsPref.set(0);
+        this.say("LESSONS COMPLETE", "Well driven! Turn the lessons on again in Settings any time", "good");
+        this.ev.onSound?.("level");
+        return;
+      }
+      this.say(steps[this.lesson].title, steps[this.lesson].text, "info");
+      return;
+    }
+    // Shown until done: said again whenever nothing else is on screen.
+    if (!this.banner) this.say(step.title, step.text, "info");
   }
 
   /** Seconds into the electric start-up (pantograph rising), or -1. */
@@ -820,7 +1047,64 @@ export class LocalGame implements ArcadeGame {
       this.reverse = !this.reverse;
       this.ev.onSound?.("clank");
       this.say(this.reverse ? "REVERSER: REVERSE" : "REVERSER: FORWARD", this.reverse ? "Back up at 15 km/h at most. Watch behind (last coach view)" : "Ready to run forward", "info");
+    } else if (id === "photo") {
+      this.photo = !this.photo;
+      // The free camera, to frame the shot (drag to look, pinch or wheel to zoom).
+      if (this.photo) this.view = "free";
+    } else if (id === "map") {
+      mapPref.set(mapPref.get() === 1 ? 0 : 1);
+      this.ev.onSound?.("clank");
+    } else if (id === "lbrake") {
+      if (this.emu || this.trainset) {
+        this.say("NO LOCO BRAKE", "A multiple unit has the train brake only (the controller)", "info");
+        return;
+      }
+      this.locoBrake = this.locoBrake === 0 ? 0.5 : this.locoBrake === 0.5 ? 1 : 0;
+      this.ev.onSound?.(this.locoBrake > 0 ? "brake" : "brakerelease");
+      this.say(this.locoBrake === 0 ? "LOCO BRAKE RELEASED" : `LOCO BRAKE ${this.locoBrake < 1 ? "HALF" : "FULL"}`, this.locoBrake ? "The engine's own brakes: they hold the train at a stand" : "The engine rolls free", "info");
+    } else if (id === "dynbrake") {
+      if (!this.tractionReady) {
+        this.say("ENGINE OFF", "The dynamic brake needs the engine running", "bad");
+        return;
+      }
+      if (this.notch > 0) this.setNotch(0);
+      this.dynBrake = (this.dynBrake + 1) % 4;
+      this.ev.onSound?.("clank");
+      const regen = this.emu || this.trainset || LOCOS[this.rake.loco].sound === "3phase";
+      this.say(this.dynBrake ? `${regen ? "REGENERATIVE" : "DYNAMIC"} BRAKE ${this.dynBrake}` : "DYNAMIC BRAKE OFF", this.dynBrake ? (regen ? "The motors brake the train and feed power back to the wire" : "The motors brake the train; the grids take the heat") + ". It fades below 10 km/h" : "Coasting", "info");
     }
+  }
+
+  /** Badges earned in this duty, for the duty report. */
+  private badgesNow: string[] = [];
+
+  /** Earns a badge (achievements.ts): a message and a chime the first time. */
+  private earn(id: AchievementId) {
+    if (this.ghost || !unlock(id)) return;
+    const a = ACHIEVEMENTS.find((x) => x.id === id);
+    if (!a) return;
+    this.badgesNow.push(a.title);
+    this.say("ACHIEVEMENT UNLOCKED", `${a.title}: ${a.desc}`, "good");
+    this.ev.onSound?.("level");
+  }
+
+  /** Photo mode (PHOTO or K): the controls and the HUD hidden, the free camera to frame the shot. */
+  photo = false;
+
+  endPhoto() {
+    this.photo = false;
+  }
+
+  /** A word on a dashboard switch's button (its level), or null for its own label. */
+  dashLabel(id: string) {
+    if (id === "lbrake") return this.locoBrake ? `LOCO BRK ${this.locoBrake < 1 ? "½" : "FULL"}` : null;
+    if (id === "dynbrake") return this.dynBrake ? `DYN BRK ${this.dynBrake}` : null;
+    return null;
+  }
+
+  /** How far the loco brake has applied (0-1): the SA9 handle in the cab. */
+  get locoBrakeApplied() {
+    return this.locoBc;
   }
 
   dashOn(id: string) {
@@ -829,6 +1113,10 @@ export class LocalGame implements ArcadeGame {
     if (id === "flasher") return this.flasher;
     if (id === "wiper") return this.wipers;
     if (id === "reverse") return this.reverse;
+    if (id === "lbrake") return this.locoBrake > 0;
+    if (id === "map") return mapPref.get() === 1;
+    if (id === "photo") return this.photo;
+    if (id === "dynbrake") return this.dynBrake > 0;
     return id === "panto" ? this.panto : id === "vcb" ? this.vcb : id === "sand" ? this.sanding > 0 : false;
   }
 
@@ -871,6 +1159,7 @@ export class LocalGame implements ArcadeGame {
         if (this.ghost) continue;
         if (c.horn) {
           this.points += 25;
+          if (bump(hornCrossings) >= 50) this.earn("horn");
           this.say("LEVEL CROSSING ✓", "Horn sounded at the whistle board. +25", "good");
         } else {
           this.points -= 40;
@@ -921,6 +1210,10 @@ export class LocalGame implements ArcadeGame {
     const was = this.notch;
     this.notch = Math.max(-5, Math.min(4, n)) as Notch;
     if (this.notch === was) return;
+    if (this.notch > 0 && this.dynBrake) {
+      this.dynBrake = 0;
+      this.say("DYNAMIC BRAKE OFF", "Power applied", "info");
+    }
     if (this.notch < was && this.notch < 0) this.ev.onSound?.("brake");
     else if (was < 0 && this.notch >= 0) this.ev.onSound?.("brakerelease");
     else if (!this.emu && LOCOS[this.rake.loco].sound === "tap" && (this.notch > 0 || was > 0)) this.ev.onSound?.("tapchange");
@@ -935,6 +1228,9 @@ export class LocalGame implements ArcadeGame {
     // Back on the line after the inquiry, stopped short of where it went wrong, signals cleared.
     this.v = 0;
     this.reverse = false;
+    this.locoBrake = 0;
+    this.locoBc = 0;
+    this.dynBrake = 0;
     this.notch = -4;
     this.emergency = 0;
     this.pos = Math.max(0, this.pos - 120);
@@ -963,6 +1259,9 @@ export class LocalGame implements ArcadeGame {
     this.t = 0;
     this.v = 0;
     this.reverse = false;
+    this.locoBrake = 0;
+    this.locoBc = 0;
+    this.dynBrake = 0;
     this.notch = -4;
     this.emergency = 0;
     this.stats = { perfect: 0, onTime: 0, late: 0, overshoots: 0, overspeed: 0 };
@@ -1047,10 +1346,35 @@ export class LocalGame implements ArcadeGame {
     this.updateOccupancy();
     this.passengers = this.emu ? Math.round(rand(300, 600)) : Math.round(this.seats * rand(0.55, 0.8));
     this.carried = this.duty === 0 ? 0 : this.carried;
+    this.revenue = this.duty === 0 ? 0 : this.revenue;
+    this.revenueStart = this.revenue;
+    this.comfort = 100;
+    this.complained = 0;
     this.announcedApproach = -1;
   }
 
   /** Seats and berths on the train. */
+/** Rupees a passenger pays a kilometre, averaged over the seats: general 0.3, sleeper 0.6, chair car 1.3, AC 3-tier 1.6, 2-tier 2.4, first 4. */
+  get fareRate() {
+    if (this.emu) return 0.2;
+    if (this.trainset) return 1.8;
+    const RATE: Record<string, number> = { gs: 0.3, sl: 0.6, cc: 1.3, dd: 1.3, "3a": 1.6, "2a": 2.4, "1a": 4 };
+    let seats = 0;
+    let rs = 0;
+    for (const id of this.rake.coaches) {
+      const n = coachById(id).seats;
+      seats += n;
+      rs += n * (RATE[id] ?? 0.5);
+    }
+    return seats ? rs / seats : 0;
+  }
+
+  /** Passengers on board as a share of the seats (over 1 when standing). */
+  get load() {
+    const s = this.seats;
+    return s ? this.passengers / s : 0;
+  }
+
   get seats() {
     return this.emu ? 1200 : this.trainset ? 1128 : this.rake.coaches.reduce((n, id) => n + coachById(id).seats, 0);
   }
@@ -1367,6 +1691,15 @@ export class LocalGame implements ArcadeGame {
       this.weather = north && hour < 10 && r < 0.4 ? "fog" : wet && r < 0.3 ? "rain" : "clear";
     }
     if (this.ghost) this.weather = "clear";
+    // Weather Auto: about half the duties see it change on the way (rain coming on or clearing, the fog lifting).
+    this.weatherShift = null;
+    if (pick === 0 && !this.ghost && Math.random() < 0.5) {
+      const id = this.routeDef.id;
+      const wet = id === "konkan" || id === "ghat" || id === "dudhsagar" || id === "nashik" || id === "mumbai";
+      const hour = (this.start / 3600) % 24;
+      const to: Weather = this.weather !== "clear" ? "clear" : !wet && hour < 9 ? "fog" : "rain";
+      this.weatherShift = { at: 150 + Math.random() * 450, to };
+    }
     // Wipers on if it is raining when the duty starts; the headlight on; the flasher off.
     this.wipers = this.weather === "rain";
     this.headlight = true;
@@ -1558,6 +1891,7 @@ export class LocalGame implements ArcadeGame {
     this.startupTip = false;
     this.layout(fast, up);
     this.retime();
+    this.changeAt = this.planChange();
     this.startDwell(true);
     // A diesel duty opens with the engine being started: the starter grinds it over and it catches (a few seconds,
     // during boarding). In realistic mode the crew starts it with ENGINE START instead.
@@ -1702,6 +2036,32 @@ export class LocalGame implements ArcadeGame {
 
   update(dt: number) {
     if (this.status !== "running") return;
+    if (this.lesson >= 0) this.lessonT += Math.min(dt, 0.05);
+    // Free roam: nothing is ever lost (a penalty taken last frame is put back), gains are kept.
+    if (this.freeRoam) {
+      this.points = Math.max(this.points, this.roamFloor.points);
+      this.rating = Math.max(this.rating, this.roamFloor.rating);
+      this.roamFloor = { points: this.points, rating: this.rating };
+      if (!this.roamTold && this.phase === "dwell" && (!this.banner || this.phaseT > 2)) {
+        this.roamTold = true;
+        this.say("FREE ROAM", "No timetable pressure, no points lost: signals are clear and halts are optional", "info");
+      }
+    }
+    this.stepFailure(dt);
+    if (this.kmh >= 159.5) this.earn("century");
+    this.stepLesson();
+    // The weather changing on the way.
+    const ws = this.weatherShift;
+    if (ws && this.t >= ws.at && this.phase === "run" && !this.ghost) {
+      const was = this.weather;
+      this.weather = ws.to;
+      this.weatherShift = null;
+      // The weather's own message, not the plain limit notice (the fog rule comes and goes with it).
+      this.lastLimit = this.limit;
+      if (ws.to === "rain") this.say("RAIN STARTING", "Wet rails: the wheels slip sooner and the brakes need longer. Wipers: R", "info");
+      else if (ws.to === "fog") this.say("FOG COMING DOWN", "Fog rule: 75 km/h. Signals show up late: trust the cab display", "info");
+      else this.say(was === "fog" ? "FOG LIFTING" : "RAIN STOPPING", was === "fog" ? "Line speed again" : "The rails are drying", "good");
+    }
     dt = Math.min(dt, 0.05);
     this.storm(dt);
     this.stepStartUp(dt);
@@ -1811,6 +2171,10 @@ export class LocalGame implements ArcadeGame {
       this.startupTip = true;
       this.say("START-UP", "Press ENGINE START (U), wait for air, then power up", "info");
     }
+    // The loco brake's cylinders fill and empty over a second or so; the dynamic brake fades below 10 km/h.
+    this.locoBc += Math.max(-1.2 * dt, Math.min(1.2 * dt, this.locoBrake - this.locoBc));
+    const dbFade = Math.min(1, this.v / 2.8);
+    if (this.dynBrake && !this.tractionReady) this.dynBrake = 0;
     const base = this.emu ? 1.3 : this.freight ? 0.22 : this.trainset ? 0.8 : 0.45;
     const rate = base * (want > this.brakeFrac ? (want > 1 ? 3 : 1) : 0.65);
     this.brakeFrac += Math.max(-rate * dt, Math.min(rate * dt, want - this.brakeFrac));
@@ -1823,6 +2187,8 @@ export class LocalGame implements ArcadeGame {
       // EMU: traction fades with speed; full service brakes about 1.2 m/s².
       if (n > 0 && !this.doors && this.tractionReady) a = n * 0.28 * Math.max(0.2, 1 - this.v / 31);
       a -= braking(1.2, 1.9);
+      // Regenerative braking: about 0.75 m/s² at full, fading at the end.
+      if (this.dynBrake) a -= (this.dynBrake / 3) * 0.75 * dbFade;
       a -= 0.012 + this.v * 0.0012;
       if (this.v <= 0 && a < 0) a = 0;
     } else {
@@ -1831,7 +2197,7 @@ export class LocalGame implements ArcadeGame {
       const m = this.mass;
       const v = Math.max(this.v, 0.5);
       this.slipping = false;
-      if (n > 0 && !this.doors && this.tractionReady) {
+      if (n > 0 && (!this.doors || this.couple === 1) && this.tractionReady) {
         let f = (n / 4) * Math.min(spec.te, spec.power / v);
         // Wheel slip (realistic mode): more pull than the rails can grip. Damp tunnels and ghat curves grip less;
         // sand helps. The engine's own weight presses its wheels on the rail.
@@ -1854,17 +2220,28 @@ export class LocalGame implements ArcadeGame {
       }
       // Brakes still dragging after a release slow the start, as on a real train.
       a -= braking(4 * (this.trainset ? 0.24 : this.freight ? 0.13 : 0.17), this.trainset ? 1.3 : 1.15);
+      // The loco brake: about 1 m/s² on the engine alone, shared over the whole train's mass.
+      if (this.locoBc > 0.01) a -= this.locoBc * 1.0 * Math.min(1, spec.mass / m) * wet;
+      // The dynamic brake: the motors' braking effort, limited like their pull (by power at speed), fading at the end.
+      if (this.dynBrake) a -= ((this.dynBrake / 3) * Math.min(spec.te * 0.55, (spec.power * 0.9) / Math.max(this.v, 0.5)) * dbFade) / m;
+      if (n > 0 && this.locoBc > 0.3 && this.warnT <= 0 && !this.ghost) {
+        this.warnT = 3;
+        this.say("LOCO BRAKE ON", "Release the loco brake (J): the engine is dragging", "bad");
+      }
       // Gravity on the grade, rolling and air resistance.
       a -= G * this.grade + 0.008 + this.v * 0.0004 + this.v * this.v * 0.000035;
       // Held on the brakes, the train does not roll back.
-      if (this.v <= 0 && (n <= 0 || bf > 0.05) && a < 0) a = 0;
+      if (this.v <= 0 && (n <= 0 || bf > 0.05 || this.locoBc > 0.3) && a < 0) a = 0;
     }
+    // Binding brakes on a coach: a steady drag.
+    if (this.binding && this.v > 0) a -= 0.06;
     // In reverse: shunting speed, 15 km/h at most (the power cut and the brakes applied above it).
     if (this.reverse) {
       if (this.v > REVERSE_KMH / 3.6 - 0.3 && a > 0) a = 0;
       if (this.v > REVERSE_KMH / 3.6) a = Math.min(a, -0.4);
     }
     this.v = Math.max(0, this.v + a * dt);
+    if (!this.freight) this.ride(dt);
     // The air brakes hiss as the train comes to a stand after a run.
     if (this.v > 3) this.rolled = true;
     else if (this.v === 0 && this.rolled) {
@@ -1942,6 +2319,7 @@ export class LocalGame implements ArcadeGame {
           this.status = "crashed";
           this.v = 0;
           this.ev.onSound?.("crash");
+          buzz([220, 90, 220]);
           this.ev.onCrash?.("spad");
           return;
         }
@@ -1995,6 +2373,10 @@ export class LocalGame implements ArcadeGame {
   }
 
   private updateDwell(dt: number) {
+    if (this.couple) {
+      this.stepCouple(dt);
+      return;
+    }
     this.dwellT -= dt;
     // Passengers off and on, in a rush at first.
     if (this.doors && this.dwellT > 3 && Math.random() < dt * 4) {
@@ -2023,6 +2405,89 @@ export class LocalGame implements ArcadeGame {
       }
       this.doors = false;
       this.depart();
+    }
+  }
+
+/** Coupling up: buffering up to the coaches (gently), then the brake test: full brake, then release. */
+  /** Where this duty changes engines: a big station between the ends, on about half the loco-hauled duties. */
+  private planChange() {
+    if (this.ghost || this.lesson >= 0 || fixedSet(this.rake) || engineChangePref.get() !== 1 || Math.random() < 0.5) return -1;
+    const big = this.halts.map((h, i) => (i > 0 && i < this.halts.length - 1 && this.route[h.idx].big ? i : -1)).filter((i) => i > 0);
+    return big.length ? pick(big) : -1;
+  }
+
+  /** The engine that takes over: the same kind (electric or diesel, so it suits the line), another class. */
+  private relief(): LocoId {
+    const next: Partial<Record<LocoId, LocoId>> = { wap7: "wap5", wap5: "wap7", wap4: "wap7", wag9: "wag12", wag12: "wag9", wag7: "wag9", wdm3a: "wdp4d", wdp4d: "wdm3a", wdg4: "wdm3a" };
+    return next[this.rake.loco] ?? this.rake.loco;
+  }
+
+  /** At the engine-change halt: the old engine is uncoupled (a few seconds), then the new one backs on. */
+  private startChange() {
+    this.changeAt = -1;
+    this.couple = 4;
+    this.changeT = 5;
+    this.notch = -4;
+    const to = LOCOS[this.relief()];
+    this.say("ENGINE CHANGE", `Your ${LOCOS[this.rake.loco].cls} comes off here for the shed. A ${to.cls} takes over: it is waiting ahead`, "info");
+    this.ev.onSound?.("clank");
+    // The timetable allows for it: later halts are due a few minutes on.
+    for (let i = this.next; i < this.halts.length; i++) this.halts[i].due += 150;
+  }
+
+  private stepCouple(dt: number) {
+    if (this.couple === 4) {
+      this.changeT -= dt;
+      if (this.changeT > 0) return;
+      // Into the new engine, standing ahead of the coaches: back on as at the start.
+      const loco = this.relief();
+      // Another livery where the class has one, so the fresh engine is plain to see (the same models either way).
+      const livs = LOCOS[loco].liveries.map((l) => l.id);
+      const liv = livs.find((l) => l !== this.rake.locoLivery) ?? livs[0];
+      this.rake = { ...this.rake, loco, locoLivery: liv };
+      this.setTrain();
+      const gap = Math.round(rand(90, 140));
+      this.coupleHome = this.pos;
+      this.pos += gap;
+      this.furthest = this.pos;
+      this.v = 0;
+      this.reverse = false;
+      this.couple = 1;
+      this.say(`${LOCOS[loco].cls} • BACK ON`, `Your new engine is ${gap} m ahead of the coaches. Reverser back (X), buffer up under 5 km/h, then the brake test`, "info");
+      return;
+    }
+    if (this.couple === 1) {
+      if (this.pos > this.coupleHome) return;
+      const k = this.kmh;
+      this.pos = this.coupleHome;
+      this.v = 0;
+      this.couple = 2;
+      this.ev.onSound?.("clank");
+      const next = "Brake test: full brake (B4), then release";
+      if (k <= 5) {
+        this.points += 100;
+        this.say("COUPLED ✓", `Gently done. +100 • ${next}`, "good");
+      } else if (k <= 8) {
+        this.points -= 100;
+        this.comfort = Math.max(0, this.comfort - 15);
+        this.say("HARD COUPLING", `${Math.round(k)} km/h: the coaches jolted. −100 • ${next}`, "bad");
+      } else {
+        this.points -= 300;
+        this.comfort = Math.max(0, this.comfort - 40);
+        this.say("ROUGH COUPLING!", `${Math.round(k)} km/h into the coaches: passengers thrown about. −300 • ${next}`, "bad");
+        buzz([220, 90, 220]);
+      }
+      // That message is the passengers' complaint: no second one straight after it.
+      this.complained = Math.max(this.complained, this.comfort < 40 ? 2 : this.comfort < 70 ? 1 : 0);
+      return;
+    }
+    if (this.couple === 2 && this.brakeFrac >= 0.95) {
+      this.couple = 3;
+      this.say("BRAKES APPLIED", "Pressure holding through the train. Now release (N)", "info");
+    } else if (this.couple === 3 && this.brakeFrac < 0.1) {
+      this.couple = 0;
+      this.dwellT = Math.max(this.dwellT, 6);
+      this.say("BRAKE TEST OK ✓", this.reverse ? "Reverser to forward (X), then wait for the guard" : "Wait for the guard's signal", "good");
     }
   }
 
@@ -2082,6 +2547,7 @@ export class LocalGame implements ArcadeGame {
         this.status = "crashed";
         this.v = 0;
         this.ev.onSound?.("crash");
+        buzz([220, 90, 220]);
         this.ev.onCrash?.("buffer");
         return;
       }
@@ -2101,6 +2567,17 @@ export class LocalGame implements ArcadeGame {
     }
     // Ran through the platform without stopping.
     if (togo <= -this.platformLen * 0.6) {
+      // Free roam: the halt is simply passed.
+      if (this.freeRoam) {
+        this.say(`PASSED ${s.en.toUpperCase()}`, "Free roam: halts are optional", "info");
+        h.arrived = this.t;
+        h.error = -togo;
+        this.next++;
+        this.announcedApproach = -1;
+        if (!this.nextHalt) this.finish();
+        else this.depart();
+        return;
+      }
       this.points -= 300;
       this.stats.overshoots++;
       this.rating -= 1;
@@ -2128,6 +2605,10 @@ export class LocalGame implements ArcadeGame {
     if (e <= 2) {
       pts += 300;
       this.stats.perfect++;
+      if (!this.ghost) {
+        this.earn("bullseye");
+        if (bump(perfectStops) >= 25) this.earn("precision");
+      }
       msg = `${pick(GOOD)} ${e.toFixed(1)} m from the marker. +300`;
     } else if (e <= 6) {
       pts += 150;
@@ -2144,6 +2625,7 @@ export class LocalGame implements ArcadeGame {
     if (late >= -45 && late <= 20) {
       pts += 200;
       this.stats.onTime++;
+      if (!this.ghost && bump(onTimeArrivals) >= 10) this.earn("ontime");
       timing = "On time +200";
     } else if (late < 0) {
       pts += 60;
@@ -2171,6 +2653,22 @@ export class LocalGame implements ArcadeGame {
       return;
     }
     this.startDwell(s.big);
+    if (this.next - 1 === this.changeAt) this.startChange();
+  }
+
+  /** Fares by the kilometre, and the ride: a jolt costs comfort, and the passengers say so. */
+  private ride(dt: number) {
+    this.revenue += (this.passengers * this.fareRate * this.v * dt) / 1000;
+    // Past full service into emergency: luggage and tea everywhere (worse with people standing).
+    if (this.brakeFrac > 1.05 && this.v > 0.5) this.comfort = Math.max(0, this.comfort - 3 * (this.load > 1 ? 1.5 : 1) * dt);
+    else if (this.v > 0) this.comfort = Math.min(100, this.comfort + 0.25 * dt);
+    if (this.complained === 0 && this.comfort < 70) {
+      this.complained = 1;
+      this.say("PASSENGERS COMPLAINING", "Rough ride: ease the brakes and the power", "bad");
+    } else if (this.complained === 1 && this.comfort < 40) {
+      this.complained = 2;
+      this.say("COMPLAINTS LOGGED", "Tea spilt down the coaches: drive smoothly", "bad");
+    }
   }
 
   private finish() {
@@ -2193,6 +2691,7 @@ export class LocalGame implements ArcadeGame {
         `Passengers carried ${this.carried.toLocaleString()} • Score ${this.score.toLocaleString()}`,
       ],
     };
+    if (!this.freight) this.report.lines.push(`Fares ₹${Math.round(this.revenue).toLocaleString("en-IN")} • Ride comfort ${Math.round(this.comfort)}%`);
     // Career: coins and experience for the duty, saved on the device.
     if (!this.ghost) {
       const gained = Math.max(0, Math.round(this.points - this.dutyPoints));
@@ -2200,6 +2699,41 @@ export class LocalGame implements ArcadeGame {
       coinsPref.set(coinsPref.get() + this.earned);
       xpPref.set(xpPref.get() + gained);
       dutiesPref.set(dutiesPref.get() + 1);
+      // Badges for the duty as a whole.
+      this.earn("first");
+      if (st.overshoots === 0 && st.overspeed === 0) this.earn("clean");
+      const hr = ((this.skyClock / 3600) % 24 + 24) % 24;
+      if (hr >= 19.5 || hr < 5) this.earn("night");
+      if (this.weather === "rain") this.earn("monsoon");
+      if (this.weather === "fog") this.earn("fog");
+      if (this.routeDef.id === "ghat") this.earn("ghat");
+      const seen = noteDuty(this.routeDef.id, this.emu ? "emu" : this.rake.loco);
+      if (seen.routes >= ROUTES.length) this.earn("explorer");
+      if (seen.locos >= 6) this.earn("collector");
+      if (this.failure?.fired) this.earn("survivor");
+      if (this.emu) this.earn("local");
+      if (this.badgesNow.length) this.report.lines.push(`Achievements: ${this.badgesNow.join(", ")}`);
+      // Today's missions: coins for each one this duty completes.
+      const missions = checkMissions({
+        route: this.routeDef.id,
+        kind: this.emu ? "emu" : LOCOS[this.rake.loco].kind,
+        freight: this.freight,
+        grade,
+        stops,
+        perfect: st.perfect,
+        onTime: st.onTime,
+        overshoots: st.overshoots,
+        overspeed: st.overspeed,
+        fares: this.revenue - this.revenueStart,
+        comfort: this.comfort,
+        weather: this.weather,
+        night: hr >= 19.5 || hr < 5,
+      });
+      for (const m of missions) {
+        this.earned += m.reward;
+        coinsPref.set(coinsPref.get() + m.reward);
+        this.report.lines.push(`Mission complete: ${m.title} (+🪙 ${m.reward})`);
+      }
       this.report.lines.push(`Earned 🪙 ${this.earned} coins • +${gained.toLocaleString()} XP`);
     }
     this.ev.onSound?.("cheer");
@@ -2238,7 +2772,14 @@ export class LocalGame implements ArcadeGame {
   }
 
   private say(text: string, sub: string, tone: Banner["tone"]) {
+    // Free roam takes nothing away: the penalty figures are left out of the messages.
+    if (this.freeRoam) {
+      text = text.replace(/\s*[−-]\d+$/, "");
+      sub = sub.replace(/[.\s]*[−]\d+\.?/g, "").trim();
+    }
     this.banner = { text, sub, t: 3.4, tone };
+    // A short buzz with a warning (wheel slip, Kavach, overspeed, a breakdown).
+    if (tone === "bad" && !this.ghost) buzz(70);
   }
 }
 

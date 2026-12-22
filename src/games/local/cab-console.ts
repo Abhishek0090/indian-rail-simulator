@@ -106,6 +106,8 @@ export interface DeskHandles {
   power: THREE.Object3D;
   /** A9 automatic (train) brake handle. */
   brake: THREE.Object3D;
+  /** SA9 independent (loco) brake handle. */
+  loco?: THREE.Object3D;
   /** Push-button lamps by name. */
   lamps: Record<string, THREE.MeshStandardMaterial>;
   /** The emergency stop mushroom (pressed in at EB). */
@@ -238,7 +240,7 @@ export function buildDesk(cab: THREE.Group, width: number, y0: number, z0: numbe
     p.position.set(x, deskY + 0.045, a9Z + 0.12);
     cab.add(p);
   }
-  return { power, brake, lamps, emerg };
+  return { power, brake, lamps, emerg, loco: sa9 };
 }
 
 // ---- drawing the instruments ---------------------------------------------------------------------
@@ -495,8 +497,10 @@ export function drawDesk(h: DeskHandles | null, s: DeskState, clock: number) {
 }
 
 /** Levers follow the controls every frame. */
-export function poseDesk(h: DeskHandles | null, notch: number) {
+export function poseDesk(h: DeskHandles | null, notch: number, loco = 0) {
   if (!h) return;
+  // SA9: released, then round to the right as the loco brake applies.
+  if (h.loco) h.loco.rotation.y = 0.4 - loco * 0.7;
   h.power.rotation.x = -Math.max(0, notch) * 0.16;
   // A9: running, then the service brake steps, then emergency, round to the right.
   h.brake.rotation.y = -Math.max(0, -notch) * 0.24;

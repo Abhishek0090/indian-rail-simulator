@@ -218,6 +218,102 @@ and half of it, and the exhaust beat (low-passed noise pulsed at the firing rate
 on the EMD/GE diesels, opening up with the power. The square and sawtooth waves it used before sounded torn. A
 limiter before the speakers keeps everything together (engine, wheels, horn, announcements) from ever clipping.
 
+**Achievements** (menu > Achievements; `achievements.ts`): 15 badges, saved on the device, each unlocking once with
+a message and a chime in the cab: First Duty, Bullseye (a stop within 2 m), Precision Driver (25 perfect stops),
+Right on Time (10 on-time arrivals), Clean Sheet, Night Owl, Monsoon Master, Through the Fog, Ghat Climber, Explorer
+(every route), Loco Collector (6 engines), 160 Club, Keep Calm (a breakdown survived), Horn Hero (50 crossings) and
+Mumbai Local. The duty report lists the ones earned on that duty.
+
+**Passengers and fares** (passenger trains): each passenger pays by the kilometre at their coach's fare (general
+₹0.3, sleeper 0.6, chair car 1.3, AC 3-tier 1.6, 2-tier 2.4, first 4; the local ₹0.2, Vande Bharat 1.8), averaged
+over the rake's seats. The HUD chips show who is on board and the load against the seats (orange when people are
+standing), the fares taken this shift, and the ride comfort once it drops under 90%. The emergency brake on the move
+costs comfort (3% a second, half again with people standing); smooth running brings it back slowly. Passengers
+complain at 70% and again at 40%. The duty report adds the fares and the comfort; both are kept in a saved duty.
+
+**Missions** (menu > Missions; `missions.ts`): three a day, picked from the date (the same for everyone that day)
+out of 13: fares on one duty, ride comfort, perfect stops, on time everywhere, a clean sheet, grade A, after dark,
+in the rain, the day's route, a goods train, the Mumbai local, a diesel, the Vande Bharat. A finished duty that meets
+one pays its coins (50 to 80) once, and the report lists it. What is done is kept with the date, so each day starts fresh.
+
+**Keyboard remapping** (Settings > Keyboard; `src/lib/keymap.ts`, `keys.ts`): 17 cab keys (W, S, horn, camera, engine,
+the brakes, sand, lights, wipers, reverser, map, photo, look, pause), each a button: click it and press the new key.
+A key another action has swaps with it; the arrows, Enter, Space, Esc, A / D / V (camera) and zoom stay fixed. One
+capture listener ahead of the game turns a real press of the player's key into the game's key (a synthetic event,
+as the gamepad sends) and swallows the game's key once moved, so no game code knows about it. Synthetic events (the
+gamepad's) pass through untouched. Reset keys puts them all back.
+
+**Coupling up at the start** (Settings > Couple up at the start, on by default; loco-hauled trains, not the Mumbai
+local or Vande Bharat, and not during the lessons): the duty starts with the engine 110-170 m ahead of its coaches at
+the platform. Reverser back (X), power gently, and buffer up: under 5 km/h is +100, up to 8 km/h a hard coupling
+(−100, comfort −15), faster a rough one (−300, comfort −40). Then the brake test: full brake (B4) until the pressure
+holds, release, reverser forward, and the guard's countdown carries on. While backing on the engine runs alone (its
+own mass) with the doors open, the HUD shows the gap (GAP chip and the centre card), and boarding waits. `buildRake`
+now merges the engine and the coaches as two groups (the same models, merged apart), so the scene slides the coaches
+back by the gap; their wheels stay still. A duty saved while coupling resumes coupled at the platform.
+
+**Engine change** (Settings > Engine change on the way, on by default): on about half the loco-hauled duties, one of
+the big stations between the ends is where the engine changes (a chip shows which: ENGINE CHANGE AT ...). After the
+stop the old engine is uncoupled for the shed (5 s), and you are in the relief engine 90-140 m ahead, to back on and
+do the brake test as at the start. The relief is the same kind, so it suits the line (WAP-7 ↔ WAP-5, WAP-4 → WAP-7,
+WAG-9 ↔ WAG-12, WAG-7 → WAG-9, WDM-3A ↔ WDP-4D, WDG-4 → WDM-3A), in another of its liveries where it has one, drawn
+with the same models as in the garage. Later halts are due 150 s later to allow for it. A saved duty keeps the
+engine that took over.
+
+**Photo mode** (PHOTO or K): every control, panel and the HUD hidden (the shell's `photo-mode` class keeps
+only the canvases), the free camera on to frame the shot (drag to look, pinch or wheel to zoom). K again, the faint
+✕ at the top right, or Esc (which then pauses, with its screen showing) brings it all back.
+
+**Route map** (MAP or M, on by default): a panel under the next-halt card with the line's real shape, north up,
+walked from the OpenStreetMap bearings (`geometry.ts`; a straight line on the Chennai route, which has none), the
+part already run in teal, the stations (halts yellow, the next halt ringed and named) and the train.
+
+**Vibration** (Settings, on by default; phones that have it, Android browsers: iPhones ignore it): a tick on each
+notch of the lever, a short buzz with every warning (wheel slip, Kavach, overspeed, a breakdown) and a strong pattern
+on a crash (`buzz` in `src/lib/stored.ts`).
+
+**Driving lessons** (Settings; automatic by default: on for a player with no duty done yet): the duty becomes a
+guided drive, one step at a time, each instruction shown until it is done: wait for the guard, release the brakes
+(controller to N), power up, limits and signals, the horn at the W/L boards, braking for the halt. At the halt they
+end ("LESSONS COMPLETE") and turn themselves off; Settings turns them on again.
+
+**Time and weather on the way:** Settings > Fast time of day runs the sky's day 20 times as fast (an hour every
+3 minutes, `skyClock`), so evening turns to night on one run; the timetable, due times and lateness keep real
+seconds, and the clocks on the HUD and the cab display show timetable time. With the weather on Auto, about half
+the duties see it change once, 2.5 to 10 minutes in: rain coming on (fog instead on a northern line early in the
+morning), rain stopping, or fog lifting, each with its message; grip, braking and the fog rule follow at once.
+
+**Gamepad:** any controller the browser sees (Xbox, PlayStation and most others, standard mapping) drives the game
+(`src/lib/gamepad.ts`, started by the shell for every game): its buttons and sticks press the keys the game already
+knows. A starts and departs (Enter), B sounds the horn while held, the right and left triggers (or the d-pad
+up/down, or the left stick) step power and brake, repeating while held, the bumpers change camera, Y the view, X the
+reverser, the d-pad left/right the dynamic and loco brakes, the right stick looks around, Back the headlight, Start
+pauses, the stick clicks sand and engine start.
+
+**Breakdowns** (Settings, on by default; never in free roam): most duties (6 in 10) have one failure, struck a
+quarter to two thirds of the way along. The overhead power is lost: the VCB trips, the train coasts, ENGINE START
+is refused ("NO LINE VOLTAGE") until the line is back 10-18 s later, then it closes the VCB again (electrics and
+multiple units). The diesel is shut down by its low lube oil protection: ENGINE START cranks it again. A hot axle:
+the hot box detector flags a coach, 60 km/h for the rest of the run. A signal fails at red: Kavach brings the train
+to it, and the calling-on lights after you stand there; pass at 15 km/h. A coach's brakes bind: a steady drag until
+the train stands 6 s and the guard releases them.
+
+**Free roam** (Settings): drive as you like. Every signal shows clear, a halt counts if you stop there (the
+passengers board as usual) and is passed without a word against you if you don't, and no points or rating are ever
+lost: a penalty taken is put back the next frame, and its figure is left out of the message. Kavach and the
+overspeed brake still look after the train. A "FREE ROAM" note shows at the first stop.
+
+**Brakes:** three, as in a real cab. The train brake (A9) is the controller lever's brake side (B1-B4, and the
+emergency button), as before. The loco brake (SA9, LOCO BRAKE or J) steps off, half, full: about 1 m/s² on the
+engine's own wheels, shared over the whole train (strong on a light engine, little on a long rake), it holds the
+train at a stand, fills the brake cylinder gauge to 3.5, turns the SA9 handle in the cab, and warns if you power
+against it; the multiple units (EMU, Vande Bharat) have none. The dynamic brake (DYN BRAKE or G) steps off, 1, 2, 3:
+the traction motors as generators, their braking effort limited like their pull (by power at speed), fading below
+10 km/h; regenerative on the three-phase electrics and the multiple units, rheostatic on the diesels and the older
+electrics; it needs the engine running, cuts out when power is applied, and loads the motors (or runs the diesel
+up) in the sound. A WAP-7 with seven coaches coasting slows 0.02 m/s²; on DYN 3, 0.46 m/s²; on the full loco brake,
+0.32 m/s². A switch's button shows its level ("DYN BRK 2", "LOCO BRK ½"): the shell asks the game's `dashLabel`.
+
 **Reverser:** REVERSE (X) in the cab panel puts the train in reverse, only at a stand with the power off ("STOP
 FIRST", "POWER OFF FIRST" otherwise). In reverse the train backs at shunting speed, 15 km/h at most, no further than
 400 m behind the furthest point it reached; signals, crossings and points only count going forward. Stopped more

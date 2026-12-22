@@ -1,7 +1,10 @@
+import { fpsPref } from "@/lib/stored";
 import { FONT } from "../shared/constants";
 import type { View } from "../shared/scene";
 
 import { type Aspect, fmtClock, type LocalGame, VIEW_NAMES } from "./engine";
+import { GEOMETRY } from "./geometry";
+import { mapPref } from "./progress";
 
 type Ctx = CanvasRenderingContext2D;
 
@@ -330,6 +333,8 @@ function publishConsoleTop(px: number) {
 }
 
 export function drawLocalHud(ctx: Ctx, v: View, g: LocalGame, clock: number) {
+  // Photo mode: nothing over the picture.
+  if (g.photo) return;
   // Short landscape screens (a phone on its side): the laptop layout, scaled down evenly so it takes the same
   // share of the screen.
   if (v.w > v.h && v.h < 560) {
@@ -379,6 +384,123 @@ function windscreenRain(ctx: Ctx, v: View, g: LocalGame, clock: number) {
     ctx.arc(d.x - d.r * 0.3, d.y - d.r * 0.35, d.r * 0.35, 0, Math.PI * 2);
     ctx.fill();
   }
+}
+
+/**
+ * The route's outline for the map, north up, in metres: the real track (geometry.ts, a compass bearing every 100 m)
+ * walked from the first station to the last; a straight line where the route has no geometry. at(km) gives the point
+ * at a chainage. Built once per route.
+ */
+const mapPaths = new Map<string, { pts: [number, number][]; at: (km: number) => [number, number] }>();
+function mapPath(g: LocalGame) {
+  const id = g.routeDef.id;
+  const hit = mapPaths.get(id);
+  if (hit) return hit;
+  const geo = GEOMETRY[id];
+  let made: { pts: [number, number][]; at: (km: number) => [number, number] };
+  if (geo) {
+    const pts: [number, number][] = [[0, 0]];
+    let x = 0;
+    let y = 0;
+    for (const b of geo.bearings) {
+      const r = (b * Math.PI) / 180;
+      x += Math.sin(r) * geo.step;
+      y -= Math.cos(r) * geo.step;
+      pts.push([x, y]);
+    }
+    const span = geo.toKm - geo.fromKm;
+    made = {
+      pts,
+      at: (km) => {
+        const f = Math.max(0, Math.min(pts.length - 1.001, (((km - geo.fromKm) / span) * geo.lengthM) / geo.step));
+        const i = Math.floor(f);
+        const t = f - i;
+        return [pts[i][0] + (pts[i + 1][0] - pts[i][0]) * t, pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t];
+      },
+    };
+  } else {
+    const kms = g.routeDef.stations.map((s) => s.km);
+    const k0 = Math.min(...kms);
+    made = { pts: [[0, 0], [(Math.max(...kms) - k0) * 1000, 0]], at: (km) => [(km - k0) * 1000, 0] };
+  }
+  mapPaths.set(id, made);
+  return made;
+}
+
+/** The route map: the line, the stations (halts in yellow, the next one ringed and named), the train. */
+function routeMap(ctx: Ctx, x: number, y: number, w: number, h: number, g: LocalGame) {
+  const path = mapPath(g);
+  card(ctx, x, y, w, h, 14);
+  sectionLabel(ctx, "ROUTE MAP", x + 12, y + 14);
+  txt(ctx, "N ↑", x + w - 12, y + 14, 10, DIM, "right", 800);
+  // Fit the outline into the panel, keeping its shape.
+  let x0 = Infinity;
+  let y0 = Infinity;
+  let x1 = -Infinity;
+  let y1 = -Infinity;
+  for (const [px, py] of path.pts) {
+    x0 = Math.min(x0, px);
+    x1 = Math.max(x1, px);
+    y0 = Math.min(y0, py);
+    y1 = Math.max(y1, py);
+  }
+  const bx = x + 14;
+  const by = y + 24;
+  const bw = w - 28;
+  const bh = h - 34;
+  const k = Math.min(bw / Math.max(1, x1 - x0), bh / Math.max(1, y1 - y0));
+  const ox = bx + (bw - (x1 - x0) * k) / 2;
+  const oy = by + (bh - (y1 - y0) * k) / 2;
+  const P = ([px, py]: [number, number]): [number, number] => [ox + (px - x0) * k, oy + (py - y0) * k];
+  // The line (160 steps between two chainages), then the part already run over it.
+  const line = (from: number, to: number, color: string, width: number) => {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.lineJoin = "round";
+    ctx.beginPath();
+    const steps = 160;
+    for (let s = 0; s <= steps; s++) {
+      const [px, py] = P(path.at(from + ((to - from) * s) / steps));
+      if (s === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+  };
+  const kmFirst = g.kmAt(0);
+  const kmNow = g.kmAt(g.pos);
+  const kmLast = g.kmAt(g.lineEnd);
+  line(kmFirst, kmLast, "rgba(255,255,255,0.28)", 2.5);
+  line(kmFirst, kmNow, "#2ec4b6", 3);
+  // The stations: every one small and grey, the halts yellow, the next halt ringed and named.
+  const haltIdx = new Set(g.halts.map((hh) => hh.idx));
+  g.route.forEach((st, i) => {
+    const [px, py] = P(path.at(st.km));
+    const halt = haltIdx.has(i);
+    ctx.fillStyle = halt ? "#ffd447" : "rgba(255,255,255,0.55)";
+    ctx.beginPath();
+    ctx.arc(px, py, halt ? 2.8 : 1.6, 0, Math.PI * 2);
+    ctx.fill();
+  });
+  const nh = g.nextHalt;
+  if (nh) {
+    const [px, py] = P(path.at(g.route[nh.idx].km));
+    ctx.strokeStyle = "#ffd447";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(px, py, 5.5, 0, Math.PI * 2);
+    ctx.stroke();
+    const right = px < x + w / 2;
+    txt(ctx, g.route[nh.idx].en, px + (right ? 9 : -9), py + 3, 9, "#ffd447", right ? "left" : "right", 800, w / 2);
+  }
+  // The train: an orange dot with a white edge.
+  const [tx, ty] = P(path.at(kmNow));
+  ctx.fillStyle = "#ff9f1c";
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(tx, ty, 4.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
 }
 
 function drawHud(ctx: Ctx, v: View, g: LocalGame, clock: number) {
@@ -442,6 +564,9 @@ function drawHud(ctx: Ctx, v: View, g: LocalGame, clock: number) {
     txt(ctx, "END OF LINE", pad + 12, pad + 36, 18, "#ffd447");
   }
 
+  // The route map under the next-halt card (MAP or M).
+  if (mapPref.get() === 1 && g.phase !== "done") routeMap(ctx, pad, pad + nh + ordersH + 8, nw, small ? 104 : 150, g);
+
   // Clock, passengers, score (left of the pause button).
   const cw = small ? 112 : 150;
   // Left of the pause button (58 px on screen, whatever the HUD scale).
@@ -461,9 +586,19 @@ function drawHud(ctx: Ctx, v: View, g: LocalGame, clock: number) {
     if (g.weather === "fog") items.push(["FOG 75", "#d8dde2"]);
     if (!g.emu && Math.abs(gr) > 0.0015) items.push([`${gr > 0 ? "▲" : "▼"} 1 in ${Math.round(1 / Math.abs(gr))}`, gr > 0 ? "#ffb870" : "#7ee0d2"]);
     if (g.banker) items.push(["BANKERS PUSHING", "#4cd964"]);
+    if (g.couple === 1) items.push([`GAP ${Math.ceil(g.coupleGap)} m`, g.coupleGap < 25 && g.kmh > 5 ? "#ff6b6b" : "#7ee0d2"]);
+    else if (g.couple === 2 || g.couple === 3) items.push([g.couple === 2 ? "BRAKE TEST: APPLY" : "BRAKE TEST: RELEASE", "#ffd447"]);
+    if (g.changeAt > g.next - 1 && g.halts[g.changeAt]) items.push([`ENGINE CHANGE AT ${g.route[g.halts[g.changeAt].idx].en.toUpperCase()}`, "#cfe8ff"]);
+    if (!g.freight) {
+      const ld = Math.round(g.load * 100);
+      items.push([`PAX ${g.passengers.toLocaleString("en-IN")} • ${ld}%`, ld > 100 ? "#ffb870" : "#cfe8ff"]);
+      items.push([`₹${Math.round(g.revenue).toLocaleString("en-IN")}`, "#ffd447"]);
+      if (g.comfort < 90) items.push([`COMFORT ${Math.round(g.comfort)}%`, g.comfort < 40 ? "#ff6b6b" : g.comfort < 70 ? "#ffb870" : "#cfe8ff"]);
+    }
 
     ctx.font = `900 11px ${FONT}`;
-    let ix = cx + cw;
+    // On a phone on its side the FPS meter sits beside the time-of-day button, in this row: stop short of it.
+    let ix = hudScale < 1 && fpsPref.get() === 1 ? Math.min(cx + cw, v.w - 112 / hudScale) : cx + cw;
     const iy = small ? v.h * 0.34 : pad + nh + 8;
     for (const [label, color] of items.reverse()) {
       const w = ctx.measureText(label).width + 18;
@@ -518,7 +653,11 @@ function drawHud(ctx: Ctx, v: View, g: LocalGame, clock: number) {
     // At the top, under the message banner, so it never covers the train.
     const dy = below + 60;
     card(ctx, dx, dy, dw, 36, 14);
-    if (g.guardReady) {
+    if (g.couple) {
+      // Coupling up: what to do next, instead of the boarding countdown.
+      const step = g.couple === 1 ? (g.reverse ? `BACK ON  ${Math.ceil(g.coupleGap)} m` : "REVERSER BACK (X)") : g.couple === 2 ? "BRAKE TEST: FULL BRAKE" : g.couple === 3 ? "BRAKE TEST: RELEASE" : "ENGINE CHANGE: UNCOUPLING";
+      txt(ctx, step, v.w / 2, dy + 18, 14, "#7ee0d2", "center", 900);
+    } else if (g.guardReady) {
       txt(ctx, "READY ✓  POWER UP", v.w / 2, dy + 18, 14, "#4cd964", "center", 900);
     } else {
       const what = g.freight ? "BRAKE CHECK" : g.doors ? "BOARDING" : g.emu ? "WAIT FOR THE BELL" : "WAIT FOR THE GUARD";

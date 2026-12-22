@@ -29,11 +29,16 @@ export const localDef: GameDef<LocalGame> = {
     [["Enter", "Space"], "depart after the guard's signal"],
     [["H"], "horn"],
     [["U"], "pantograph up / down (diesel: engine start)"],
-    [["B"], "VCB, the main circuit breaker"],
     [["N"], "sand the rails (wheel slip)"],
+    [["G"], "dynamic brake: off, 1, 2, 3 (fades below 10 km/h)"],
+    [["J"], "loco brake (SA9): off, half, full (holds the train at a stand)"],
+    [["M"], "route map on/off"],
+    [["K"], "photo mode: hide the controls, free camera (K, Esc or ✕ to come back)"],
     [["X"], "reverser: forward / reverse (stopped, power off; 15 km/h back)"],
     [["Q", "E", "Mouse drag"], "look around 360°"],
     [["P", "Esc"], "pause"],
+    [["Settings"], "Keyboard: change any of these letter keys"],
+    [["Gamepad"], "A depart, B horn, RT/LT power/brake, LB/RB camera, Y view, X reverser, d-pad left/right dynamic/loco brake, right stick look, Start pause"],
   ],
   gestures: [
     ["POWER ▲", "notch up"],
@@ -51,10 +56,14 @@ export const localDef: GameDef<LocalGame> = {
     // One ENGINE START over the speedometer (pantograph and VCB, or the diesel, behind the scenes); sand, the
     // lights and the wipers beside the controller.
     { id: "engine", label: "ENGINE START", labelOn: "ENGINE STOP", title: "Start or stop the loco (pantograph and VCB, or the diesel)", keys: ["KeyU"], group: "left" },
+    { id: "dynbrake", label: "DYN BRAKE", title: "Dynamic (regenerative) brake: off, 1, 2, 3", keys: ["KeyG"], group: "left" },
+    { id: "lbrake", label: "LOCO BRAKE", title: "Loco brake (SA9): off, half, full", keys: ["KeyJ"], group: "left" },
     { id: "sand", label: "SAND", title: "Sand the rails", keys: ["KeyN"], group: "right" },
     { id: "head", label: "HEAD", title: "Headlight on/off", keys: ["KeyL"], group: "right" },
     { id: "flasher", label: "FLASHER", title: "Hazard flasher on/off", keys: ["KeyF"], blink: true, group: "right" },
     { id: "wiper", label: "WIPER", title: "Windscreen wipers on/off", keys: ["KeyR"], group: "right" },
+    { id: "photo", label: "PHOTO", title: "Photo mode: hide the controls (K, Esc or ✕ to come back)", keys: ["KeyK"], group: "right" },
+    { id: "map", label: "MAP", title: "The route map on/off", keys: ["KeyM"], group: "right" },
     { id: "reverse", label: "REVERSE", title: "Reverser: forward or reverse (at a stand, power off)", keys: ["KeyX"], group: "right" },
   ],
   // The master controller: traction notches above the neutral gate, brake steps and emergency below it.
@@ -85,7 +94,7 @@ export const localDef: GameDef<LocalGame> = {
       { label: "Night", hour: 20.5 },
       { label: "Late night", hour: 1 },
     ],
-    get: (g) => ((g.clock / 3600) % 24 + 24) % 24,
+    get: (g) => ((g.skyClock / 3600) % 24 + 24) % 24,
     set: (g, hour, label) => g.setHour(hour, label),
   },
   camSlide: {

@@ -43,6 +43,15 @@ export interface SavedDuty {
   points: number;
   carried: number;
   passengers: number;
+  /** Ticket money taken this shift, rupees, and the ride comfort, 0-100 (older saves have neither). */
+  revenue?: number;
+  comfort?: number;
+  /** The shift's fares when this duty began (for the fares mission). */
+  revenueStart?: number;
+  /** The engine after an engine change on the way, and the halt it is still due at (-1: none left). */
+  loco?: string;
+  locoLivery?: string;
+  changeAt?: number;
   dutyPoints: number;
   rating: number;
   stats: { perfect: number; onTime: number; late: number; overshoots: number; overspeed: number };
@@ -89,6 +98,25 @@ export const announcerPref = storedNumber("indian-train-yatra:yatra-announcer");
 export const startViewPref = storedNumber("indian-train-yatra:yatra-start-view-3", 1);
 /** Realistic mode (1 on): the start-up routine, main reservoir pressure and wheel slip. */
 export const realisticPref = storedNumber("indian-train-yatra:yatra-realistic");
+/** The route map while driving (1 shown, the default). */
+export const mapPref = storedNumber("indian-train-yatra:yatra-map", 1);
+/**
+ * Driving lessons: 2 automatic (the default: on for a player with no duty done yet), 1 on, 0 off. A guided drive;
+ * they turn themselves off at the end.
+ */
+export const lessonsPref = storedNumber("indian-train-yatra:yatra-lessons", 2);
+/** Whether the lessons run: on, or automatic for a new player. */
+export const lessonsOn = (duties: number) => lessonsPref.get() === 1 || (lessonsPref.get() === 2 && duties === 0);
+/** How the time of day passes during a run: 0 real time, 1 fast (20x: an hour of sky every 3 minutes). */
+export const timeFlowPref = storedNumber("indian-train-yatra:yatra-time-flow");
+/** Breakdowns (1 on, the default): now and then a failure on the way, at most one a duty (never in free roam). */
+export const failuresPref = storedNumber("indian-train-yatra:yatra-failures", 1);
+/** A loco-hauled duty starts with the engine ahead of its coaches, to back on and couple up (1, the default) or coupled (0). */
+export const couplingPref = storedNumber("indian-train-yatra:yatra-coupling", 1);
+/** An engine change at a big station on about half the loco-hauled duties (1, the default) or never (0). */
+export const engineChangePref = storedNumber("indian-train-yatra:yatra-engine-change", 1);
+/** Free roam (1 on): no timetable pressure and no score lost: signals clear, halts optional. */
+export const freeRoamPref = storedNumber("indian-train-yatra:yatra-free-roam");
 /** Weather: 0 Auto (by the line and the hour), 1 Clear, 2 Monsoon rain, 3 Fog. */
 export const weatherPref = storedNumber("indian-train-yatra:yatra-weather");
 export const WEATHERS = ["Auto", "Clear", "Rain", "Fog"] as const;

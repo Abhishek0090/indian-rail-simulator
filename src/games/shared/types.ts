@@ -169,6 +169,10 @@ export interface ArcadeGame {
   look?(yaw: number, pitch: number): void;
   /** Locomotive sound (Indian Rail Simulator), polled every frame. */
   readonly locoSound?: LocoSound;
+  /** Photo mode: the shell hides every control and panel over the 3D view, leaving one small way out. */
+  readonly photo?: boolean;
+  /** Leaves photo mode (the shell's exit button, and pausing). */
+  endPhoto?(): void;
   /** Train rumble loudness, 0..1, polled every frame. */
   readonly rumble?: number;
   /** Rain loudness, 0..1, polled every frame. */
@@ -183,6 +187,8 @@ export interface ArcadeGame {
   dash?(id: string): void;
   /** Whether a dashboard switch is on, for its button. */
   dashOn?(id: string): boolean;
+  /** A word for a switch's button that shows its level ("DYN BRK 2"), or null for its own label. */
+  dashLabel?(id: string): string | null;
 }
 
 /** Engine coordinates to screen pixels, for drawing 2D labels over a 3D scene. */

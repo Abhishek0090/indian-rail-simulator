@@ -118,6 +118,13 @@ export const xzeroMode = storedNumber("indian-train-yatra:xzero-mode");
 export const xzeroLevel = storedNumber("indian-train-yatra:xzero-level", 1);
 export const xzeroBoard = storedNumber("indian-train-yatra:xzero-board");
 export const mutedPref = storedNumber("indian-train-yatra:muted");
+/** Vibration on phones that have it (1 on, the default): the lever's notches, warnings, crashes. */
+export const vibratePref = storedNumber("indian-train-yatra:vibrate", 1);
+/** A buzz on a phone that can (Android browsers; iPhones ignore it), unless Vibration is off. */
+export function buzz(pattern: number | number[]) {
+  if (vibratePref.get() !== 1 || typeof navigator === "undefined") return;
+  navigator.vibrate?.(pattern);
+}
 /** The frames-per-second meter in a duty (1 shown, the default). */
 export const fpsPref = storedNumber("indian-train-yatra:show-fps", 1);
 /** The player profile shared by every game's menu, on this device only. */

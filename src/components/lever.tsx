@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { buzz } from "@/lib/stored";
 import type { LeverDef } from "../games/shared/types";
 
 // The plate, in SVG units: a straight gated slot down the right, the notches engraved to its left, and a T-handle
@@ -45,7 +46,7 @@ export function Lever({ def, value, onSet }: { def: LeverDef; value: number; onS
     if (v === shown) return;
     setShown(v);
     onSet(v);
-    navigator.vibrate?.(strong ? 40 : 8);
+    buzz(strong ? 40 : 8);
   };
   const pick = (clientY: number) => {
     const box = svg.current?.getBoundingClientRect();

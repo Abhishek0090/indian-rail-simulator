@@ -2680,7 +2680,7 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
   /** Light factors for the weather and the hour, applied on top of the day or evening preset. */
   const wx = { hemi: 1, sun: 1, env: 1, night: false };
   const setWeather = (g: LocalGame) => {
-    const hour = (g.clock / 3600) % 24;
+    const hour = (g.skyClock / 3600) % 24;
     const night = hour >= 19.3 || hour < 5;
     const key = `${g.weather}|${night}`;
     if (key === wxKey) return;
@@ -2713,7 +2713,7 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
     sky.visible = !foggy;
     heavens.visible = !foggy;
     if (!foggy) {
-      const horizon = paintSky((g.clock / 3600) % 24, rainy);
+      const horizon = paintSky((g.skyClock / 3600) % 24, rainy);
       skyMat.color.copy(horizon);
       fog.color.copy(horizon);
     }
@@ -3726,7 +3726,7 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
       origin = g.pos;
       const theme = rangeAt(g.routeDef.themes, g.kmAt(g.pos), "plains");
       // The hour of the train's clock: evening colours at dusk and dawn and through the night.
-      const hour = (g.clock / 3600) % 24;
+      const hour = (g.skyClock / 3600) % 24;
       setWeather(g);
       setSky(hour >= 17 || hour < 6, theme !== "suburban", theme === "plains" || (theme === "town" && g.routeDef.id === "agra"));
       applyWeatherSky(g);
@@ -3762,6 +3762,9 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
       }
       const waiting = modelsWait();
       train.visible = !waiting;
+      // Coupling up: the coaches stand back by the gap while the engine backs on.
+      const rakePart = train.userData.rake as THREE.Object3D | undefined;
+      if (rakePart) rakePart.position.z = g.coupleGap;
       // The driver's seat: in the EMU's cab, the electric's cab behind its nose, or the diesel's cab behind the short hood.
       const eye = g.emu ? { y: BODY_Y0 + 1.9, z: 2.1 } : eyeOf(g);
       const cabSet = g.emu ? emuCab : locoCabs[cabOf(g)];
@@ -3814,10 +3817,16 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
         wheels = [];
         train.traverse((o) => {
           // "wheel", or numbered by the model loader (wheel_1...).
-          if (/^wheel/.test(o.name)) wheels.push(o);
+          if (/^wheel/.test(o.name)) {
+            let p: THREE.Object3D | null = o;
+            while (p && !p.userData.isRake) p = p.parent;
+            o.userData.inRake = !!p;
+            wheels.push(o);
+          }
         });
       }
-      for (const w of wheels) w.rotation.x = -g.pos / ((w.userData.r as number) || 0.55);
+      // The coaches' wheels stay still while they stand, waiting for the engine.
+      for (const w of wheels) w.rotation.x = -(w.userData.inRake ? g.pos - g.coupleGap : g.pos) / ((w.userData.r as number) || 0.55);
       headBeam.position.x = noseX;
       headBeam.target.position.x = noseX;
       ballastTex.offset.y = (g.pos / SLEEPER_TILE) % 1;
@@ -3915,7 +3924,7 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
       if (g.emu) {
         cabSet.power.rotation.x = -Math.max(0, g.notch) * 0.18;
         cabSet.brake.rotation.y = Math.min(0, g.notch) * 0.22;
-      } else poseDesk(locoCabs[cabOf(g)].desk, g.notch);
+      } else poseDesk(locoCabs[cabOf(g)].desk, g.notch, g.locoBrakeApplied);
       // Sunlight from the sun's place in the sky (warm when it is low); moonlight, pale blue, at night. Never
       // lower than about 20 degrees, so the shadows stay readable.
       const byDay = sunDir.y > -0.03;
@@ -3988,7 +3997,7 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
         fov = portrait ? 72 : 55;
       } else if (mode === "window") {
         // A window seat a few coaches back, looking out and a little ahead (the HUD draws the window and its bars).
-        const zc = g.emu ? CAR_LEN * 2.5 : Math.min(g.trainLen * 0.4, LOCOS[g.rake.loco].len + 30);
+        const zc = (g.emu ? CAR_LEN * 2.5 : Math.min(g.trainLen * 0.4, LOCOS[g.rake.loco].len + 30)) + g.coupleGap;
         want.set(-(BODY_W / 2 - 0.35), BODY_Y0 + 1.55, zc);
         const yaw = Math.PI / 2 - 0.3 + lookYaw;
         const pitch = -0.06 + lookPitch;
@@ -3996,9 +4005,10 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
         fov = (portrait ? 78 : 62) / z;
       } else if (mode === "rear") {
         // From the last coach, watching the line run away behind.
-        want.set(-0.4, 3.3, g.trainLen + 1.2);
+        const tail = g.trainLen + 1.2 + g.coupleGap;
+        want.set(-0.4, 3.3, tail);
         const yaw = lookYaw;
-        look.set(Math.sin(yaw) * 30, 1.4 + lookPitch * 20, g.trainLen + 1.2 + Math.cos(yaw) * 30);
+        look.set(Math.sin(yaw) * 30, 1.4 + lookPitch * 20, tail + Math.cos(yaw) * 30);
         fov = (portrait ? 78 : 60) / z;
       } else if (mode === "track") {
         // A camera on a post by the line: the train runs past it, then it jumps ahead again.

@@ -8,6 +8,8 @@ import type { View } from "@/games/shared/scene";
 import type { Action, ArcadeGame, ButtonIcon, GameDef, GameMenu, HomeUiProps, Meter, Scene3D, SetupGroup, Speech } from "@/games/shared/types";
 import { speakLines } from "@/lib/speech";
 import { fpsPref, mutedPref } from "@/lib/stored";
+import { startGamepad } from "@/lib/gamepad";
+import { startKeymap } from "@/lib/keymap";
 import {
   firstFrameReady,
   gameReady,
@@ -46,6 +48,10 @@ interface Hud {
   meter: Meter | null;
   /** Which dashboard switches are on, in GameDef.dash order. */
   dash: boolean[];
+  /** Each switch's level word, when the game gives one (GameArcade.dashLabel). */
+  dashLabels: (string | null)[];
+  /** Photo mode: the controls hidden. */
+  photo: boolean;
   /** Where the game's controller lever stands (GameDef.lever). */
   lever: number;
   /** The camera slider's place, or null when it is hidden (GameDef.camSlide). */
@@ -89,7 +95,7 @@ function speak(lines: Speech[]) {
   if (!soundOff()) speakLines(lines);
 }
 
-const EMPTY_HUD: Hud = { menu: null, tick: 0, score: 0, coins: 0, distance: 0, lifelines: 1, chase: false, meter: null, dash: [], lever: 0, camSlide: null, hour: 12 };
+const EMPTY_HUD: Hud = { menu: null, tick: 0, score: 0, coins: 0, distance: 0, lifelines: 1, chase: false, meter: null, dash: [], dashLabels: [], photo: false, lever: 0, camSlide: null, hour: 12 };
 /** Pixels of drag for full speed on the floating joystick. */
 const STICK_PX = 56;
 
@@ -228,6 +234,8 @@ export function GameShell({ def }: { def: GameDef }) {
       chase: g.chaseT > 0,
       meter: def.meter?.(g) ?? null,
       dash: def.dash?.map((d) => !!g.dashOn?.(d.id)) ?? [],
+      dashLabels: def.dash?.map((d) => g.dashLabel?.(d.id) ?? null) ?? [],
+      photo: !!g.photo,
       lever: def.lever?.get(g) ?? 0,
       camSlide: def.camSlide?.get(g) ?? null,
       hour: def.timeOfDay?.get(g) ?? 12,
@@ -597,6 +605,11 @@ export function GameShell({ def }: { def: GameDef }) {
     };
   }, [def, pause, readHud]);
 
+  // A game controller: its buttons and sticks press the same keys (src/lib/gamepad.ts).
+  useEffect(() => startGamepad(), []);
+  // The player's own keys (Settings > Keyboard) stand in for the game's (src/lib/keymap.ts).
+  useEffect(() => startKeymap(), []);
+
   // Keyboard: arrows / WASD / Space, P or Esc to pause, Enter to start.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -604,6 +617,8 @@ export function GameShell({ def }: { def: GameDef }) {
       if (s === "playing") {
         if (e.code === "KeyP" || e.code === "Escape") {
           if (e.code !== "Escape" || !PLAYABLES_BUILD) e.preventDefault();
+          // Out of photo mode first, so the pause screen shows.
+          gameRef.current?.endPhoto?.();
           pause();
           return;
         }
@@ -865,7 +880,7 @@ export function GameShell({ def }: { def: GameDef }) {
   return (
     <main
       ref={mainRef}
-      className="game"
+      className={screen === "playing" && hud.photo ? "game photo-mode" : "game"}
       style={style}
       onMouseDown={(e) => {
         if (!def.pointerLock || document.pointerLockElement !== mainRef.current) return;
@@ -892,6 +907,21 @@ export function GameShell({ def }: { def: GameDef }) {
     >
       {def.scene3d && <canvas ref={glRef} className="game-canvas" aria-hidden />}
       <canvas ref={canvasRef} className="game-canvas" aria-label={def.canvasLabel} role="img" />
+      {screen === "playing" && hud.photo && (
+        <button
+          type="button"
+          className="photo-exit"
+          title="Leave photo mode (K)"
+          aria-label="Leave photo mode"
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            e.preventDefault();
+            gameRef.current?.endPhoto?.();
+          }}
+        >
+          ✕
+        </button>
+      )}
 
       {screen === "playing" && (
         <>
@@ -1039,7 +1069,7 @@ export function GameShell({ def }: { def: GameDef }) {
           )}
           {def.dash?.some((d) => d.group) &&
             (["left", "right"] as const).map((grp) => (
-              <DashPanel key={grp} grp={grp} dash={def.dash!} on={hud.dash} open={dashOpen[grp === "left" ? 0 : 1] === "1"} onPress={pressDash} />
+              <DashPanel key={grp} grp={grp} dash={def.dash!} on={hud.dash} labels={hud.dashLabels} open={dashOpen[grp === "left" ? 0 : 1] === "1"} onPress={pressDash} />
             ))}
           {hud.meter && <MeterBar meter={hud.meter} />}
           {def.pointerLock && !locked && !hud.menu && <div className="aim-hint">Click to aim</div>}
@@ -1274,7 +1304,7 @@ function TimeOfDay({ def, hour, onPick }: { def: NonNullable<GameDef["timeOfDay"
   );
 }
 
-function DashPanel({ grp, dash, on, open, onPress }: { grp: "left" | "right"; dash: NonNullable<GameDef["dash"]>; on: boolean[]; open: boolean; onPress: (id: string) => void }) {
+function DashPanel({ grp, dash, on, labels, open, onPress }: { grp: "left" | "right"; dash: NonNullable<GameDef["dash"]>; on: boolean[]; labels: (string | null)[]; open: boolean; onPress: (id: string) => void }) {
   const items = dash.map((d, i) => ({ d, i })).filter((x) => (x.d.group ?? "left") === grp);
   if (!items.length) return null;
   return (
@@ -1307,7 +1337,7 @@ function DashPanel({ grp, dash, on, open, onPress }: { grp: "left" | "right"; da
               onPress(d.id);
             }}
           >
-            {on[i] && d.labelOn ? d.labelOn : d.label}
+            {labels[i] ?? (on[i] && d.labelOn ? d.labelOn : d.label)}
           </button>
         ))}
     </div>

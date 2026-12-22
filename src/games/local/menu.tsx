@@ -5,8 +5,9 @@ import { type CSSProperties, useEffect, useState, useSyncExternalStore } from "r
 
 import { Controls, Icon, Panel, TopBar, Toggle, useBrowser, useMenuDialogs } from "@/components/menu-parts";
 
+import { captureNextKey, keymapPref, keyName } from "@/lib/keymap";
 import { speakLines, voiceNames } from "@/lib/speech";
-import { fpsPref } from "@/lib/stored";
+import { fpsPref, vibratePref } from "@/lib/stored";
 import { AUTHOR } from "../shared/constants";
 import type { HomeUiProps } from "../shared/types";
 
@@ -34,12 +35,22 @@ import {
   WEATHERS,
   weatherPref,
   realisticPref,
+  freeRoamPref,
+  couplingPref,
+  engineChangePref,
+  failuresPref,
+  timeFlowPref,
+  lessonsOn,
+  lessonsPref,
   startViewPref,
   voicePref,
   ANNOUNCE_MODES,
   ANNOUNCE_VALUE,
   xpPref,
 } from "./progress";
+import { ACHIEVEMENTS, achieved, achievedPref } from "./achievements";
+import { assignKey, boundKey, KEY_ACTIONS, resetKeys } from "./keys";
+import { missionsPref, todaysMissions } from "./missions";
 import { ROUTES } from "./routes";
 import { LOCOS, PRESETS } from "./trains";
 import { ROUTE_COLORS, RouteMap } from "./route-map";
@@ -52,7 +63,7 @@ import { RakeStrip, short } from "./yard";
  * (the title-screen demo) on the right. Play, Garage, Routes, Popular routes and Settings open as panels.
  */
 
-type Tab = "home" | "play" | "garage" | "routes" | "popular" | "settings";
+type Tab = "home" | "play" | "garage" | "routes" | "popular" | "missions" | "achievements" | "settings";
 
 /**
  * A real photo for the right of the menu: public/menu-wap7.jpg (a path relative to the game page, so it
@@ -291,6 +302,44 @@ function PlayWizard({ step, setStep, start, busy, toGarage }: { step: number; se
 }
 
 /** Day / night and weather: on the Play screen with the duty, and in Settings (the same saved choice). */
+/** Settings > Keyboard: each cab key, and a button to press a new one for it. */
+function KeyboardKeys() {
+  const map = keymapPref.useValue();
+  const [listen, setListen] = useState<string | null>(null);
+  const [note, setNote] = useState("");
+  useEffect(() => {
+    if (!listen) return;
+    captureNextKey((code) => {
+      setListen(null);
+      if (code === "Escape") return setNote("");
+      setNote(assignKey(listen, code) ?? "");
+    });
+    return () => captureNextKey(null);
+  }, [listen]);
+  return (
+    <div className="ym-setting ym-keys">
+      <span>
+        <b>Keyboard</b>
+        <small>{listen ? "Press the new key (Esc to cancel)" : note || "Click a key to change it. A key another action has swaps with it. The arrows, Enter, Space and Esc stay as they are; a gamepad is not affected."}</small>
+      </span>
+      <div className="ym-keygrid" data-map={map}>
+        {KEY_ACTIONS.map((a) => {
+          const k = boundKey(a.code);
+          return (
+            <button key={a.code} type="button" className={listen === a.code ? "on" : k !== a.code ? "moved" : ""} onClick={() => { setNote(""); setListen(listen === a.code ? null : a.code); }}>
+              <span>{a.label}</span>
+              <kbd>{listen === a.code ? "…" : keyName(k)}</kbd>
+            </button>
+          );
+        })}
+      </div>
+      <button type="button" className="ym-keyreset" disabled={map === "{}"} onClick={() => { resetKeys(); setNote(""); }}>
+        Reset keys
+      </button>
+    </div>
+  );
+}
+
 function Conditions() {
   const timeOfDay = Math.round(timePref.useValue());
   const weather = Math.round(weatherPref.useValue());
@@ -422,16 +471,31 @@ function Menu(props: HomeUiProps) {
   const announceMode = Math.round(voicePref.useValue());
   const voice = announceMode === 1;
   const realistic = realisticPref.useValue() === 1;
+  const freeRoam = freeRoamPref.useValue() === 1;
+  const failures = failuresPref.useValue() === 1;
+  const coupling = couplingPref.useValue() === 1;
+  const engineChange = engineChangePref.useValue() === 1;
+  const fastSky = timeFlowPref.useValue() === 1;
+  lessonsPref.useValue();
+  const lessons = lessonsOn(duties);
   const fpsOn = fpsPref.useValue() === 1;
+  const vibrateOn = vibratePref.useValue() === 1;
   const startView = Math.round(startViewPref.useValue());
   const graphics = Math.round(graphicsPref.useValue());
   const kavach = kavachPref.useValue() !== 0;
   const go = (t: Tab) => setTab((cur) => (cur === t ? "home" : t));
+  achievedPref.useValue();
+  const badges = achieved();
+  missionsPref.useValue();
+  const missions = todaysMissions();
+  const missionsDone = missions.filter((m) => m.done).length;
   const nav: { id: Exclude<Tab, "home">; label: string; hint: string }[] = [
     { id: "play", label: "Play", hint: "Pick your route and train" },
     { id: "garage", label: "Garage", hint: "Engines, liveries and coaches" },
     { id: "routes", label: "Routes", hint: `${ROUTES.length} lines across India` },
     { id: "popular", label: "Popular routes", hint: "Famous trains, one tap" },
+    { id: "missions", label: "Missions", hint: `${missionsDone} of ${missions.length} done today` },
+    { id: "achievements", label: "Achievements", hint: `${badges.size} of ${ACHIEVEMENTS.length} earned` },
     { id: "settings", label: "Settings", hint: "Sound, weather, Kavach and graphics" },
   ];
 
@@ -575,12 +639,51 @@ function Menu(props: HomeUiProps) {
         </Panel>
       )}
 
+      {tab === "missions" && (
+        <Panel title="Today's missions" sub="Finish a duty that meets one to earn its coins. New missions every day at midnight." onBack={() => setTab("home")}>
+          <div className="ym-badges">
+            {missions.map((m) => (
+              <div key={m.id} className={m.done ? "ym-badge on" : "ym-badge open"}>
+                <Icon name="missions" />
+                <span>
+                  <b>{m.title}</b>
+                  <small>{m.done ? `Done: 🪙 ${m.reward} earned` : `Reward 🪙 ${m.reward}`}</small>
+                </span>
+              </div>
+            ))}
+          </div>
+        </Panel>
+      )}
+
+      {tab === "achievements" && (
+        <Panel title="Achievements" sub={`${badges.size} of ${ACHIEVEMENTS.length} earned on this device.`} onBack={() => setTab("home")}>
+          <div className="ym-badges">
+            {ACHIEVEMENTS.map((a) => (
+              <div key={a.id} className={badges.has(a.id) ? "ym-badge on" : "ym-badge"}>
+                <Icon name="achievements" />
+                <span>
+                  <b>{a.title}</b>
+                  <small>{a.desc}</small>
+                </span>
+              </div>
+            ))}
+          </div>
+        </Panel>
+      )}
+
       {tab === "settings" && (
         <Panel title="Settings" sub="Saved on this device." onBack={() => setTab("home")}>
           <div className="ym-settings">
             {props.showMute && <Toggle label="Sound" sub="Engine, horn, chimes and effects" on={!props.muted} set={() => props.toggleMute()} />}
+            <Toggle label="Vibration" sub="On phones that have it: the lever's notches, warnings and crashes" on={vibrateOn} set={(v) => vibratePref.set(v ? 1 : 0)} />
             <Toggle label="FPS meter" sub="Frames per second at the top right while you drive" on={fpsOn} set={(v) => fpsPref.set(v ? 1 : 0)} />
+            <Toggle label="Driving lessons" sub="A guided drive: the guard, the brakes, power, limits and signals, the horn, stopping at the halt. They turn off when done" on={lessons} set={(v) => lessonsPref.set(v ? 1 : 0)} />
             <Toggle label="Realistic mode" sub="Start-up routine (pantograph, VCB, air pressure) and wheel slip" on={realistic} set={(v) => realisticPref.set(v ? 1 : 0)} />
+            <Toggle label="Free roam" sub="Drive as you like: every signal clear, halts optional, no points lost" on={freeRoam} set={(v) => freeRoamPref.set(v ? 1 : 0)} />
+            <Toggle label="Fast time of day" sub="The sky's day runs 20 times as fast (an hour every 3 minutes): watch evening turn to night on one run. The timetable keeps real time" on={fastSky} set={(v) => timeFlowPref.set(v ? 1 : 0)} />
+            <Toggle label="Breakdowns" sub="Now and then on the way: an overhead power trip, a diesel shutdown, a hot axle, a failed signal or binding brakes" on={failures} set={(v) => failuresPref.set(v ? 1 : 0)} />
+            <Toggle label="Couple up at the start" sub="Loco-hauled trains: your engine waits ahead of its coaches. Back on gently (under 5 km/h), then do the brake test" on={coupling} set={(v) => couplingPref.set(v ? 1 : 0)} />
+            <Toggle label="Engine change on the way" sub="On about half the loco-hauled duties: at a big station your engine comes off and a fresh one (another class) backs on" on={engineChange} set={(v) => engineChangePref.set(v ? 1 : 0)} />
             <div className="ym-setting">
               <span>
                 <b>Station announcements</b>
@@ -610,6 +713,7 @@ function Menu(props: HomeUiProps) {
             </div>
             <Toggle label="Kavach (train protection)" sub="Shows the speed allowed and brakes the train itself before a red signal or a limit" on={kavach} set={(v) => kavachPref.set(v ? 1 : 0)} />
             <Conditions />
+            <KeyboardKeys />
             <div className="ym-setting">
               <span>
                 <b>Graphics</b>
