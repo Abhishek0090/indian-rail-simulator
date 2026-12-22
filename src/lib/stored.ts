@@ -120,6 +120,8 @@ export const xzeroBoard = storedNumber("indian-train-yatra:xzero-board");
 export const mutedPref = storedNumber("indian-train-yatra:muted");
 /** Vibration on phones that have it (1 on, the default): the lever's notches, warnings, crashes. */
 export const vibratePref = storedNumber("indian-train-yatra:vibrate", 1);
+/** Recorded sounds (public/sounds/*.mp3): 1 fetch and play them, 0 never ask for them (built-in sounds only). */
+export const recordedSoundsPref = storedNumber("indian-train-yatra:recorded-sounds", 1);
 /** A buzz on a phone that can (Android browsers; iPhones ignore it), unless Vibration is off. */
 export function buzz(pattern: number | number[]) {
   if (vibratePref.get() !== 1 || typeof navigator === "undefined") return;

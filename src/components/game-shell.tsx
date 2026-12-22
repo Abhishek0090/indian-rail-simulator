@@ -9,7 +9,7 @@ import type { Action, ArcadeGame, ButtonIcon, GameDef, GameMenu, HomeUiProps, Me
 import { speakLines } from "@/lib/speech";
 import { fpsPref, mutedPref } from "@/lib/stored";
 import { startGamepad } from "@/lib/gamepad";
-import { startKeymap } from "@/lib/keymap";
+import { shownCode, startKeymap } from "@/lib/keymap";
 import {
   firstFrameReady,
   gameReady,
@@ -1048,7 +1048,7 @@ export function GameShell({ def }: { def: GameDef }) {
                   <button
                     key={d.id}
                     type="button"
-                    title={`${d.title} (${d.keys.map((k) => k.replace("Key", "")).join(" / ")})`}
+                    title={`${d.title} (${d.keys.map(shownCode).join(" / ")})`}
                     aria-label={d.title}
                     aria-pressed={on}
                     className={`dash-btn dash-${d.id}${on ? " on" : ""}${on && d.blink ? " blink" : ""}`}
@@ -1327,7 +1327,7 @@ function DashPanel({ grp, dash, on, labels, open, onPress }: { grp: "left" | "ri
           <button
             key={d.id}
             type="button"
-            title={`${d.title} (${d.keys.map((k) => k.replace("Key", "")).join(" / ")})`}
+            title={`${d.title} (${d.keys.map(shownCode).join(" / ")})`}
             aria-label={d.title}
             aria-pressed={!!on[i]}
             className={`dash-btn dash-${d.id}${on[i] ? " on" : ""}${on[i] && d.blink ? " blink" : ""}`}

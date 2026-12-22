@@ -100,6 +100,11 @@ export interface LocoSound {
   passing?: { dist: number; closing: number } | null;
   /** 0 out on the line to 1 alongside the platform of the next or current halt. */
   platform?: number;
+  /**
+   * Where the camera hears the train from (outside views): metres to the engine and to the nearest part of the
+   * train, the engine's side on screen (-1 left, 1 right), and how fast the engine is closing on the camera (m/s).
+   */
+  listen?: { dist: number; trainDist: number; pan: number; closing: number } | null;
 }
 
 /** The front of the train running over a rail joint or a set of points. */

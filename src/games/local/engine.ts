@@ -175,10 +175,18 @@ export class LocalGame implements ArcadeGame {
   notch: Notch = -4;
   passengers = 0;
   carried = 0;
+  /** Where the camera hears the train from (set by the scene each frame; null in the cab). */
+  listen: { dist: number; trainDist: number; pan: number; closing: number } | null = null;
   /** Coupling at the start: 0 coupled, 1 the engine backing onto its coaches, 2 brake test (apply), 3 brake test (release). */
   couple = 0;
   /** Where the engine's nose stands once coupled: the train's place at the platform. */
   private coupleHome = 0;
+  /** Where the engine stood when told to couple up: it may not run on forwards past here (to the starter). */
+  private coupleStart = 0;
+  /** The controller's recent positions (seconds into the duty, notch): a big swing in a moment is a harsh ride. */
+  private notchTrail: [number, number][] = [];
+  /** Seconds before another harsh swing can count. */
+  private harshT = 0;
   /** The halt (index into halts) where the engine is changed on this duty, or -1. */
   changeAt = -1;
   /** Seconds left of the old engine being uncoupled (stage 4). */
@@ -370,6 +378,7 @@ export class LocalGame implements ArcadeGame {
       this.coupleHome = this.pos;
       this.pos += gap;
       this.furthest = this.pos;
+      this.coupleStart = this.pos;
       this.couple = 1;
       this.say("COUPLE UP", `Your engine is ${gap} m ahead of its coaches. Reverser back (X), power gently, buffer up under 5 km/h. SIDE view (C) shows the gap`, "info");
     }
@@ -742,6 +751,7 @@ export class LocalGame implements ArcadeGame {
       hits: this.hits,
       passing: this.passingNow(),
       platform: this.platformNear(),
+      listen: this.listen,
     };
   }
 
@@ -2240,8 +2250,9 @@ export class LocalGame implements ArcadeGame {
       if (this.v > REVERSE_KMH / 3.6 - 0.3 && a > 0) a = 0;
       if (this.v > REVERSE_KMH / 3.6) a = Math.min(a, -0.4);
     }
+    const v0 = this.v;
     this.v = Math.max(0, this.v + a * dt);
-    if (!this.freight) this.ride(dt);
+    if (!this.freight) this.ride(dt, v0);
     // The air brakes hiss as the train comes to a stand after a run.
     if (this.v > 3) this.rolled = true;
     else if (this.v === 0 && this.rolled) {
@@ -2450,6 +2461,7 @@ export class LocalGame implements ArcadeGame {
       this.coupleHome = this.pos;
       this.pos += gap;
       this.furthest = this.pos;
+      this.coupleStart = this.pos;
       this.v = 0;
       this.reverse = false;
       this.couple = 1;
@@ -2457,6 +2469,14 @@ export class LocalGame implements ArcadeGame {
       return;
     }
     if (this.couple === 1) {
+      // The wrong way: forwards, away from the coaches and up to the starter signal. Stopped short of it.
+      if (this.pos > this.coupleStart + 12) {
+        this.pos = this.coupleStart + 12;
+        this.v = 0;
+        this.notch = -4;
+        this.say("WRONG WAY", "The coaches are behind you: reverser back (X), then power gently", "bad");
+        return;
+      }
       if (this.pos > this.coupleHome) return;
       const k = this.kmh;
       this.pos = this.coupleHome;
@@ -2657,8 +2677,27 @@ export class LocalGame implements ArcadeGame {
   }
 
   /** Fares by the kilometre, and the ride: a jolt costs comfort, and the passengers say so. */
-  private ride(dt: number) {
+  private ride(dt: number, v0: number) {
     this.revenue += (this.passengers * this.fareRate * this.v * dt) / 1000;
+    // Harsh handling: the controller swung five notches or more within about a second on the move (full power
+    // straight to full brake, or the brake thrown off at once). Notch by notch it never counts.
+    this.harshT = Math.max(0, this.harshT - dt);
+    const trail = this.notchTrail;
+    trail.push([this.t, this.notch]);
+    while (trail.length && this.t - trail[0][0] > 0.9) trail.shift();
+    if (this.v > 3 && v0 > 3 && this.harshT === 0) {
+      let lo = Infinity;
+      let hi = -Infinity;
+      for (const [, n] of trail) {
+        lo = Math.min(lo, n);
+        hi = Math.max(hi, n);
+      }
+      if (hi - lo >= 5) {
+        this.harshT = 2;
+        this.comfort = Math.max(0, this.comfort - (hi - lo - 4) * 3);
+        if (!this.banner) this.say("HARSH HANDLING", "Passengers thrown about: move the controller a notch at a time", "bad");
+      }
+    }
     // Past full service into emergency: luggage and tea everywhere (worse with people standing).
     if (this.brakeFrac > 1.05 && this.v > 0.5) this.comfort = Math.max(0, this.comfort - 3 * (this.load > 1 ? 1.5 : 1) * dt);
     else if (this.v > 0) this.comfort = Math.min(100, this.comfort + 0.25 * dt);

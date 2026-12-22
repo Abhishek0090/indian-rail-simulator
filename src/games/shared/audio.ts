@@ -1,3 +1,5 @@
+import { recordedSoundsPref } from "@/lib/stored";
+
 import { LoopVoice, PA_TUNE_S, SampleBank, type SlotId } from "./samples";
 import type { LocoSound, Sound, TrackHit } from "./types";
 
@@ -16,6 +18,8 @@ export class Sfx {
   /** The background station PA: its recording, and the one playing now. */
   private paBufs = new Map<string, AudioBuffer>();
   private paLoading = false;
+  /** Announcement files that could not be had (blocked or missing): not asked for again. */
+  private paFailed = new Set<string>();
   /** The announcement recording chosen for the next play (one of sounds/station-pa*.mp3). */
   private paPick: string | null = null;
   private paNode: { src: AudioBufferSourceNode; gain: GainNode } | null = null;
@@ -23,6 +27,11 @@ export class Sfx {
   private bank: SampleBank | null = null;
   /** The train's own sounds: through the cab filter, with a tunnel echo send. */
   private trainBus: GainNode | null = null;
+  /** The train's own sounds heard from the camera: quieter and duller with distance, panned, Doppler on the loops. */
+  private trainOut: GainNode | null = null;
+  private distLp: BiquadFilterNode | null = null;
+  private panner: StereoPannerNode | null = null;
+  private readonly trainPitch = { value: 1 };
   private cabFilter: BiquadFilterNode | null = null;
   private tunnelSend: GainNode | null = null;
   private loops = new Map<SlotId, LoopVoice>();
@@ -71,9 +80,11 @@ export class Sfx {
    */
   private playPa() {
     if (!this.ctx || !this.master || this.muted || this.paNode) return;
+    if (recordedSoundsPref.get() !== 1) return;
     if (!this.paPick) {
-      const list = this.bank?.filesLike("station-pa") ?? [];
-      this.paPick = list.length ? list[Math.floor(Math.random() * list.length)] : "station-pa.mp3";
+      const list = (this.bank?.filesLike("station-pa") ?? []).filter((f) => !this.paFailed.has(f));
+      if (!list.length) return;
+      this.paPick = list[Math.floor(Math.random() * list.length)];
     }
     const file = this.paPick;
     const paBuf = this.paBufs.get(file);
@@ -89,7 +100,8 @@ export class Sfx {
           this.playPa();
         })
         .catch(() => {
-          // No file (or no decoder): the station is just quieter.
+          // No file, blocked, or no decoder: the station is just quieter, and this file is not asked for again.
+          this.paFailed.add(file);
           this.paPick = null;
         })
         .finally(() => {
@@ -139,7 +151,17 @@ export class Sfx {
     lp.type = "lowpass";
     lp.frequency.value = 16000;
     lp.Q.value = 0.4;
-    bus.connect(lp).connect(master);
+    const out = ctx.createGain();
+    const dlp = ctx.createBiquadFilter();
+    dlp.type = "lowpass";
+    dlp.frequency.value = 18000;
+    dlp.Q.value = 0.3;
+    const pan = ctx.createStereoPanner();
+    out.connect(dlp).connect(pan).connect(master);
+    this.trainOut = out;
+    this.distLp = dlp;
+    this.panner = pan;
+    bus.connect(lp).connect(out);
     // Tunnel: a 1.6 s decaying echo, sent from the train bus only while inside.
     const conv = ctx.createConvolver();
     const len = Math.floor(ctx.sampleRate * 1.6);
@@ -165,7 +187,7 @@ export class Sfx {
   private loop(id: SlotId, out?: AudioNode) {
     let v = this.loops.get(id);
     if (!v && this.ctx && this.bank) {
-      v = new LoopVoice(this.ctx, this.bank, id, out ?? this.trainBus ?? this.master!);
+      v = new LoopVoice(this.ctx, this.bank, id, out ?? this.trainBus ?? this.master!, out ? null : this.trainPitch);
       this.loops.set(id, v);
     }
     return v ?? null;
@@ -197,8 +219,8 @@ export class Sfx {
   }
 
   /** A horn: the recording if there is one, else the synthesised one. Other trains' horns shift with their speed. */
-  private hornOf(id: SlotId, synth: (pitch: number, vol: number) => void, pitch = 1, vol = 1) {
-    if (this.sample(id, { vol: 0.7 * vol, rate: pitch })) return;
+  private hornOf(id: SlotId, synth: (pitch: number, vol: number) => void, pitch = 1, vol = 1, out?: AudioNode) {
+    if (this.sample(id, { vol: 0.7 * vol, rate: pitch, out })) return;
     // No recording for this loco's horn: the recorded diesel horn (horn-alco) stands in for the loco horns.
     if ((id === "horn-wap7" || id === "horn-emd") && this.sample("horn-alco", { vol: 0.7 * vol, rate: pitch })) return;
     synth(pitch, vol);
@@ -269,6 +291,16 @@ export class Sfx {
     const t = this.ctx.currentTime;
     const inside = !!s?.inside;
     this.cabFilter?.frequency.setTargetAtTime(inside ? 2400 : 16000, t, 0.3);
+    // Heard from the camera: full alongside (or in the cab), fading and duller further off, from its side of the
+    // screen; the recorded loops pitched up as the engine comes, down as it goes.
+    const L = inside ? null : (s?.listen ?? null);
+    const fall = (d: number) => Math.min(1, Math.pow(22 / Math.max(22, d), 1.15));
+    const level = L ? Math.max(fall(L.dist), 0.55 * fall(L.trainDist)) : 1;
+    this.trainOut?.gain.setTargetAtTime(level, t, 0.06);
+    const heardAt = L ? Math.min(L.dist, L.trainDist * 1.4) : 0;
+    this.distLp?.frequency.setTargetAtTime(heardAt < 30 ? 18000 : Math.max(1300, 18000 * Math.pow(30 / heardAt, 0.9)), t, 0.1);
+    this.panner?.pan.setTargetAtTime(L ? L.pan : 0, t, 0.06);
+    this.trainPitch.value = L ? 343 / (343 - Math.max(-80, Math.min(80, L.closing))) : 1;
     this.tunnelSend?.gain.setTargetAtTime(s?.inTunnel && !this.muted ? 0.55 : 0, t, 0.4);
     // Wheels: recorded rolling loops, the slow one fading into the fast one.
     const kmh = s?.kmh ?? 0;
@@ -539,7 +571,7 @@ export class Sfx {
     tick: () => this.tone("square", 1900, 1700, 0.018, 0.05),
     // A long falling hiss of air.
     airbrake: () => {
-      if (this.sample("airbrake", { vol: 0.45 })) return;
+      if (this.sample("airbrake", { vol: 0.45, out: this.trainOut ?? undefined })) return;
       this.noise(1.3, 0.16, 3200);
       this.noise(0.5, 0.08, 6000);
     },
@@ -551,7 +583,7 @@ export class Sfx {
     alcohorn: () => this.startHorn("horn-alco", () => this.airHorn([262, 330], 1.0, 3.0, 0.1, true)),
     // EMD three-chime: higher, three notes, less distortion.
     airhorn3: () => this.startHorn("horn-emd", () => this.airHorn([370, 466, 554], 1.0, 1.6, 0.09, true)),
-    vbhorn: () => this.hornOf("horn-vb", () => this.vbHorn()),
+    vbhorn: () => this.hornOf("horn-vb", () => this.vbHorn(), 1, 1, this.trainOut ?? undefined),
     // EMU: one shorter, higher reed.
     emuhorn: () => this.startHorn("horn-emu", () => this.airHorn([494], 0.6, 2.0, 0.08, true)),
     // A train on the other line sounding its horn as it comes: further off, pitched up by its approach.
@@ -559,11 +591,11 @@ export class Sfx {
       const doppler = 343 / (343 - Math.max(-120, Math.min(120, this.passClosing)));
       this.hornOf("horn-wap7", (p, v) => this.airHorn([311 * p, 392 * p], 1.1, 2.4, 0.1 * v), doppler, 0.45);
     },
-    panto: () => this.sample("panto", { vol: 0.5 }) || this.pantoUp(),
-    vcb: () => this.sample("vcb", { vol: 0.5 }) || this.vcbClose(),
+    panto: () => this.sample("panto", { vol: 0.5, out: this.trainOut ?? undefined }) || this.pantoUp(),
+    vcb: () => this.sample("vcb", { vol: 0.5, out: this.trainOut ?? undefined }) || this.vcbClose(),
     crank: () => this.crank(),
     // Air rushing back into the brake pipe as the brakes come off.
-    brakerelease: () => this.sample("brake-release", { vol: 0.4 }) || this.hiss(1.4, 0.07, 900, 2600),
+    brakerelease: () => this.sample("brake-release", { vol: 0.4, out: this.trainOut ?? undefined }) || this.hiss(1.4, 0.07, 900, 2600),
     // Tap changer stepping: a relay clack and the motor whirr.
     tapchange: () => {
       this.shaped("square", 140, 120, 0, 0.06, 0.06, 800);
@@ -938,7 +970,7 @@ export class Sfx {
       f.frequency.value = filter;
       node = o.connect(f);
     }
-    node.connect(g).connect(this.master);
+    node.connect(g).connect(this.trainOut ?? this.master);
     o.start(t);
     o.stop(t + dur + 0.05);
   }
@@ -962,7 +994,7 @@ export class Sfx {
     g.gain.setValueAtTime(0.0001, t);
     g.gain.exponentialRampToValueAtTime(vol, t + 0.05);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    src.connect(bp).connect(g).connect(this.master);
+    src.connect(bp).connect(g).connect(this.trainOut ?? this.master);
     src.start(t);
   }
 
@@ -1019,7 +1051,8 @@ export class Sfx {
       env.gain.setValueAtTime(vol, t + dur - 0.18);
       env.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     }
-    shaper.connect(bp).connect(env).connect(this.master);
+    // Your own horn (held) is heard from the camera; another train's from its own place.
+    shaper.connect(bp).connect(env).connect(hold ? (this.trainOut ?? this.master) : this.master);
     for (const f of freqs) {
       for (const [type, detune] of [
         ["sawtooth", -6],
@@ -1075,7 +1108,7 @@ export class Sfx {
     const FADE_OUT = FADE_IN.slice().reverse();
     const out = ctx.createGain();
     out.gain.value = vol;
-    out.connect(this.master!);
+    out.connect(this.trainOut ?? this.master!);
     const srcs: AudioBufferSourceNode[] = [];
     // One piece of the recording: [offset, offset + dur) played at `at`, faded in and out over `fin` / `fout`.
     const piece = (at: number, offset: number, dur: number, fin: number, fout: number) => {
@@ -1120,7 +1153,7 @@ export class Sfx {
         const tg = ctx.createGain();
         tg.gain.setValueAtTime(0, end);
         tg.gain.linearRampToValueAtTime(vol, end + 0.08);
-        tail.connect(tg).connect(this.master!);
+        tail.connect(tg).connect(this.trainOut ?? this.master!);
         const from = Math.max(first[0], first[1] - 0.45);
         tail.start(end, from, first[1] - from);
       },

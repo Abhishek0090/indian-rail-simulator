@@ -1,17 +1,16 @@
 // Indian Rail Simulator service worker: caches the game so it installs and plays offline.
-const CACHE = "indian-train-yatra-v74";
+const CACHE = "indian-train-yatra-v78";
 const CORE = ["/", "/loader-train-side.webp", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png", "/previews/local.jpg"];
 /** The 3D models: cached at install so the trains look right offline. */
 const MODELS = ["wag9", "lhb", "dd", "building1", "building2", "building3", "building4", "person"].map((m) => `/models/${m}.glb`);
 
-/** The recordings listed in sounds/index.json (scripts/sound-list.mjs). */
+/**
+ * The lists of recordings. The recordings themselves are not fetched here: the game asks for them as it starts and
+ * this worker keeps each one that arrives (cache first, below), so each file is asked for once, not twice (a network
+ * that blocks audio files showed its warning twice per file).
+ */
 async function soundUrls() {
-  try {
-    const list = await (await fetch("/sounds/index.json", { cache: "no-store" })).json();
-    return ["/sounds/index.json", "/sounds/cuts.json", ...list.map((f) => `/sounds/${f}`)];
-  } catch {
-    return [];
-  }
+  return ["/sounds/index.json", "/sounds/cuts.json"];
 }
 
 /** The page, the app files, the models and the recordings. */

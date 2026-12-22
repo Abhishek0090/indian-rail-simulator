@@ -241,7 +241,11 @@ the brakes, sand, lights, wipers, reverser, map, photo, look, pause), each a but
 A key another action has swaps with it; the arrows, Enter, Space, Esc, A / D / V (camera) and zoom stay fixed. One
 capture listener ahead of the game turns a real press of the player's key into the game's key (a synthetic event,
 as the gamepad sends) and swallows the game's key once moved, so no game code knows about it. Synthetic events (the
-gamepad's) pass through untouched. Reset keys puts them all back.
+gamepad's) pass through untouched. Reset keys puts them all back. The Controls list (Settings) and the cab buttons'
+tooltips show the player's keys (`shownKey`, `shownCode`).
+
+**Harsh handling**: the controller swung five notches or more within about a second on the move (full power straight
+to full brake) costs ride comfort, 3% for each notch past four, with a message; notch by notch never counts.
 
 **Coupling up at the start** (Settings > Couple up at the start, on by default; loco-hauled trains, not the Mumbai
 local or Vande Bharat, and not during the lessons): the duty starts with the engine 110-170 m ahead of its coaches at
@@ -343,7 +347,41 @@ sweeping past. It fades when the 3D scene is ready and the train models are in
 (the scene's `ready()`), after 12 s at most. If models are still loading in play, a small "Loading trains…"
 sign shows at the bottom.
 
+## Draw calls
+
+Most of a frame's time is three.js work per object drawn, so the scene keeps the count down:
+
+- Coach code plates and destination boards share one material per picture (`plateMat`), so a coach's plates merge
+  into one draw and a train's boards into one.
+- The coaches' insides (walls, seats and passengers) merge once for the whole train (`mergeInteriors`), not per coach.
+- `mergeStatic(root, true)` also bakes the colour of any untextured, opaque material that never changes while running
+  (not a window, not `userData.live`) into the vertices: the cab interiors seen through the windscreen and the
+  stations (platform model included) merge into a few draws. `lampHeadMat` is marked live: it changes at dusk.
+- Anything wholly inside the fog along the view direction is not drawn that frame (stations, passing trains and
+  signals kilometres off; `fogBounds` in scene3d.ts). Small groups with lamps that shine through the fog (signals) stay.
+
+Mumbai-Pune cab view: about 704 draws a frame before, 616 after; Delhi-Agra 429 to 354.
+
+## Scenery by area
+
+Station surroundings follow the line's area (`themes` in routes.ts): suburban stations keep their blocks of town
+buildings (3models/buildings), town stations have fewer, and in the plains, ghats and Konkan only a big station
+has a couple (a wayside halt none). The tall lineside towers (45-115 m) are for the big cities only.
+
 ## Sound
+
+**Heard from the camera** (every train: electrics, the diesels in any livery, the local, Vande Bharat): your train's
+own sounds (engine, wheels, horn, air) run through one stage, `trainOut` in audio.ts, before the speakers. Each frame
+the scene measures the camera's distance to the engine and to the nearest part of the train, the engine's side on
+screen and how fast it closes (`g.listen`). Full volume within about 22 m (the cab, the chase view), then quieter
+and duller with distance (the drone view about a quarter); the coaches' wheels keep up to half while they roll by.
+From the trackside camera the train comes in rising, sweeps across from one side, and the recorded loops drop in
+pitch as it goes away (Doppler). Other trains' horns are not part of it.
+
+**Recorded sounds** (Settings, on by default; `recordedSoundsPref`): off, the game never asks for `sounds/*.mp3` and
+plays its built-in sounds, for a network whose filter blocks audio files. With it on, each file is asked for once:
+the service worker no longer fetches the recordings at install (it keeps each as the game loads it), and an
+announcement that could not be had is not asked for again at the next station.
 
 Recordings go in `public/sounds/` under fixed slot names (horns, loco hum and motors, diesel idle and full,
 rolling wheels, rail joint, points, squeals, air, pass-by, platform crowd, platform announcement). The full

@@ -35,6 +35,18 @@ export function keyName(code: string) {
   return arrows[code] ?? code.replace(/(Left|Right)$/, "");
 }
 
+/** A key label as the game's help writes it ("H", "↑", "Esc"), changed to the player's key if they moved it. */
+export function shownKey(label: string) {
+  if (!/^[A-Z]$/.test(label)) return label;
+  const mine = keymap()[`Key${label}`];
+  return mine ? keyName(mine) : label;
+}
+
+/** A key code as the game uses it ("KeyH"), shown as the player's key. */
+export function shownCode(code: string) {
+  return keyName(keymap()[code] ?? code);
+}
+
 /** The settings screen, waiting for a key to assign: gets the next real key press instead of the game. */
 let capture: ((code: string) => void) | null = null;
 export function captureNextKey(cb: ((code: string) => void) | null) {

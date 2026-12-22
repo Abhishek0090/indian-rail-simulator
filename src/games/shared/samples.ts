@@ -1,3 +1,5 @@
+import { recordedSoundsPref } from "@/lib/stored";
+
 /**
  * Recorded sounds for the train: files in public/sounds/, listed in public/sounds/index.json by
  * scripts/sound-list.mjs (run by `npm run dev`, `npm run build` and the portal builds). Each slot below is
@@ -93,6 +95,12 @@ export class SampleBank {
 
   private list() {
     if (this.listing) return;
+    // Recorded sounds off (Settings): no file is asked for; the built-in sounds play.
+    if (recordedSoundsPref.get() !== 1) {
+      this.files = new Map();
+      this.listing = Promise.resolve();
+      return;
+    }
     this.listing = fetch("sounds/index.json")
       .then((r) => (r.ok ? r.json() : []))
       .then((names: unknown) => {
@@ -148,6 +156,8 @@ export class LoopVoice {
     private bank: SampleBank,
     private id: SlotId,
     out: AudioNode,
+    /** A pitch shared by the train's loops (the Doppler shift as the train comes and goes), or none. */
+    private pitch: { value: number } | null = null,
   ) {
     this.gain = ctx.createGain();
     this.gain.gain.value = 0;
@@ -169,7 +179,7 @@ export class LoopVoice {
       this.src = src;
     }
     const t = this.ctx.currentTime;
-    this.src.playbackRate.setTargetAtTime(Math.max(0.25, Math.min(3, rate)), t, 0.1);
+    this.src.playbackRate.setTargetAtTime(Math.max(0.25, Math.min(3, rate * (this.pitch?.value ?? 1))), t, 0.1);
     this.gain.gain.setTargetAtTime(Math.max(0, volume), t, tc);
     return true;
   }

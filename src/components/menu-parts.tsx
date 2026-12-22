@@ -3,6 +3,7 @@
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import type { HomeUiProps } from "@/games/shared/types";
+import { keymapPref, shownKey } from "@/lib/keymap";
 import { avatarPref, playerName } from "@/lib/stored";
 
 /**
@@ -219,6 +220,8 @@ export function Toggle({ label, sub, on, set }: { label: string; sub: string; on
 
 /** Keyboard keys and touch gestures, side by side. */
 export function Controls({ keys, gestures }: { keys: HomeUiProps["keys"]; gestures: HomeUiProps["gestures"] }) {
+  // Keys moved in Settings > Keyboard show as the player's own.
+  keymapPref.useValue();
   return (
     <div className="ym-controls">
       <ul>
@@ -226,7 +229,7 @@ export function Controls({ keys, gestures }: { keys: HomeUiProps["keys"]; gestur
           <li key={text}>
             <span className="keys">
               {k.map((x) => (
-                <kbd key={x}>{x}</kbd>
+                <kbd key={x}>{shownKey(x)}</kbd>
               ))}
             </span>
             {text}

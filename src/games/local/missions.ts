@@ -40,7 +40,7 @@ const dayRoute = (day: number) => {
 const POOL: MissionDef[] = [
   { id: "fares", title: () => "Take ₹8,000 in fares on one duty", reward: 60, check: (s) => !s.freight && s.fares >= 8000 },
   { id: "smooth", title: () => "Finish a passenger duty with ride comfort 95% or more", reward: 60, check: (s) => !s.freight && s.comfort >= 95 },
-  { id: "perfect", title: () => "Make 2 perfect stops on one duty", reward: 50, check: (s) => s.perfect >= 2 },
+  { id: "perfect", title: () => "Make 2 perfect stops on one duty (1 on a one-halt run)", reward: 50, check: (s) => s.stops > 0 && s.perfect >= Math.min(2, s.stops) },
   { id: "ontime", title: () => "Arrive on time at every halt of a duty", reward: 80, check: (s) => s.stops > 0 && s.onTime >= s.stops },
   { id: "clean", title: () => "Finish a duty with no bad stop and no overspeed trip", reward: 60, check: (s) => s.overshoots === 0 && s.overspeed === 0 },
   { id: "grade", title: () => "Get grade A or better on a duty", reward: 70, check: (s) => s.grade === "A" || s.grade === "A+" },

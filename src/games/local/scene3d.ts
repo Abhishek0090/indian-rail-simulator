@@ -314,6 +314,8 @@ const glowTex = () =>
 // Platform lamps after dark: the lamp heads light up, glow, and throw a pool of light on the platform. Shared by
 // every station, so one switch (setStationLamps) turns them all on or off.
 const lampHeadMat = new THREE.MeshBasicMaterial({ color: 0xbfc2c4 });
+// Changed at dusk and dawn: never baked into a merge.
+lampHeadMat.userData.live = true;
 let lampGlowMat: THREE.SpriteMaterial | null = null;
 let lampPoolMat: THREE.MeshBasicMaterial | null = null;
 function lampMats() {
@@ -1372,7 +1374,7 @@ function mergeSolids(g: THREE.Object3D, objs: THREE.Object3D[], toStation: THREE
   return { mats, fade };
 }
 
-function buildStation(st: Station, left: boolean, terminus: boolean, PLATFORM_LEN: number, emu: boolean): StationView {
+function buildStation(st: Station, left: boolean, terminus: boolean, PLATFORM_LEN: number, emu: boolean, theme: Theme = "suburban"): StationView {
   const MARKER = PLATFORM_LEN / 2 - 8;
   const g = new THREE.Group();
   const s0 = left ? -1 : 1;
@@ -1630,8 +1632,9 @@ function buildStation(st: Station, left: boolean, terminus: boolean, PLATFORM_LE
     sh.position.set(-s0 * 2.35, 0, z);
     g.add(sh);
   }
-  // Town buildings (3models/buildings) behind the station, facing the line.
-  const blocks = st.big ? 7 : 4;
+  // Town buildings (3models/buildings) behind the station, facing the line: a city's worth in the suburbs, a few in a
+  // town, and out in the country a couple at a big station, none at a wayside halt (no tower blocks in the fields).
+  const blocks = theme === "suburban" ? (st.big ? 7 : 4) : theme === "town" ? (st.big ? 4 : 2) : st.big ? 2 : 0;
   for (let i = 0; i < blocks; i++) {
     const b = model(`building${1 + Math.floor(hash(i, st.km * 3 + 1) * 4)}` as "building1");
     if (!b) break;
@@ -1667,7 +1670,7 @@ function buildStation(st: Station, left: boolean, terminus: boolean, PLATFORM_LE
   const solidObjs = g.children.filter((o) => o.userData.solid);
   const solid = solidObjs.map((o) => ({ box: new THREE.Box3().setFromObject(o).applyMatrix4(toStation), fade: 1 }));
   const { mats: solidMats, fade: solidFade } = mergeSolids(g, solidObjs, toStation);
-  mergeStatic(g);
+  mergeStatic(g, true);
   // Room for the crowd and the passengers getting off.
   const people = new People(g, Math.ceil(crowd.length * 1.45) + 6);
   // Nothing in a station moves against the station except the parts on the main lines (fixed) and the crowd (its
@@ -1956,6 +1959,36 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
   // scrolls with the train.
   const world = new THREE.Group();
   scene.add(world);
+  // For the fog cull: each part's bounding sphere, around its own position (parts move along the line, not turn).
+  // Parts with any material outside the fog (fog: false) are never culled.
+  const fogDir = new THREE.Vector3();
+  const listenAt = new THREE.Vector3();
+  const listenQ = new THREE.Quaternion();
+  let listenLast = -1;
+  let listenClose = 0;
+  const fogAt = new THREE.Vector3();
+  const fogSpheres = new WeakMap<THREE.Object3D, { center: THREE.Vector3; radius: number } | null>();
+  const fogBounds = (o: THREE.Object3D) => {
+    if (fogSpheres.has(o)) return fogSpheres.get(o) ?? null;
+    // Big parts (stations, trains) go even with lamp glows that ignore the fog; small ones (signals) keep theirs.
+    let ok = true;
+    let parts = 0;
+    o.traverse((x) => {
+      if ((x as THREE.Mesh).isMesh) parts++;
+    });
+    o.traverse((x) => {
+      const m = (x as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+      if (m && !((x as THREE.Sprite).isSprite && parts > 40)) for (const mm of Array.isArray(m) ? m : [m]) if ((mm as THREE.MeshBasicMaterial).fog === false) ok = false;
+    });
+    o.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(o);
+    if (box.isEmpty()) return null;
+    const s = ok ? box.getBoundingSphere(new THREE.Sphere()) : null;
+    const wp = o.getWorldPosition(new THREE.Vector3());
+    const r = s ? { center: s.center.sub(wp), radius: s.radius } : null;
+    fogSpheres.set(o, r);
+    return r;
+  };
   const TRACK_LEN = 2600;
   const TRACK_MID = -TRACK_LEN / 2 + 500;
   const SLEEPER_TILE = 2.4;
@@ -3302,8 +3335,8 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
           const w = 10 + hash(k, row * 2 + side + 40) * 10;
           const d = 9 + hash(k, row * 3 + side + 50) * 10;
           let h = (6 + hash(k, row + side * 7 + 60) * 22) * city;
-          // Now and then a tall tower.
-          if (hash(k, row + 77 + side) > 0.93) h = 45 + hash(k, 88) * 70;
+          // Now and then a tall tower: in the big cities only, not in a small town.
+          if (th === "suburban" && hash(k, row + 77 + side) > 0.93) h = 45 + hash(k, 88) * 70;
           const x = side < 0 ? -(17 + row * 26 + d / 2 + hash(k, 91 + row) * 4) : right0 + 6 + row * 26 + d / 2 + hash(k, 93 + row) * 4;
           const zz = z + (hash(k, 95 + row) - 0.5) * 6;
           const y0 = ground(x, zz) - 0.4;
@@ -3508,11 +3541,12 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
       const h = hi !== undefined ? g.halts[hi] : null;
       const left = h ? h.left : hash(i, 13) > 0.5;
       const terminus = i === route.length - 1;
-      const key = `${st.en}|${left}|${terminus}|${g.platformLen}|${g.emu}|${modelsVersion()}`;
+      const stTheme = rangeAt(g.routeDef.themes, st.km, "plains");
+      const key = `${st.en}|${left}|${terminus}|${g.platformLen}|${g.emu}|${stTheme}|${modelsVersion()}`;
       near.add(key);
       let sv = stations.get(key);
       if (!sv) {
-        sv = buildStation(st, left, terminus, g.platformLen, g.emu);
+        sv = buildStation(st, left, terminus, g.platformLen, g.emu, stTheme);
         stations.set(key, sv);
         world.add(sv.group);
       }
@@ -4151,7 +4185,42 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
         releaseTree(released, [scene, ...[...trainPool.values()].flat()]);
         released.length = 0;
       }
+      // Where the camera hears the train from: the engine (the first stretch of the train) and the nearest part of
+      // the whole train, the engine's side on screen, and how fast it closes on the camera (the Doppler shift).
+      {
+        camera.updateMatrixWorld();
+        const len = g.trainLen + g.coupleGap;
+        const locoLen = g.emu ? CAR_LEN : g.trainset ? 24 : LOCOS[g.rake.loco].len;
+        const nx = trainShift.value[0];
+        const cp = camera.position;
+        const at = (z0: number, z1: number) => Math.hypot(cp.x - nx, cp.y - 2.5, cp.z - Math.max(z0, Math.min(z1, cp.z)));
+        const dist = at(0, locoLen);
+        listenAt.set(nx, 2.5, Math.max(0, Math.min(locoLen, cp.z))).sub(cp).applyQuaternion(listenQ.copy(camera.quaternion).invert());
+        const pan = Math.max(-1, Math.min(1, listenAt.x / Math.max(4, listenAt.length()))) * 0.85;
+        const raw = dt > 0 && listenLast >= 0 && !snap ? (listenLast - dist) / dt : 0;
+        listenClose += (Math.max(-80, Math.min(80, raw)) - listenClose) * Math.min(1, dt * 6);
+        listenLast = dist;
+        g.listen = mode === "cab" ? null : { dist, trainDist: at(0, len), pan, closing: listenClose };
+      }
+      // Wholly inside the fog in this view: not drawn (stations, passing trains and signals kilometres off). Measured
+      // along the view direction, as the fog is, with room for the curves' sideways bend.
+      const fogged: THREE.Object3D[] = [];
+      if (scene.fog instanceof THREE.Fog) {
+        camera.getWorldDirection(fogDir);
+        const limit = scene.fog.far + 150;
+        for (const c of world.children) {
+          if (!c.visible) continue;
+          const b = fogBounds(c);
+          if (!b) continue;
+          fogAt.setFromMatrixPosition(c.matrixWorld).add(b.center).sub(camera.position);
+          if (fogAt.dot(fogDir) - b.radius > limit) {
+            c.visible = false;
+            fogged.push(c);
+          }
+        }
+      }
       renderer.render(scene, camera);
+      for (const c of fogged) c.visible = true;
     },
     dispose() {
       disposeTree(scene);

@@ -19,7 +19,16 @@ export const WIRE_Y = 5.55;
  * calls instead of hundreds. Multi-material meshes, sprites and instanced meshes are left alone, as is anything
  * tagged userData.keep.
  */
-export function mergeStatic<T extends THREE.Object3D>(root: T): T {
+/**
+ * flat: also bake the colour of any other untextured, opaque material that never changes while running (not a
+ * window, not marked live) into the vertices, so parts that only differ in colour merge too (cab interiors, stations).
+ */
+function flattenable(mt: THREE.Material) {
+  const m = mt as THREE.MeshStandardMaterial;
+  return !m.map && !m.vertexColors && !m.transparent && m.fog !== false && !m.userData.window && !m.userData.live && !m.alphaMap && !m.normalMap && !m.roughnessMap && !m.metalnessMap && !m.emissiveMap && !m.aoMap && !m.lightMap && m.alphaTest === 0;
+}
+
+export function mergeStatic<T extends THREE.Object3D>(root: T, flat = false): T {
   root.updateMatrixWorld(true);
   const inv = root.matrixWorld.clone().invert();
   const byMat = new Map<THREE.Material, { geos: THREE.BufferGeometry[]; cast: boolean }>();
@@ -44,13 +53,14 @@ export function mergeStatic<T extends THREE.Object3D>(root: T): T {
     if (!geo.attributes.uv) geo.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count * 2), 2));
     geo.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld));
     const mt = m.material as THREE.MeshStandardMaterial;
-    if (mt.userData.plain && mt.isMeshStandardMaterial) {
+    const basic = flat && mt.type === "MeshBasicMaterial" && mt.toneMapped && flattenable(mt);
+    if ((mt.isMeshStandardMaterial && (mt.userData.plain || (flat && mt.type === "MeshStandardMaterial" && flattenable(mt)))) || basic) {
       const c = mt.color;
       const n = geo.attributes.position.count;
       const col = new Float32Array(n * 3);
       for (let i = 0; i < n; i++) col.set([c.r, c.g, c.b], i * 3);
       geo.setAttribute("color", new THREE.BufferAttribute(col, 3));
-      const key = `${mt.roughness}|${mt.metalness}|${mt.side}|${mt.flatShading}`;
+      const key = basic ? `basic|${mt.side}` : `${mt.roughness}|${mt.metalness}|${mt.side}|${mt.flatShading}|${mt.emissive.getHexString()}|${mt.emissiveIntensity}`;
       const entry = byFinish.get(key) ?? { geos: [], cast: false };
       entry.geos.push(geo);
       entry.cast ||= m.castShadow;
@@ -94,8 +104,11 @@ const FINISHES = new Map<string, THREE.MeshStandardMaterial>();
 function finishMaterial(key: string) {
   let m = FINISHES.get(key);
   if (!m) {
-    const [rough, metal, side, flat] = key.split("|");
-    m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: Number(rough), metalness: Number(metal), side: Number(side) as THREE.Side, flatShading: flat === "true" });
+    const [rough, metal, side, flat, emissive = "000000", ei = "1"] = key.split("|");
+    m =
+      rough === "basic"
+        ? (new THREE.MeshBasicMaterial({ vertexColors: true, side: Number(metal) as THREE.Side }) as unknown as THREE.MeshStandardMaterial)
+        : new THREE.MeshStandardMaterial({ vertexColors: true, roughness: Number(rough), metalness: Number(metal), side: Number(side) as THREE.Side, flatShading: flat === "true", emissive: `#${emissive}`, emissiveIntensity: Number(ei) });
     FINISHES.set(key, m);
   }
   return m;
@@ -250,8 +263,16 @@ export function pantograph(parent: THREE.Object3D, z: number, y: number, active:
 }
 
 /** A flat plate with a canvas picture on it, facing +x (side 1) or -x (side -1). */
+/** One material per plate picture, so a coach's four code plates (and a train's destination boards) merge into one draw. */
+const PLATE_MATS = new WeakMap<THREE.Texture, THREE.MeshStandardMaterial>();
+function plateMat(tex: THREE.Texture) {
+  let m = PLATE_MATS.get(tex);
+  if (!m) PLATE_MATS.set(tex, (m = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.5 })));
+  return m;
+}
+
 function sidePlate(parent: THREE.Object3D, tex: THREE.Texture, w: number, h: number, x: number, y: number, z: number, side: number) {
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.5 }));
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), plateMat(tex));
   m.position.set(x, y, z);
   m.rotation.y = side > 0 ? Math.PI / 2 : -Math.PI / 2;
   m.castShadow = false;
@@ -2649,8 +2670,8 @@ export function cabInterior(m: THREE.Object3D, at: number, dir: -1 | 1, manned: 
       mesh(new THREE.BoxGeometry(0.5, 0.62, 0.08), CAB_SEAT, g, x, 2.66, 2.56);
     }
   }
-  // A few dozen small parts: merged into one draw per material (about a dozen), for slower phones.
-  m.add(mergeStatic(g));
+  // A few dozen small parts: their colours baked in, merged into a couple of draws.
+  m.add(mergeStatic(g, true));
 }
 
 /** A tail lamp switched off: dark red glass. */
@@ -2832,6 +2853,46 @@ export function coachInside(g: THREE.Object3D, len: number, id: CoachId | "emu",
   g.add(inner);
 }
 
+/**
+ * The coaches' insides (walls, and the seats with their passengers) are kept out of the merge so they skip shadows;
+ * every coach uses the same two materials, so a whole train's insides merge here into two meshes, not two a coach.
+ */
+function mergeInteriors(root: THREE.Object3D) {
+  root.updateMatrixWorld(true);
+  const inv = root.matrixWorld.clone().invert();
+  const by = new Map<THREE.Material, THREE.BufferGeometry[]>();
+  const gone: THREE.Mesh[] = [];
+  root.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh || (m.material !== COACH_INSIDE && m.material !== PAX_MAT)) return;
+    const geo = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+    for (const name of Object.keys(geo.attributes)) if (name !== "position" && name !== "normal" && !(m.material === PAX_MAT && name === "color")) geo.deleteAttribute(name);
+    geo.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld));
+    const list = by.get(m.material) ?? [];
+    list.push(geo);
+    by.set(m.material, list);
+    gone.push(m);
+  });
+  if (gone.length < 3) {
+    for (const list of by.values()) for (const g of list) g.dispose();
+    return;
+  }
+  for (const m of gone) {
+    m.removeFromParent();
+    m.geometry.dispose();
+  }
+  for (const [material, geos] of by) {
+    const merged = mergeGeometries(geos);
+    for (const g of geos) g.dispose();
+    if (!merged) continue;
+    const mm = new THREE.Mesh(merged, material);
+    mm.castShadow = false;
+    mm.receiveShadow = false;
+    mm.userData.keep = true;
+    root.add(mm);
+  }
+}
+
 /** A coach from its 3D model: the LHB coach or the double-decker, painted, with its code plates and boards. */
 function modelCoach(id: CoachId, livery: CoachLivery, label: string, dest: string) {
   // ICF coaches use the LHB model too, in the ICF blue with its cream line (the power car is still built in code).
@@ -2943,6 +3004,7 @@ export function buildRake(r: Rake, dest: string, pantoUp = true) {
     z += coachLen(id, r.family);
   });
   if (r.coaches.length) tailLamp(rest, z - 0.05);
+  mergeInteriors(rest);
   g.add(mergeStatic(front), mergeStatic(rest));
   g.userData.rake = rest;
   return g;

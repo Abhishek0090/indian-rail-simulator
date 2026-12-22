@@ -7,7 +7,7 @@ import { Controls, Icon, Panel, TopBar, Toggle, useBrowser, useMenuDialogs } fro
 
 import { captureNextKey, keymapPref, keyName } from "@/lib/keymap";
 import { speakLines, voiceNames } from "@/lib/speech";
-import { fpsPref, vibratePref } from "@/lib/stored";
+import { fpsPref, recordedSoundsPref, vibratePref } from "@/lib/stored";
 import { AUTHOR } from "../shared/constants";
 import type { HomeUiProps } from "../shared/types";
 
@@ -69,8 +69,9 @@ type Tab = "home" | "play" | "garage" | "routes" | "popular" | "missions" | "ach
  * A real photo for the right of the menu: public/menu-wap7.jpg (a path relative to the game page, so it
  * also works beside index.html in the games-platform bundles). Without the file the live 3D train shows instead.
  * credit: required by Creative Commons BY licences; shown small under the photo. Leave empty for a CC0 photo.
+ * null while there is no such file (asking for it only logged a 404): set it when the photo is added.
  */
-const MENU_PHOTO = { src: "menu-wap7.jpg", alt: "A WAP-7 electric locomotive", credit: "" };
+const MENU_PHOTO: { src: string; alt: string; credit: string } | null = null;
 
 /** Famous runs: one tap sets the route, the train and the rake, and starts. */
 const POPULAR: { title: string; sub: string; tag: string; route: string; no?: number; service?: number; preset?: string }[] = [
@@ -465,7 +466,7 @@ function Menu(props: HomeUiProps) {
   const { openProfile, openInstallHelp, dialogs } = useMenuDialogs();
   const coins = coinsPref.useValue();
   const rank = rankOf(xpPref.useValue());
-  const [photo, setPhoto] = useState<"loading" | "ok" | "none">("loading");
+  const [photo, setPhoto] = useState<"loading" | "ok" | "none">(MENU_PHOTO ? "loading" : "none");
   const sel = useSelection();
   const duties = dutiesPref.useValue();
   const announceMode = Math.round(voicePref.useValue());
@@ -479,6 +480,7 @@ function Menu(props: HomeUiProps) {
   lessonsPref.useValue();
   const lessons = lessonsOn(duties);
   const fpsOn = fpsPref.useValue() === 1;
+  const recorded = recordedSoundsPref.useValue() === 1;
   const vibrateOn = vibratePref.useValue() === 1;
   const startView = Math.round(startViewPref.useValue());
   const graphics = Math.round(graphicsPref.useValue());
@@ -501,11 +503,11 @@ function Menu(props: HomeUiProps) {
 
   return (
     <div className={`ym tab-${tab}${tab !== "home" ? " full" : ""}${photo === "ok" ? " has-photo" : ""}`}>
-      {photo !== "none" && (
+      {MENU_PHOTO && photo !== "none" && (
         // eslint-disable-next-line @next/next/no-img-element -- static export; also used in the platform bundles
         <img className="ym-photo" src={MENU_PHOTO.src} alt={MENU_PHOTO.alt} onLoad={() => setPhoto("ok")} onError={() => setPhoto("none")} />
       )}
-      {photo === "ok" && MENU_PHOTO.credit && <span className="ym-credit">{MENU_PHOTO.credit}</span>}
+      {photo === "ok" && MENU_PHOTO?.credit && <span className="ym-credit">{MENU_PHOTO.credit}</span>}
       <TopBar
         ui={props}
         coins={coins}
@@ -677,6 +679,7 @@ function Menu(props: HomeUiProps) {
             {props.showMute && <Toggle label="Sound" sub="Engine, horn, chimes and effects" on={!props.muted} set={() => props.toggleMute()} />}
             <Toggle label="Vibration" sub="On phones that have it: the lever's notches, warnings and crashes" on={vibrateOn} set={(v) => vibratePref.set(v ? 1 : 0)} />
             <Toggle label="FPS meter" sub="Frames per second at the top right while you drive" on={fpsOn} set={(v) => fpsPref.set(v ? 1 : 0)} />
+            <Toggle label="Recorded sounds" sub="The recorded horn and station announcements (sound files). Off: built-in sounds only, and no sound files are downloaded (for networks that block audio files). Takes effect when the game is next opened" on={recorded} set={(v) => recordedSoundsPref.set(v ? 1 : 0)} />
             <Toggle label="Driving lessons" sub="A guided drive: the guard, the brakes, power, limits and signals, the horn, stopping at the halt. They turn off when done" on={lessons} set={(v) => lessonsPref.set(v ? 1 : 0)} />
             <Toggle label="Realistic mode" sub="Start-up routine (pantograph, VCB, air pressure) and wheel slip" on={realistic} set={(v) => realisticPref.set(v ? 1 : 0)} />
             <Toggle label="Free roam" sub="Drive as you like: every signal clear, halts optional, no points lost" on={freeRoam} set={(v) => freeRoamPref.set(v ? 1 : 0)} />

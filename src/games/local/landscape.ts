@@ -578,12 +578,17 @@ export function broadleafGeometry(lobes: number, detail: number) {
     br.deleteAttribute("uv");
     parts.push(paint(br, () => [0.33, 0.25, 0.18]));
   }
-  return mergeGeometries(parts.map((g) => g.toNonIndexed()))!;
+  return mergeGeometries(parts.map(unindexed))!;
+}
+
+/** A geometry without an index (as it is, if it has none: three.js warns on toNonIndexed() then). */
+function unindexed(g: THREE.BufferGeometry) {
+  return g.index ? g.toNonIndexed() : g;
 }
 
 /** A far-away tree: one lobe on a stub, very few triangles. */
 export function farTreeGeometry() {
-  return mergeGeometries([trunk(0.12, 0.08, -1.6, -0.4, 4).toNonIndexed(), lobe(0.95, 0, 0.05, 0, 0, 3.1, [0.25, 0.4, 0.17]).toNonIndexed()])!;
+  return mergeGeometries([unindexed(trunk(0.12, 0.08, -1.6, -0.4, 4)), unindexed(lobe(0.95, 0, 0.05, 0, 0, 3.1, [0.25, 0.4, 0.17]))])!;
 }
 
 /** A coconut palm trunk, 1 high in unit size: slightly curved, leaning PALM_LEAN metres at the top, with rings. */
@@ -648,12 +653,12 @@ export function palmCrownGeometry() {
     g.setAttribute("color", new THREE.Float32BufferAttribute(cols, 3));
     g.setIndex(index);
     g.computeVertexNormals();
-    parts.push(g.toNonIndexed());
+    parts.push(unindexed(g));
   }
   for (let i = 0; i < 5; i++) {
     const n = new THREE.IcosahedronGeometry(0.06, 0).translate(Math.cos(i * 1.3) * 0.08, -0.08 - (i % 2) * 0.05, Math.sin(i * 1.3) * 0.08);
     n.deleteAttribute("uv");
-    parts.push(paint(n, () => [0.42, 0.33, 0.15]).toNonIndexed());
+    parts.push(unindexed(paint(n, () => [0.42, 0.33, 0.15])));
   }
   return mergeGeometries(parts.map((g) => (g.getAttribute("normal") ? g : (g.computeVertexNormals(), g))))!;
 }
