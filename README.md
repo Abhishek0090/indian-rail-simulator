@@ -456,6 +456,66 @@ card shows only the train, its ends and its make-up. Routes cards give the line,
 button (no paragraph); the Garage drops its captions (the service note, the freight note, the route name beside the
 ends); a locked career duty shows its name only.
 
+## Performance pass
+
+Measured with a frame profiler in the test pages (`window.__prof` on #showroom: each part of the frame, draw calls,
+triangles, and what changed on a frame over 40 ms), then fixed where the time went:
+
+- The land was rebuilt every 40 m in 40-48 ms (a hitch every second or two at speed). Its rows lie on world-fixed
+  grids, so each row's heights and colours and the raw row settings are now kept between rebuilds; only the new rows
+  are worked out (about 15 ms, and the triangles' index is made once per grid size).
+- Passing trains are merged hard when first built (`mergeTrain`: the cab end and rooms too, plain colours into one
+  mesh per finish): a 12-car local went from about 400 draw calls to about 50. Your own local's front car is merged
+  inside its group (about 200 calls to 60).
+- New stations and passing trains compile their shaders off stage (`stage`: `compileAsync` in the background) before
+  they join the world; compiled on first sight they stalled a frame for 100 ms or more.
+
+On the test machine (High graphics, chase view, at speed): Mumbai 1,200-1,500 draw calls and 48-51 fps with frames
+of 100-400 ms to about 530 calls and 59 fps; Delhi-Agra and the Bhor Ghat 59-60 fps. A passing train type seen for
+the first time in a session can still cost one frame (its geometry going to the graphics card and its shadow shaders).
+
+Then, simpler distant copies and leaner stations:
+
+- Simpler copies of the train models (models.ts, made once in the browser with meshoptimizer as each model loads; the
+  files are untouched): passing trains come in two versions (`lodTrain`), the far one shown when all of the train is
+  more than 300 m from the camera. Far copies are simplified again after merging (`simplifyFar`: welded, to about a
+  tenth, within 25 cm) and cast no shadow: a three-coach block went from 62,000 triangles to about 5,000.
+- Your own train is merged in blocks of three coaches (buildRake), each with its far copy, so the blocks out of view
+  are left out and the far ones drawn simple; before, the whole 18-coach train (about 420,000 triangles) was one mesh.
+- Stations: materials that look alike merge as one (`lookAlike`, in the flattening merge only), and the small parts
+  left with materials of their own (boards, markers, signs) and the crowd are in a group shown only within 600 m.
+
+Delhi-Agra on High went from about 1.12 million triangles to 0.8 million; on Ultra from 52 to 59 fps, Mumbai on
+Ultra 53 to 55.
+
+Signals return to danger behind your train, as on the railway (`shownAspect` in engine.ts): red as soon as the
+engine passes, while any of the train is in the section beyond; yellow once it has cleared the next signal, then
+double yellow, then green. Only what the signal shows changes: whether a signal was passed at danger is judged as it
+stood ahead of you (`aspect`).
+
+The power car (EOG, the one coach built in code: buildPowerCar) matches the LHB model coaches beside it: a cream panel
+along the bottom (red, blue and Rajdhani liveries), the generator grilles in light steel louvres in raised frames
+(they read as dark windows), and the train's name painted along the side in Hindi and English (`col.letters`) instead of
+a white board.
+
+Coach wheels that turn: the LHB and double-decker models lose their own wheelsets (models.ts `makeBare`: the round
+pieces standing on the rail across the track, found by splitting each part into its connected pieces) and get the
+ALCO model's wheelset on each axle instead (`coachWheelset`), sized to the coach's own wheels (0.92 m on the LHB) and
+the track, one instanced mesh a block of three coaches (`coachWheels` in stock3d.ts), turned axle by axle with the
+distance run (they stand while the coaches wait for the engine). Far copies keep the model's own wheels.
+
+Big stations on two-track lines have more platforms (`extraPlatforms`): two island platforms beyond the other main
+line with their own tracks (platforms 3 to 6), canopies on pillars, yellow edges, lamps, platform numbers, benches, a
+crowd on each, and at most of them a train of ICF coaches standing at the outer one; the footbridge spans them all
+with stairs down to each, the station building stands behind platform 1, and two more buildings stand beyond. On
+four-track lines (the fast lines are there) the stations stay as they were.
+
+Town buildings stand only on dry land: the whole footprint and 10 m round it (towers stood in the Ganga).
+
+The horn held is one continuous note again (the steady middles of the recording joined with crossfades), as it was
+before, now with the middles taken well inside each blast and longer crossfades (0.35 s), so no dip is heard at the
+joins.
+
 ## Sharpness
 
 Settings > Sharpness (`sharpPref`: Off, Low the default, High; Medium graphics and up): a contrast-adaptive sharpen
@@ -510,7 +570,9 @@ Station loops always show their track: the loop, siding and shed tracks move the
 the fog check had kept the bounds where a loop was first seen (2 km ahead), so a loop near the start of a duty
 could be left undrawn under the train. They are left out of that check, there are four loop sets (nearest
 first), and the land beside each loop is level. Routed into a loop, a big station is drawn with only the loop's own platform
-(`inLoop` in buildStation): the other one stood over the main line's track once the station shifted across.
+(`inLoop` in buildStation): the other one stood over the main line's track once the station shifted across. The
+loop's turnouts lie wholly clear of the platform (`loopSpan` in engine.ts: the points 15 m past the home signal and 15 m
+past the platform's far end), so the train runs straight all along the platform and never swings across its edge.
 
 The rear view (from the last coach) keeps what you have passed: the land, buildings, villages, trees, masts,
 boards and stations reach back the train's length and 800 m more (`backReach`), not the few hundred metres behind the

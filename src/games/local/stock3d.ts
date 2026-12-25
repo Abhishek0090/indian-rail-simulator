@@ -4,7 +4,7 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import { cachedTexture, centreText, mat, mesh } from "../shared/rig3d";
 
 import { type CoachId, coachLen, type CoachLivery, coachLabels, LOCOS, type Rake, WAGON } from "./trains";
-import { model, paint } from "./models";
+import { coachWheelset, isLowDetail, model, modelBare, paint, simplifyFar, type WheelSpot, withLowDetail } from "./models";
 
 /**
  * Indian Rail Simulator rolling stock in 3D: a WAP-7 style electric, a WDM-3A style diesel, LHB and ICF coaches and freight
@@ -26,6 +26,51 @@ export const WIRE_Y = 5.55;
 function flattenable(mt: THREE.Material) {
   const m = mt as THREE.MeshStandardMaterial;
   return !m.map && !m.vertexColors && !m.transparent && m.fog !== false && !m.userData.window && !m.userData.live && !m.alphaMap && !m.normalMap && !m.roughnessMap && !m.metalnessMap && !m.emissiveMap && !m.aoMap && !m.lightMap && m.alphaTest === 0;
+}
+
+/**
+ * Materials that look the same merge as one, not only the very same material object: a station made a fresh
+ * material for each board, marker and lamp, and kept about a hundred draw calls apart. Anything changed while
+ * playing (lamps, windows, the passengers' light, fading buildings) or with its own shader keeps its own.
+ */
+const sameLook = new Map<string, THREE.Material>();
+function lookAlike(mt: THREE.Material): THREE.Material {
+  const m = mt as THREE.MeshStandardMaterial & THREE.MeshBasicMaterial;
+  const u = m.userData ?? {};
+  if (u.live || u.window || u.pax || u.solid || m.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile) return mt;
+  if (m.type !== "MeshStandardMaterial" && m.type !== "MeshBasicMaterial") return mt;
+  const tex = (t: THREE.Texture | null | undefined) => (t ? `${t.source?.uuid ?? t.uuid}:${t.repeat.x},${t.repeat.y}:${t.offset.x},${t.offset.y}:${t.rotation}` : "-");
+  const key = [
+    m.type,
+    m.color?.getHexString(),
+    m.roughness,
+    m.metalness,
+    m.emissive?.getHexString(),
+    m.emissiveIntensity,
+    tex(m.map),
+    tex(m.normalMap),
+    tex(m.emissiveMap),
+    tex(m.alphaMap),
+    tex(m.roughnessMap),
+    m.transparent,
+    m.opacity,
+    m.side,
+    m.alphaTest,
+    m.depthWrite,
+    m.depthTest,
+    m.vertexColors,
+    m.toneMapped,
+    m.fog,
+    m.flatShading,
+    m.polygonOffset,
+    m.polygonOffsetFactor,
+    m.polygonOffsetUnits,
+    m.blending,
+    m.name,
+  ].join("|");
+  let same = sameLook.get(key);
+  if (!same) sameLook.set(key, (same = mt));
+  return same;
 }
 
 export function mergeStatic<T extends THREE.Object3D>(root: T, flat = false): T {
@@ -68,10 +113,13 @@ export function mergeStatic<T extends THREE.Object3D>(root: T, flat = false): T 
       gone.push(m);
       return;
     }
-    const entry = byMat.get(m.material) ?? { geos: [], cast: false };
+    // Look-alike materials merge only in the flattening merge (stations, passing trains), where everything changed
+    // while playing is marked; a signal's lamps are changed one by one and stay their own.
+    const look = flat ? lookAlike(m.material) : m.material;
+    const entry = byMat.get(look) ?? { geos: [], cast: false };
     entry.geos.push(geo);
     entry.cast ||= m.castShadow;
-    byMat.set(m.material, entry);
+    byMat.set(look, entry);
     gone.push(m);
   });
   for (const m of gone) {
@@ -1648,9 +1696,30 @@ const PC_ROOF = 3.9;
 
 function pcColors(livery: CoachLivery) {
   const L = LIVERY_COLORS[livery];
-  return livery === "icf"
-    ? { body: L.body, line: L.line, low: L.low, roof: "#8f959b", under: "#2b2e33", door: "#2a4686" }
-    : { body: L.band, line: L.line, low: L.low, roof: "#b7bcc2", under: "#2b2e33", door: L.band };
+  if (livery === "icf") return { body: L.body, line: L.line, low: L.low, roof: "#8f959b", under: "#2b2e33", door: "#2a4686", letters: "#f1e7c8" };
+  // Rajdhani red: the model coaches show a cream panel along the bottom too, under a gold line.
+  if (livery === "rajdhani") return { body: L.band, line: L.line, low: "#e7e1d1", roof: "#c3c7cc", under: "#2b2e33", door: L.band, letters: "#e3bf5a" };
+  // The LHB coaches (the model) in red or blue: the colour above, a cream panel along the bottom: the power car the same.
+  return { body: L.band, line: L.band, low: "#e7e1d1", roof: "#c3c7cc", under: "#2b2e33", door: L.band, letters: "#f4ecd6" };
+}
+
+/** The generator room's louvred grilles: light steel slats in a frame, each slat's shadow under it. */
+function pcGrilleTex() {
+  return cachedTexture("pc-grille", 256, 128, (c) => {
+    c.fillStyle = "#5f656c";
+    c.fillRect(0, 0, 256, 128);
+    for (let y = 10; y < 120; y += 8) {
+      const gr = c.createLinearGradient(0, y, 0, y + 7);
+      gr.addColorStop(0, "#c9ced3");
+      gr.addColorStop(0.6, "#9aa0a7");
+      gr.addColorStop(1, "#3c4147");
+      c.fillStyle = gr;
+      c.fillRect(8, y, 240, 6);
+    }
+    c.strokeStyle = "#8c9198";
+    c.lineWidth = 8;
+    c.strokeRect(0, 0, 256, 128);
+  });
 }
 
 const pcGeos = new Map<string, ReturnType<typeof vbSweep> & { caps: THREE.BufferGeometry[] }>();
@@ -1707,31 +1776,51 @@ export function buildPowerCar(livery: CoachLivery, label: string, len: number, n
     for (const dz of [-0.95, 0.95]) mesh(new THREE.BoxGeometry(0.035, 2.07, 0.03), seam, g, x + s * 0.005, 2.15, 3.15 + dz);
     for (const dz of [-0.12, 0.12]) mesh(new THREE.BoxGeometry(0.05, 0.3, 0.04), steel, g, x + s * 0.02, 2.1, 3.15 + dz);
     mesh(new THREE.BoxGeometry(0.06, 0.05, 2.3), steel, g, x + s * 0.02, 3.22, 3.15);
-    // The generator room: three big louvred grilles.
+    // The generator room: three louvred grilles in light steel, each in a raised frame.
+    const grille = new THREE.MeshStandardMaterial({ map: pcGrilleTex(), roughness: 0.45, metalness: 0.55 });
+    const frameMat = mat("#9ba1a8", 0.4, 0.6);
     for (let k = 0; k < 3; k++) {
       const z = 7.4 + k * ((len - 10.4) / 2);
-      const p = new THREE.Mesh(new THREE.PlaneGeometry(Math.min(3.6, (len - 10.4) / 2 - 0.4), 1.15), new THREE.MeshStandardMaterial({ map: w12GrilleTex(), roughness: 0.6, metalness: 0.4 }));
-      p.position.set(s * (PC_W + 0.012), 2.3, z);
+      const w = Math.min(3.4, (len - 10.4) / 2 - 0.6);
+      const p = new THREE.Mesh(new THREE.PlaneGeometry(w, 1.0), grille);
+      p.position.set(s * (PC_W + 0.02), 2.25, z);
       p.rotation.y = s * (Math.PI / 2);
       g.add(p);
+      for (const dy of [-0.53, 0.53]) mesh(new THREE.BoxGeometry(0.05, 0.06, w + 0.12), frameMat, g, s * (PC_W + 0.02), 2.25 + dy, z);
+      for (const dz of [-(w / 2 + 0.03), w / 2 + 0.03]) mesh(new THREE.BoxGeometry(0.05, 1.12, 0.06), frameMat, g, s * (PC_W + 0.02), 2.25, z + dz);
     }
     // The vestibule door at the far end, with its window.
     mesh(new THREE.BoxGeometry(0.03, 2.0, 0.85), mat(col.door, 0.45, 0.25), g, x, 2.1, len - 1.2);
     mesh(new THREE.BoxGeometry(0.035, 0.45, 0.45), PC_GLASS, g, x + s * 0.005, 2.55, len - 1.2);
   }
-  // The train's name along the generator room, in Hindi and English, as on the power cars of named trains.
+  // The train's name painted along the side above the grilles, Hindi then English, in the livery's lettering colour
+  // (as on the power cars of named trains: painted on, not a board).
   if (name) {
-    const board = cachedTexture(`pc-name|${name.en}|${name.hi}`, 1024, 128, (c) => {
-      c.fillStyle = "#f4f1e6";
-      c.fillRect(0, 0, 1024, 128);
-      c.strokeStyle = "#7a1f1f";
-      c.lineWidth = 8;
-      c.strokeRect(4, 4, 1016, 120);
-      centreText(c, name.hi, 512, 42, 40, "#7a1f1f", 990);
-      centreText(c, name.en.toUpperCase(), 512, 94, 40, "#111111", 990);
+    const letters = cachedTexture(`pc-letters|${name.en}|${name.hi}|${col.letters}`, 1024, 96, (c) => {
+      c.clearRect(0, 0, 1024, 96);
+      c.font = "700 44px 'Segoe UI', 'Nirmala UI', 'Noto Sans Devanagari', sans-serif";
+      const text = `${name.hi}   ${name.en.toUpperCase()}`;
+      c.textAlign = "center";
+      c.textBaseline = "middle";
+      c.save();
+      c.translate(512, 50);
+      c.scale(Math.min(1, 1000 / Math.max(1, c.measureText(text).width)), 1);
+      c.lineWidth = 5;
+      c.strokeStyle = "rgba(0,0,0,0.35)";
+      c.strokeText(text, 0, 0);
+      c.fillStyle = col.letters;
+      c.fillText(text, 0, 0);
+      c.restore();
     });
-    const bw = Math.min(8, len - 9);
-    for (const s of [-1, 1]) sidePlate(g, board, bw, bw / 8, s * (PC_W + 0.02), 3.25, 7.2 + (len - 10.4) / 2, s);
+    const bw = Math.min(9, len - 8);
+    const lm = new THREE.MeshStandardMaterial({ map: letters, transparent: true, roughness: 0.5, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
+    for (const s of [-1, 1]) {
+      const pl = new THREE.Mesh(new THREE.PlaneGeometry(bw, bw / 10.7), lm);
+      pl.position.set(s * (PC_W + 0.025), 3.0, 7.2 + (len - 10.4) / 2);
+      pl.rotation.y = s * (Math.PI / 2);
+      pl.castShadow = false;
+      g.add(pl);
+    }
   }
   // Roof: the exhaust stacks over the generators, the radiator fans in their wells.
   const black = mat("#141517", 0.8);
@@ -2395,7 +2484,10 @@ export function buildEmuSet(kinds: string[], len: number, board: THREE.Texture) 
       car.position.z = (i + 1) * len;
     } else car.position.z = i * len;
     if (i === 0) {
+      // Kept apart as one group (the cab view hides it), but merged inside: about 200 draw calls otherwise. The
+      // pantograph, the floor and the rooms stay their own (kept).
       car.name = "nose";
+      mergeStatic(car);
       car.userData.keep = true;
     }
     g.add(car);
@@ -3012,7 +3104,10 @@ function mergeInteriors(root: THREE.Object3D) {
 /** A coach from its 3D model: the LHB coach or the double-decker, painted, with its code plates and boards. */
 function modelCoach(id: CoachId, livery: CoachLivery, label: string, dest: string) {
   // ICF coaches use the LHB model too, in the ICF blue with its cream line (the power car is still built in code).
-  const m = id === "dd" ? model("dd") : id === "eog" ? null : model("lhb");
+  // With the ALCO's wheelset to hand (and not a far copy): the model without its own wheelsets, the ALCO's put on its
+  // axles (buildRake, turning with the train).
+  const kind = id === "dd" ? "dd" : "lhb";
+  const m = id === "eog" ? null : (!isLowDetail() && coachWheelset() && modelBare(kind)) || model(kind);
   if (!m) return null;
   const size = m.userData.size as THREE.Vector3;
   if (id !== "dd") paint(m, "body", LIVERY_COLORS[livery].band);
@@ -3032,6 +3127,8 @@ function modelCoach(id: CoachId, livery: CoachLivery, label: string, dest: strin
   m.scale.z = (slot - 0.12) / size.z;
   m.position.z = 0.06;
   g.add(m);
+  const spots = m.userData.wheelSpots as WheelSpot[] | undefined;
+  if (spots) g.userData.wheelSpots = spots.map((w) => ({ x: w.x, y: w.y, z: w.z * m.scale.z + 0.06, d: w.d }));
   // Windows you can see into, and the coach full of passengers (not the double-decker: two floors of windows).
   if (id !== "dd") {
     seeThroughGlass(m);
@@ -3164,6 +3261,31 @@ function locoNumber(loco: THREE.Object3D, id: string) {
   if (num && loco.getObjectByName("lettering")) renumber(loco, String(num[0]));
 }
 
+/**
+ * A block's coach wheelsets in one draw: the ALCO's wheelset at every axle spot, sized to the coach's own wheels (its
+ * diameter) and the track (1.9 m across). Named "coachWheels": the scene turns each one with the train
+ * (userData.wheelSpots, and the scale in userData.wheelScale).
+ */
+function coachWheels(ws: { geo: THREE.BufferGeometry; size: THREE.Vector3; material: THREE.Material }, spots: WheelSpot[]) {
+  const im = new THREE.InstancedMesh(ws.geo, ws.material, spots.length);
+  im.name = "coachWheels";
+  im.userData.keep = true;
+  im.userData.wheelSpots = spots;
+  im.userData.wheelScale = spots.map((w) => new THREE.Vector3(1.9 / ws.size.x, w.d / ws.size.y, w.d / ws.size.z));
+  const m4 = new THREE.Matrix4();
+  spots.forEach((w, k) => im.setMatrixAt(k, m4.compose(new THREE.Vector3(w.x, w.y, w.z), new THREE.Quaternion(), im.userData.wheelScale[k])));
+  im.castShadow = true;
+  im.receiveShadow = true;
+  im.computeBoundingSphere();
+  return im;
+}
+
+/** A coach built from a model file (models.ts), so its block gets a far copy from the simpler model. */
+function markModel(o: THREE.Group | null) {
+  if (o) o.userData.fromModel = true;
+  return o;
+}
+
 export function buildRake(r: Rake, dest: string, pantoUp = true, name?: TrainName) {
   const g = new THREE.Group();
   if (r.loco === "t18") return buildTrainset(r.locoLivery);
@@ -3189,18 +3311,67 @@ export function buildRake(r: Rake, dest: string, pantoUp = true, name?: TrainNam
   rest.userData.isRake = true;
   let z = LOCOS[r.loco === "emu" ? "wap7" : r.loco].len;
   const labels = coachLabels(r.coaches);
+  // The coaches in blocks of three, each merged on its own: blocks out of view are left out of the drawing, and a block
+  // all of whose coaches are far from the camera shows a copy built from the simpler models (models.ts; the scene picks,
+  // see userData.lod). Merged in one piece, the whole 18-coach train (some 400,000 triangles) was drawn every frame.
+  const BLOCK = 3;
+  const build = (id: string, i: number) =>
+    id === "bcn" ? buildWagon() : id === "eog" ? buildPowerCar(r.livery, labels[i], coachLen(id as CoachId, r.family), name) : (markModel(modelCoach(id as CoachId, r.livery, labels[i], dest)) ?? buildCoach(id as CoachId, r.livery, labels[i], dest));
+  const blocks: { near: THREE.Group; ids: [string, number, number][]; model: boolean; wheels: WheelSpot[] }[] = [];
   r.coaches.forEach((id, i) => {
+    if (i % BLOCK === 0) {
+      const near = new THREE.Group();
+      rest.add(near);
+      blocks.push({ near, ids: [], model: false, wheels: [] });
+    }
+    const b = blocks[blocks.length - 1];
     // The joint ahead of this vehicle: coupled to the one in front, and between two passenger coaches the
     // rubber gangway bellows that join them.
     const prev = i === 0 ? "loco" : r.coaches[i - 1];
-    coupling(rest, z, prev !== "loco" && prev !== "bcn" && id !== "bcn");
-    const c = id === "bcn" ? buildWagon() : id === "eog" ? buildPowerCar(r.livery, labels[i], coachLen(id, r.family), name) : (modelCoach(id, r.livery, labels[i], dest) ?? buildCoach(id, r.livery, labels[i], dest));
+    coupling(b.near, z, prev !== "loco" && prev !== "bcn" && id !== "bcn");
+    const c = build(id, i);
+    if (id !== "bcn" && id !== "eog" && c.userData.fromModel) b.model = true;
     c.position.z = z;
-    rest.add(c);
+    b.near.add(c);
+    for (const w of (c.userData.wheelSpots as WheelSpot[] | undefined) ?? []) b.wheels.push({ ...w, z: w.z + z });
+    b.ids.push([id, i, z]);
     z += coachLen(id, r.family);
   });
   if (r.coaches.length) tailLamp(rest, z - 0.05);
   mergeInteriors(rest);
+  for (const b of blocks) {
+    mergeStatic(b.near);
+    b.near.userData.keep = true;
+    const ws = coachWheelset();
+    if (ws && b.wheels.length) b.near.add(coachWheels(ws, b.wheels));
+    if (!b.model) continue;
+    // The far copy: the same coaches from the simpler models, without their insides (unseen from that far).
+    const far = new THREE.Group();
+    withLowDetail(() => {
+      for (const [id, i, cz] of b.ids) {
+        const c = build(id, i);
+        c.position.z = cz;
+        far.add(c);
+      }
+    });
+    const gone: THREE.Object3D[] = [];
+    far.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh && (m.userData.keep || m.material === COACH_INSIDE || m.material === COACH_INSIDE_FACE || m.material === PAX_MAT)) gone.push(m);
+      else if (o !== far && o.userData.keep) gone.push(o);
+    });
+    for (const o of gone) o.removeFromParent();
+    mergeStatic(far);
+    simplifyFar(far);
+    far.userData.keep = true;
+    far.visible = false;
+    rest.add(far);
+    const box = new THREE.Box3().setFromObject(b.near);
+    const pair = new THREE.Group();
+    rest.add(pair);
+    pair.userData.keep = true;
+    pair.userData.lod = { near: b.near, far, z0: box.min.z, z1: box.max.z };
+  }
   g.add(mergeStatic(front), mergeStatic(rest));
   g.userData.rake = rest;
   return g;

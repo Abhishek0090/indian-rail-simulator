@@ -863,6 +863,29 @@ export class LocalGame implements ArcadeGame {
     return a;
   }
 
+  /**
+   * What a signal shows beside the line. A signal your train has passed goes back to danger at once (your train is in
+   * the section beyond it), then steps back up as the train moves on: red while any of the train is in its section,
+   * yellow one section further back, double yellow two, then green. (Only what is shown: whether a signal was passed
+   * at danger is judged by aspect(), as it stood ahead of you.)
+   */
+  shownAspect(i: number): Aspect {
+    const s = this.signals[i];
+    if (!s || this.ghost || this.freeRoam || s.pos > this.pos) return this.aspect(i);
+    const rear = this.pos - this.trainLen;
+    const mine = (j: number) => {
+      const a = this.signals[j]?.pos;
+      if (a === undefined) return false;
+      const b = this.signals[j + 1]?.pos ?? this.lineEnd + 2000;
+      return a < this.pos && b > rear;
+    };
+    if (mine(i)) return "R";
+    const own: Aspect = mine(i + 1) ? "Y" : mine(i + 2) ? "YY" : "G";
+    const other = this.aspect(i);
+    const rank: Record<Aspect, number> = { R: 0, Y: 1, YY: 2, G: 3 };
+    return rank[own] < rank[other] ? own : other;
+  }
+
   /** Which blocks the trains ahead are in. */
   private updateOccupancy() {
     this.occ.clear();
@@ -1116,7 +1139,7 @@ export class LocalGame implements ArcadeGame {
       if (home && starter && !home.callOn) {
         if (!home.loop) {
           home.loop = true;
-          this.loopsP.push([home.pos + 40, starter.pos + 60]);
+          this.loopsP.push(this.loopSpan(this.halts[k]));
           this.loopsP.sort((a, b) => a[0] - b[0]);
           this.halts[k].left = true;
         }
@@ -1198,7 +1221,7 @@ export class LocalGame implements ArcadeGame {
           // Too close to the points by now, or the engine change is here: no change after all.
           if (!home || !starter || home.loop || home.pos - this.pos < 800 || s.halt === this.changeAt) continue;
           home.loop = true;
-          this.loopsP.push([home.pos + 40, starter.pos + 60]);
+          this.loopsP.push(this.loopSpan(h));
           this.loopsP.sort((a, b) => a[0] - b[0]);
           h.left = true;
           h.platform = 3;
@@ -2122,7 +2145,7 @@ export class LocalGame implements ArcadeGame {
         s.loop = true;
         // Through the points just past the home signal, along the loop platform, back to the main beyond the starter.
         const starter = this.signals.find((x) => x.kind === "starter" && x.pos > h.pos);
-        this.loopsP.push([s.pos + 40, starter ? starter.pos + 60 : this.lineEnd + 800]);
+        this.loopsP.push(starter ? this.loopSpan(h) : [this.loopSpan(h)[0], this.lineEnd + 800]);
         // The loop platform is on the outside of the loop.
         h.left = true;
       }
@@ -2133,6 +2156,16 @@ export class LocalGame implements ArcadeGame {
       }
     }
     this.planTurnouts();
+  }
+
+  /**
+   * A halt's loop line, points to points: each turnout (LOOP_TURN long) wholly clear of the platform, 15 m off each
+   * end, so the train is straight all along the platform and never swings across its edge (the points just past the
+   * home signal, and just past the starter).
+   */
+  private loopSpan(h: Halt): [number, number] {
+    const half = this.platformLen / 2;
+    return [h.pos - half - LOOP_TURN - 15, h.pos + half + LOOP_TURN + 15];
   }
 
   /** Where the wheels run over points: into and out of each loop you are routed into, and the crossovers at both ends of big stations. */

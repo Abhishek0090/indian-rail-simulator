@@ -1114,10 +1114,12 @@ export class Sfx {
     const takes = this.bank.takes(id);
     const all: [number, number][] = takes.length ? takes : [[0, buf.duration]];
     const first = this.bank.cut(id) ?? all[0];
-    // A take's steady middle: after its attack, before it starts to die away.
-    const steady = ([a, b]: [number, number]): [number, number] => [a + 0.3, Math.max(a + 0.6, b - 0.35)];
+    // A take's steady middle: well after its attack, well before it starts to die away (taken any closer to its ends,
+    // each join dipped while the next piece was still swelling, a gap heard every second or so).
+    const steady = ([a, b]: [number, number]): [number, number] => [a + 0.55, Math.max(a + 0.9, b - 0.5)];
     const vol = 0.7;
-    const XF = 0.25;
+    // Long crossfades, so one piece is at full strength while the other comes in: no dip at the joins.
+    const XF = 0.35;
     const FADE_IN = Float32Array.from({ length: 32 }, (_, i) => Math.sin((i / 31) * Math.PI / 2));
     const FADE_OUT = FADE_IN.slice().reverse();
     const out = ctx.createGain();

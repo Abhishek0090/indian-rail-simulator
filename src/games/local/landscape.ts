@@ -273,10 +273,27 @@ export class Land {
   }
 
   /** Builds the table of smoothed rows for p0..p1. */
+  /**
+   * What a rebuild can reuse from the last one (the land moved on 40 m, most of it is the same): the raw row settings,
+   * and each mesh row's heights and colours, by line position (all on world-fixed grids). Cleared when the duty, the
+   * level yards or the detail change; rows far from the train are dropped.
+   */
+  private cacheKey = "";
+  private rawCache = new Map<number, Row>();
+  private rowCache = new Map<number, { h: Float32Array; c: Float32Array }>();
+  private indexCache: { nx: number; nz: number; index: THREE.BufferAttribute } | null = null;
+
   private buildRows(p0: number, p1: number) {
+    // On the ROW_STEP grid, so the raw rows are the same ones from one rebuild to the next.
+    p0 = Math.floor(p0 / ROW_STEP) * ROW_STEP;
     this.rowP0 = p0;
     const n = Math.ceil((p1 - p0) / ROW_STEP) + 1;
-    const raw = Array.from({ length: n + 20 }, (_, i) => this.rawRow(p0 + (i - 10) * ROW_STEP));
+    const raw = Array.from({ length: n + 20 }, (_, i) => {
+      const rp = p0 + (i - 10) * ROW_STEP;
+      let r = this.rawCache.get(rp);
+      if (!r) this.rawCache.set(rp, (r = this.rawRow(rp)));
+      return r;
+    });
     const keys: (keyof Row)[] = ["flatL", "flatR", "ampL", "ampR", "ramp", "ridge", "bumps", "bankL", "bankR"];
     this.rows = Array.from({ length: n }, (_, i) => {
       // Average over 80 m so theme changes blend instead of stepping.
@@ -407,6 +424,15 @@ export class Land {
    */
   rebuild(info: LandInfo, pos: number, back = 500) {
     this.info = info;
+    const ck = `${info.key}|${info.yards.map(([a, b]) => `${Math.round(a)}-${Math.round(b)}`).join(",")}|${this.cols.length}|${this.cols[0]}`;
+    if (ck !== this.cacheKey) {
+      this.cacheKey = ck;
+      this.rawCache.clear();
+      this.rowCache.clear();
+    } else if (this.rowCache.size > 3000 || this.rawCache.size > 3000) {
+      for (const k of this.rowCache.keys()) if (Math.abs(k - pos) > 2500) this.rowCache.delete(k);
+      for (const k of this.rawCache.keys()) if (Math.abs(k - pos) > 2500) this.rawCache.delete(k);
+    }
     this.buildRows(pos - Math.max(500, back) - 20, pos + 1250);
     // Rows along the line on a world-fixed grid: close together near the train, wider apart ahead.
     const ps: number[] = [];
@@ -425,44 +451,66 @@ export class Land {
     const color = new Float32Array(nx * nz * 3);
     const uv = new Float32Array(nx * nz * 2);
     const heights = new Float32Array(nx * nz);
-    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) heights[j * nx + i] = this.height(cols[i], ps[j]);
+    // Heights: from the cache where this row was built before, else worked out (and kept).
+    const fresh: boolean[] = [];
+    for (let j = 0; j < nz; j++) {
+      const hit = this.rowCache.get(ps[j]);
+      fresh.push(!hit);
+      if (hit) heights.set(hit.h, j * nx);
+      else for (let i = 0; i < nx; i++) heights[j * nx + i] = this.height(cols[i], ps[j]);
+    }
     const c = new THREE.Color();
     for (let j = 0; j < nz; j++) {
+      const hit = fresh[j] ? null : this.rowCache.get(ps[j]);
+      const rowC = hit ? hit.c : new Float32Array(nx * 3);
       for (let i = 0; i < nx; i++) {
         const k = j * nx + i;
         const x = cols[i];
-        const h = heights[k];
         position[k * 3] = x;
-        position[k * 3 + 1] = h;
+        position[k * 3 + 1] = heights[k];
         position[k * 3 + 2] = pos - ps[j];
-        const hx = heights[j * nx + Math.min(nx - 1, i + 1)] - heights[j * nx + Math.max(0, i - 1)];
-        const dx = cols[Math.min(nx - 1, i + 1)] - cols[Math.max(0, i - 1)];
-        const hz = heights[Math.min(nz - 1, j + 1) * nx + i] - heights[Math.max(0, j - 1) * nx + i];
-        const dz = ps[Math.min(nz - 1, j + 1)] - ps[Math.max(0, j - 1)];
-        const steep = Math.min(1, Math.hypot(hx / dx, hz / dz));
-        this.colour(x, ps[j], h, steep, c);
-        color[k * 3] = c.r;
-        color[k * 3 + 1] = c.g;
-        color[k * 3 + 2] = c.b;
         uv[k * 2] = x / 7;
         uv[k * 2 + 1] = ps[j] / 7;
+        if (!hit) {
+          const hx = heights[j * nx + Math.min(nx - 1, i + 1)] - heights[j * nx + Math.max(0, i - 1)];
+          const dx = cols[Math.min(nx - 1, i + 1)] - cols[Math.max(0, i - 1)];
+          const hz = heights[Math.min(nz - 1, j + 1) * nx + i] - heights[Math.max(0, j - 1) * nx + i];
+          const dz = ps[Math.min(nz - 1, j + 1)] - ps[Math.max(0, j - 1)];
+          const steep = Math.min(1, Math.hypot(hx / dx, hz / dz));
+          this.colour(x, ps[j], heights[k], steep, c);
+          rowC[i * 3] = c.r;
+          rowC[i * 3 + 1] = c.g;
+          rowC[i * 3 + 2] = c.b;
+        }
       }
+      color.set(rowC, j * nx * 3);
+      if (!hit) this.rowCache.set(ps[j], { h: heights.slice(j * nx, (j + 1) * nx), c: rowC });
     }
-    const index: number[] = [];
-    for (let j = 0; j < nz - 1; j++) {
-      for (let i = 0; i < nx - 1; i++) {
-        const a = j * nx + i;
-        const b = a + 1;
-        const d = a + nx;
-        const e = d + 1;
-        index.push(a, b, d, b, e, d);
+    // The triangles depend only on the grid's size: made once for it.
+    if (!this.indexCache || this.indexCache.nx !== nx || this.indexCache.nz !== nz) {
+      const index = new Uint32Array((nx - 1) * (nz - 1) * 6);
+      let q = 0;
+      for (let j = 0; j < nz - 1; j++) {
+        for (let i = 0; i < nx - 1; i++) {
+          const a = j * nx + i;
+          const b = a + 1;
+          const d = a + nx;
+          const e = d + 1;
+          index[q++] = a;
+          index[q++] = b;
+          index[q++] = d;
+          index[q++] = b;
+          index[q++] = e;
+          index[q++] = d;
+        }
       }
+      this.indexCache = { nx, nz, index: new THREE.BufferAttribute(index, 1) };
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute("position", new THREE.BufferAttribute(position, 3));
     geo.setAttribute("color", new THREE.BufferAttribute(color, 3));
     geo.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
-    geo.setIndex(index);
+    geo.setIndex(this.indexCache.index);
     geo.computeVertexNormals();
     this.mesh.geometry.dispose();
     this.mesh.geometry = geo;
