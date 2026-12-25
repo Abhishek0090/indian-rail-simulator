@@ -331,6 +331,11 @@ export interface GameDef<G extends ArcadeGame = ArcadeGame> {
   pad?: "drive";
   /** First-person mouse aim: clicking the game locks the pointer, mouse moves call game.look, left button holds "punch", right button holds "special". */
   pointerLock?: boolean;
+  /**
+   * A reward a rewarded ad would give now (the shell shows a button for it while playing, where the platform has
+   * rewarded ads): its id for the ad network, the button's words, and what it grants once the ad is watched.
+   */
+  rewardOffer?(game: G): { id: string; label: string; grant: () => void } | null;
   /** false: no lifelines; the run ends at the first onCrash (races, matches). Default true. */
   revives?: boolean;
   /** Per run: false ends the run at this crash even when lifelines are left (a two-player match is over). */

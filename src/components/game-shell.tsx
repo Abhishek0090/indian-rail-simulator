@@ -153,6 +153,8 @@ export function GameShell({ def }: { def: GameDef }) {
 
   const [screen, setScreen] = useState<Screen>("home");
   const [hud, setHud] = useState<Hud>(EMPTY_HUD);
+  /** The words of the reward a rewarded ad would give now (GameDef.rewardOffer), read with the HUD. */
+  const [offerLabel, setOfferLabel] = useState<string | null>(null);
   /** Frames per second while playing, for the meter (updated twice a second). */
   const [fps, setFps] = useState(0);
   const showFps = fpsPref.useValue() === 1;
@@ -342,6 +344,19 @@ export function GameShell({ def }: { def: GameDef }) {
       lockPointer();
     }
   }, [go, lockPointer, sfx]);
+
+  /** A reward the game offers now (GameDef.rewardOffer): the ad, then the reward if it was watched to the end. */
+  const watchAdForOffer = useCallback(async () => {
+    const g = gameRef.current;
+    const offer = g && def.rewardOffer?.(g);
+    if (!offer || adBusy) return;
+    setAdBusy(true);
+    sfxRef.current?.suspend();
+    const rewarded = await showRewardedAd(offer.id);
+    sfxRef.current?.resume();
+    setAdBusy(false);
+    if (rewarded) offer.grant();
+  }, [adBusy, def]);
 
   /** Rewarded ad for one extra life. Only ever started by the player pressing the button. */
   const watchAdForLife = useCallback(async () => {
@@ -564,6 +579,7 @@ export function GameShell({ def }: { def: GameDef }) {
         if (now - lastHud > 100) {
           lastHud = now;
           setHud(readHud(g));
+          setOfferLabel(def.rewardOffer?.(g)?.label ?? null);
           if (g.menu && document.pointerLockElement) document.exitPointerLock();
         }
       }
@@ -919,6 +935,21 @@ export function GameShell({ def }: { def: GameDef }) {
           }}
         >
           ✕
+        </button>
+      )}
+
+      {screen === "playing" && !hud.photo && offerLabel && rewardedAdsAvailable() && (
+        <button
+          type="button"
+          className="reward-offer"
+          disabled={adBusy}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            void watchAdForOffer();
+          }}
+        >
+          ▶ {offerLabel}
         </button>
       )}
 

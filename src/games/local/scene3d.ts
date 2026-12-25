@@ -12,7 +12,7 @@ import type { Scene3D } from "../shared/types";
 import { photoCopy, uvMetres, whenPhoto } from "./photo-tex";
 
 
-import { type Aspect, BERTH, BUFFER, FLAG_BACK, type LineEvent, OLD_RUN, OLD_TURN, OLD_X, CAR_LEN, CARS, type Crossing, fmtClock, type LocalGame, LOOP_TURN, type Station, WHISTLE } from "./engine";
+import { type Aspect, BERTH, BUFFER, FLAG_BACK, type LineEvent, OLD_RUN, OLD_TURN, OLD_X, CAR_LEN, CARS, type Crossing, fmtClock, type LocalGame, LOOP_TURN, type Station, WHISTLE, XOVER_OFF } from "./engine";
 import { buildDesk, type DeskHandles, drawDesk, poseDesk } from "./cab-console";
 import { bendAt, bendTree, TrackBender } from "./curves";
 import {
@@ -1873,6 +1873,9 @@ function extraPlatforms(
   const head = mat("#d9dee4", 0.18, 0.95);
   const web = mat("#6a4a36", 0.75, 0.35);
   const segs = Math.ceil(len / 4);
+  const stopRed = mat("#c1272d", 0.6);
+  const stopWhite = mat("#e9e5dc", 0.5);
+  const stopLamp = new THREE.MeshBasicMaterial({ color: 0xff2020 });
   for (const x of YARD_X) {
     const bed = new THREE.Mesh(new THREE.PlaneGeometry(3.2, len, 1, segs), ballast);
     bed.rotation.x = -Math.PI / 2;
@@ -1892,6 +1895,13 @@ function extraPlatforms(
     for (const dx of [-GAUGE, GAUGE]) {
       mesh(new THREE.BoxGeometry(0.072, 0.045, len, 1, 1, segs), head, yard, x + dx, 0.1575, 0).castShadow = false;
       mesh(new THREE.BoxGeometry(0.02, 0.1, len, 1, 1, segs), web, yard, x + dx, 0.085, 0).castShadow = false;
+    }
+    // Stub lines: a buffer stop at each end (a red beam with its two buffers facing the platform and a red lamp).
+    for (const e of [-1, 1]) {
+      const z = e * (len / 2 - 1);
+      mesh(new THREE.BoxGeometry(3, 1.2, 1.2), stopRed, yard, x, 0.9, z);
+      for (const bx of [-0.84, 0.84]) mesh(new THREE.CylinderGeometry(0.25, 0.25, 0.6, 12), stopWhite, yard, x + bx, 1.05, z - e * 0.7).rotation.x = Math.PI / 2;
+      mesh(new THREE.SphereGeometry(0.16, 10, 8), stopLamp, yard, x, 1.7, z - e * 0.2).castShadow = false;
     }
   }
   const yellow = mat("#f5c518", 0.6);
@@ -2177,8 +2187,8 @@ function buildStation(st: Station, left: boolean, terminus: boolean, PLATFORM_LE
     // 90 m piece they stayed straight chords across a curve while the sleepers followed it, off over the grass.
     const segs = Math.ceil(diag / 3);
     for (const [z0, dir] of [
-      [-PLATFORM_LEN / 2 - 70, -1],
-      [PLATFORM_LEN / 2 + 70, 1],
+      [-PLATFORM_LEN / 2 - XOVER_OFF, -1],
+      [PLATFORM_LEN / 2 + XOVER_OFF, 1],
     ] as const) {
       const xo = new THREE.Group();
       // The bed lies a few centimetres under the main lines' (and is pushed back in the depth test), so where
@@ -2406,7 +2416,7 @@ function showAspect(s: SignalView, a: Aspect) {
 // ---- the scene -----------------------------------------------------------------------------
 
 export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene3D<LocalGame>> {
-  const showroom = location.hash === "#showroom";
+  const showroom = location.hash.startsWith("#showroom");
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;

@@ -92,7 +92,10 @@ createRoot(document.getElementById("root")).render(<GameShell def={${g.def}} />)
     minify: true,
     legalComments: "none",
     outfile: join(dir, "game.js"),
-    define: { "process.env.NODE_ENV": '"production"' },
+    define: {
+      "process.env.NODE_ENV": '"production"',
+      "process.env.NEXT_PUBLIC_GAME_MODE": JSON.stringify(process.env.NEXT_PUBLIC_GAME_MODE ?? "locked"),
+    },
     alias: { "next/link": join(root, "src/platform/link-shim.tsx") },
     loader: { ".png": "dataurl", ".jpg": "dataurl" },
     logLevel: "warning",

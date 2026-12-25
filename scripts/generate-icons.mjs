@@ -1,122 +1,80 @@
 #!/usr/bin/env node
-// Draws the app icons (the front of an Indian electric locomotive on the track at dusk) and writes them as PNG.
+// Builds the app icons from a render of the game's own WAP-7 (scripts/icon-source/wap7-front.png: the engine from
+// the front three-quarters, cut out on a transparent background) set on a dusk sky.
 // Run: npm run icons
-import { mkdirSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
-import { deflateSync } from "node:zlib";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
-  let c = n;
-  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-  return c >>> 0;
-});
-
-function crc32(buf) {
-  let c = 0xffffffff;
-  for (const b of buf) c = CRC_TABLE[(c ^ b) & 0xff] ^ (c >>> 8);
-  return (c ^ 0xffffffff) >>> 0;
+const require = createRequire(import.meta.url);
+let sharp;
+try {
+  sharp = require("sharp");
+} catch {
+  console.error("generate-icons needs the sharp package (installed with Next.js). Run npm install first.");
+  process.exit(1);
 }
 
-function chunk(type, data) {
-  const len = Buffer.alloc(4);
-  len.writeUInt32BE(data.length);
-  const body = Buffer.concat([Buffer.from(type, "ascii"), data]);
-  const crc = Buffer.alloc(4);
-  crc.writeUInt32BE(crc32(body));
-  return Buffer.concat([len, body, crc]);
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const SOURCE = join(root, "scripts/icon-source/wap7-front.png");
+
+/** The sky: navy above, a saffron glow on the horizon, and the ground below it, seen from a little above. */
+function backdrop(size) {
+  const horizon = Math.round(size * 0.4);
+  return Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0b1220"/>
+      <stop offset="0.22" stop-color="#1c2a4a"/>
+      <stop offset="0.34" stop-color="#8a4f55"/>
+      <stop offset="0.4" stop-color="#ffa443"/>
+      <stop offset="0.4" stop-color="#5a4a3c"/>
+      <stop offset="0.62" stop-color="#3a322b"/>
+      <stop offset="1" stop-color="#16130f"/>
+    </linearGradient>
+    <radialGradient id="sun" cx="0.62" cy="1" r="0.75">
+      <stop offset="0" stop-color="#ffcf70" stop-opacity="0.9"/>
+      <stop offset="0.35" stop-color="#ff9933" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#ff9933" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="${size}" height="${size}" fill="url(#sky)"/>
+  <rect width="${size}" height="${horizon}" fill="url(#sun)"/>
+</svg>`);
 }
 
-function png(size, rgb) {
-  const ihdr = Buffer.alloc(13);
-  ihdr.writeUInt32BE(size, 0);
-  ihdr.writeUInt32BE(size, 4);
-  ihdr[8] = 8; // bit depth
-  ihdr[9] = 2; // RGB
-  const raw = Buffer.alloc(size * (size * 3 + 1));
-  for (let y = 0; y < size; y++) {
-    rgb.copy(raw, y * (size * 3 + 1) + 1, y * size * 3, (y + 1) * size * 3);
-  }
-  return Buffer.concat([
-    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-    chunk("IHDR", ihdr),
-    chunk("IDAT", deflateSync(raw, { level: 9 })),
-    chunk("IEND", Buffer.alloc(0)),
-  ]);
+/**
+ * One icon: the engine scaled to `fill` of the width and centred, with a soft shadow along it on the ground. A
+ * smaller fill keeps it inside the maskable safe zone (the middle 80%) and clear of rounded corners.
+ */
+async function icon(size, fill) {
+  const eng = sharp(SOURCE);
+  const meta = await eng.metadata();
+  const w = Math.round(size * fill);
+  const hgt = Math.round((meta.height * w) / meta.width);
+  const engine = await eng.resize(w, hgt, { kernel: "lanczos3" }).sharpen({ sigma: size < 128 ? 0.5 : 0.8 }).toBuffer();
+  const top = Math.round(size * 0.53 - hgt / 2);
+  // The shadow lies along the engine, which runs from the upper left down to the lower right.
+  const sx = size * 0.47, sy = top + hgt * 0.72;
+  const shadow = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}"><ellipse cx="${sx}" cy="${sy}" rx="${w * 0.52}" ry="${size * 0.07}" transform="rotate(24 ${sx} ${sy})" fill="#000" opacity="0.5"/></svg>`);
+  return sharp(backdrop(size))
+    .composite([
+      { input: shadow, left: 0, top: 0 },
+      { input: engine, left: Math.round((size - w) / 2), top },
+    ])
+    .flatten({ background: "#0b1220" })
+    .png({ compressionLevel: 9 });
 }
 
-const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
-
-/** Colour at (u, v) in 0..1. `pad` shrinks the artwork towards the centre (maskable safe zone). */
-function shade(u, v, pad) {
-  // Dusk sky: deep blue at the top, saffron at the horizon.
-  let c = mix([11, 18, 32], [255, 153, 51], Math.min(1, Math.max(0, v / 0.72)) ** 2.2);
-
-  const x = 0.5 + (u - 0.5) / (1 - pad * 2);
-  const y = 0.5 + (v - 0.5) / (1 - pad * 2);
-  const horizon = 0.72;
-
-  // Ballast and two rails running to the horizon.
-  if (y > horizon) {
-    const t = (y - horizon) / (1 - horizon);
-    c = mix([58, 50, 46], [92, 82, 74], t);
-    const half = 0.05 + t * 0.42;
-    for (const side of [-1, 1]) {
-      if (Math.abs(x - 0.5 - side * half * 0.62) < 0.008 + t * 0.012) c = [200, 205, 212];
-    }
-    if (Math.floor(t * 9) % 2 === 0 && Math.abs(x - 0.5) < half * 0.8 && (t * 9) % 1 < 0.35) c = mix(c, [150, 150, 150], 0.5);
-  }
-
-  // Locomotive front: red body, cream band, raked windscreen, roof, headlight.
-  const bodyTop = 0.24, bodyBot = 0.78, halfW = 0.27;
-  if (Math.abs(x - 0.5) < halfW && y > bodyTop && y < bodyBot) {
-    c = [196, 30, 36];
-    if (y > 0.56 && y < 0.62) c = [240, 226, 190];
-    if (y > 0.64 && y < 0.66) c = [255, 196, 0];
-    // Windscreen: two panes.
-    if (y > 0.31 && y < 0.46 && Math.abs(x - 0.5) < halfW - 0.04 && Math.abs(x - 0.5) > 0.012) c = mix([30, 46, 70], [120, 160, 200], (0.46 - y) / 0.15 * 0.5);
-    // Buffers and coupler under the band.
-    if (y > 0.7 && y < 0.76 && (Math.abs(x - 0.32) < 0.035 || Math.abs(x - 0.68) < 0.035)) c = [30, 30, 34];
-    if (y > 0.69 && y < 0.78 && Math.abs(x - 0.5) < 0.03) c = [44, 44, 48];
-  }
-  // Roof and pantograph.
-  if (Math.abs(x - 0.5) < halfW - 0.03 && y > bodyTop - 0.03 && y <= bodyTop) c = [120, 124, 130];
-  if (y > 0.1 && y < bodyTop - 0.03 && Math.abs(Math.abs(x - 0.5) - (bodyTop - 0.03 - y) * 0.9) < 0.008) c = [60, 64, 70];
-  if (y > 0.095 && y < 0.11 && Math.abs(x - 0.5) < 0.14) c = [60, 64, 70];
-  // Headlight: a warm glow above the windscreen.
-  const d = Math.hypot(x - 0.5, y - 0.275);
-  if (d < 0.14) c = mix(c, [255, 244, 200], Math.max(0, 1 - d / 0.14) ** 2 * 0.8);
-  if (d < 0.025) c = [255, 252, 235];
-  return c;
-}
-
-function draw(size, pad = 0) {
-  const out = Buffer.alloc(size * size * 3);
-  const ss = 3;
-  for (let py = 0; py < size; py++) {
-    for (let px = 0; px < size; px++) {
-      let acc = [0, 0, 0];
-      for (let sy = 0; sy < ss; sy++) {
-        for (let sx = 0; sx < ss; sx++) {
-          const c = shade((px + (sx + 0.5) / ss) / size, (py + (sy + 0.5) / ss) / size, pad);
-          acc = acc.map((v, i) => v + c[i]);
-        }
-      }
-      const o = (py * size + px) * 3;
-      for (let i = 0; i < 3; i++) out[o + i] = Math.round(acc[i] / (ss * ss));
-    }
-  }
-  return png(size, out);
-}
-
-const targets = [
-  ["public/icon-192.png", 192, 0],
-  ["public/icon-512.png", 512, 0],
-  ["public/icon-maskable-512.png", 512, 0.1],
-  ["src/app/icon.png", 64, 0],
-  ["src/app/apple-icon.png", 180, 0.06],
+const out = [
+  ["public/icon-192.png", 192, 0.84],
+  ["public/icon-512.png", 512, 0.84],
+  // Maskable: the launcher crops to a circle or squircle, so the engine stays inside the middle 80%.
+  ["public/icon-maskable-512.png", 512, 0.66],
+  ["src/app/icon.png", 64, 0.96],
+  ["src/app/apple-icon.png", 180, 0.82],
 ];
-for (const [path, size, pad] of targets) {
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, draw(size, pad));
-  console.log("wrote", path);
+for (const [file, size, fill] of out) {
+  await (await icon(size, fill)).toFile(join(root, file));
+  console.log(`${file} ${size}x${size}`);
 }

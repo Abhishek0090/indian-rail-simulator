@@ -12,6 +12,8 @@ export const localDef: GameDef<LocalGame> = {
   chaseText: "",
   crashTitle: "INCIDENT",
   overTitle: "OFF DUTY",
+  // The duty-complete board: watch an ad, the duty's coins twice over.
+  rewardOffer: (g) => (g.coinOffer ? { id: "double-coins", label: `Watch an ad: double your coins (+🪙 ${g.coinOffer})`, grant: () => g.doubleCoins() } : null),
   crashText: {
     spad: "You passed a red signal. The train is stopped and there will be an inquiry.",
     buffer: "You hit the buffer stops at the terminus. Brake earlier on the approach.",

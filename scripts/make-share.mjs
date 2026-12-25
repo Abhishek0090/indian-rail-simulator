@@ -15,7 +15,7 @@ import { gzipSync } from "node:zlib";
 const ROOT = process.cwd();
 const NAME = "indian-train-yatra";
 const OUT_DIR = join(ROOT, NAME + "-share");
-const SKIP_DIRS = new Set(["node_modules", ".next", "out", ".git", "indian-train-yatra-share", ".sync-backup", ".vercel", "playables", "crazygames", "poki", "gamedistribution", "3models"]);
+const SKIP_DIRS = new Set(["node_modules", ".next", "out", ".git", "indian-train-yatra-share", ".sync-backup", ".vercel", "playables", "crazygames", "poki", "gamedistribution", "store-listing", "3models"]);
 const SKIP_FILES = [/\.tsbuildinfo$/, /^next-env\.d\.ts$/, /^\.env(?!\.example)/, /\.log$/];
 const BINARY = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".woff", ".woff2", ".glb", ".gltf", ".bin", ".mp3", ".wav", ".ogg", ".zip", ".fbx"]);
 /** Binary by extension, or by content: a NUL byte or bytes that are not UTF-8 (text would be damaged). */

@@ -11,6 +11,7 @@ import { type End, freightStations, LineMap, rangeAt, routeById, type RouteDef, 
 import { brakeCurve, type KavachInfo, mainSpan, otherAt, type OtherTrain, scheduleRun, type SignalKind, stepTrain, type TrafficTrain, type Weather } from "./traffic";
 import { careerDutyFor, recordDuty } from "./career";
 import { ghostAt, loadBest, saveBest, TRACE_STEP, type BestRun } from "./bestrun";
+import { SHOP_ON, shopRake } from "./shop";
 import { coachById, coachLabels, coachLen, fixedSet, isFreight, type LocoId, LOCOS, PRESETS, type Rake, rakeLen, rakeMass, rakeMaxKmh } from "./trains";
 
 /** Seconds from a station announcement's tune to its voice: the tune, then a breath. */
@@ -93,6 +94,13 @@ const OVERTAKER = PRESETS.find((p) => p.id === "rajdhani") ?? PRESETS[0];
 export const XOVER_LEN = 90;
 export const XOVER_X = 14;
 const XOVER_DIAG = Math.hypot(XOVER_LEN, XOVER_X);
+/**
+ * The crossovers' middles, this far from the platform's end: clear of the loop lines' turnouts (which run out to
+ * LOOP_TURN + 15 m), so the diagonal never cuts across a loop's curve. The home signal stands beyond them.
+ */
+export const XOVER_OFF = LOOP_TURN + 30 + XOVER_LEN / 2;
+/** The home signal, this far from the platform's end: 50 m short of the crossover's outer points. */
+const HOME_OFF = XOVER_OFF + XOVER_LEN / 2 + 50;
 /** The light engine crossing over stands this far before the crossover's points on your line, and runs at 11 km/h. */
 const XOVER_LEAD = 40;
 const XOVER_V = 3;
@@ -234,6 +242,10 @@ export class LocalGame implements ArcadeGame {
   collision: { t: number; kmh: number; id: number; at: number } | null = null;
   /** Incidents this duty (each lifeline used), for the career logbook. */
   private incidents = 0;
+  /** The engine picked was locked (coin shop): the duty runs a free one, and says so at the start. */
+  private shopSwapped = false;
+  /** The end-of-duty coins were doubled by a rewarded ad (once a duty). */
+  coinsDoubled = false;
   /** Ghost race: this run's trace (null after a resume: a part-run never becomes the best), and the best run replayed. */
   private trace: number[] | null = null;
   private traceT = 0;
@@ -503,6 +515,12 @@ export class LocalGame implements ArcadeGame {
   ) {
     this.routeDef = setup.route ? routeById(setup.route) : selectedRoute();
     this.rake = setup.rake ? (JSON.parse(setup.rake) as Rake) : selectedRake(this.routeDef);
+    // The coin shop (shop.ts): a locked engine runs only bought, on trial (an ad watched) or for a career duty.
+    if (!ghost && !setup.rake) {
+      const s = shopRake(this.routeDef, this.rake, resumeNext.on);
+      this.rake = s.rake;
+      this.shopSwapped = s.swapped;
+    }
     this.line = new LineMap(this.routeDef, this.routeDef.stations);
     this.setTrain();
     const fast = this.choose(setup.service ? Number(setup.service) : servicePref.get());
@@ -1239,7 +1257,7 @@ export class LocalGame implements ArcadeGame {
         if (s.state === 0 && this.next <= s.halt && this.pos > s.at - 3000) {
           s.state = 1;
           home.hold = 1e6;
-          const xc = h.pos - this.platformLen / 2 - 70;
+          const xc = h.pos - this.platformLen / 2 - XOVER_OFF;
           // Already on its way: its front out on the crossover, its rear still on your line, across your path.
           const len = LOCOS.wdg4.len;
           this.crossMove = { xc, s: XOVER_LEAD + len, moving: true, loco: "wdg4", livery: LOCOS.wdg4.liveries[0].id, len, told: false };
@@ -2028,7 +2046,7 @@ export class LocalGame implements ArcadeGame {
     const shortName = (i: number) => this.route[i].en.toUpperCase().split(" ")[0].slice(0, 9);
     this.halts.forEach((h, k) => {
       if (k > 0) {
-        const home = h.pos - half - 180;
+        const home = h.pos - half - HOME_OFF;
         // A distant stands in the section before its own station: none where that would put it short of the last one.
         const prevEnd = this.halts[k - 1].pos + half + 300;
         if (home - 1100 > prevEnd) add(home - 1100, "distant", `DISTANT ${shortName(h.idx)}`);
@@ -2177,7 +2195,7 @@ export class LocalGame implements ArcadeGame {
       this.route.forEach((st, i) => {
         if (!st.big || i === this.route.length - 1) return;
         const c = this.stationPos(i);
-        for (const d of [-1, 1]) out.push({ pos: c + d * (this.platformLen / 2 + 70), diverge: false });
+        for (const d of [-1, 1]) out.push({ pos: c + d * (this.platformLen / 2 + XOVER_OFF), diverge: false });
       });
     }
     this.turnoutsP = out.sort((x, y) => x.pos - y.pos);
@@ -2610,6 +2628,7 @@ export class LocalGame implements ArcadeGame {
 
   private begin(fast: boolean, up: boolean) {
     this.dutyPoints = this.points;
+    this.coinsDoubled = false;
     // Realistic mode: every duty starts with the loco shut down and the air low.
     this.panto = this.vcb = !this.realistic;
     this.mr = this.realistic ? 5.2 : 9;
@@ -2779,6 +2798,11 @@ export class LocalGame implements ArcadeGame {
         this.roamTold = true;
         this.say("FREE ROAM", "No timetable pressure, no points lost: signals are clear and halts are optional", "info");
       }
+    }
+    // The engine picked was locked (coin shop): said once the duty has opened.
+    if (this.shopSwapped && this.phaseT > 3.5 && !this.ghost) {
+      this.shopSwapped = false;
+      this.say("ENGINE LOCKED", "Buy it in the Garage with coins, or watch an ad there to try it: a free engine runs today", "info");
     }
     this.stepFailure(dt);
     this.stepEvents(dt);
@@ -3170,6 +3194,21 @@ export class LocalGame implements ArcadeGame {
   }
 
   /** A set of points being thrown near the camera (the scene says when): its point machine's sound. */
+  /** Coins a rewarded ad on the duty-complete board would add (the duty's coins once more), or 0. */
+  get coinOffer() {
+    return SHOP_ON && !this.ghost && this.phase === "done" && this.status === "running" && this.earned > 0 && !this.coinsDoubled ? this.earned : 0;
+  }
+
+  /** The ad watched to the end: the duty's coins again. */
+  doubleCoins() {
+    const n = this.coinOffer;
+    if (!n) return;
+    coinsPref.set(coinsPref.get() + n);
+    this.coinsDoubled = true;
+    this.earned += n;
+    this.report?.lines.push(`Coins doubled: +🪙 ${n}`);
+  }
+
   /** A festival rocket bursting within earshot. */
   firework() {
     if (!this.ghost) this.ev.onSound?.("firework");

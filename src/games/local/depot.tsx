@@ -15,7 +15,9 @@ import {
   selectedRake,
   servicePref,
   VB_PRESET,
+  coinsPref,
 } from "./progress";
+import { buy, isLocked, priceOf, unlockedPref } from "./shop";
 import { ROUTES } from "./routes";
 import { coachLabels, COACHES, type CoachId, isFreight, type LocoId, LOCOS, MAX_COACHES, MAX_WAGONS, PRESETS, type Rake, rakeMaxKmh } from "./trains";
 import { CoachArt, locoPicSrc, LocoPic } from "./art";
@@ -235,6 +237,33 @@ function tractionOf(rake: Rake) {
  * The ready-made trains as cards: the train itself (its engine coupled to its first coach, rendered from the
  * models), its traction, name, and make-up with top speed. Short and distinct; the Garage tabs have the details.
  */
+/** A premium engine not yet bought: a lock and its price. */
+function LockTag({ id }: { id: LocoId }) {
+  unlockedPref.useValue();
+  if (!isLocked(id)) return null;
+  return (
+    <span className="shop-lock" title="Premium engine: buy it with coins, or try it for one duty with an ad">
+      🔒 🪙 {priceOf(id).toLocaleString()}
+    </span>
+  );
+}
+
+/** Buying the engine shown, in the engine detail. */
+function BuyRow({ id }: { id: LocoId }) {
+  unlockedPref.useValue();
+  const coins = Math.round(coinsPref.useValue());
+  if (!isLocked(id)) return null;
+  const price = priceOf(id);
+  return (
+    <div className="shop-buy">
+      <button type="button" className="ym-btn primary" disabled={coins < price} onClick={() => buy(id)}>
+        Buy for 🪙 {price.toLocaleString()}
+      </button>
+      <small>{coins < price ? `You have 🪙 ${coins.toLocaleString()}. Or drive it once after an ad.` : `You have 🪙 ${coins.toLocaleString()}`}</small>
+    </div>
+  );
+}
+
 export function PresetCards({ onPick }: { compact?: boolean; onPick?: (i: number) => void }) {
   const preset = Math.round(presetPref.useValue());
   return (
@@ -263,6 +292,7 @@ export function PresetCards({ onPick }: { compact?: boolean; onPick?: (i: number
               {!vb && first && <CoachArt id={first} livery={p.rake.livery} />}
             </span>
             <span className="tc-kind">{t.label}</span>
+            <LockTag id={p.rake.loco} />
             <b className="tc-name">{name}</b>
             <span className="tc-make">
               {makeUp} · {rakeMaxKmh(p.rake)} km/h
@@ -383,6 +413,7 @@ export function Depot({ onDrive, busy }: { onDrive: () => void; busy: boolean })
                 <p className="dp-keys">
                   {hp(spec.power)} · {spec.maxKmh} km/h{spec.mass > 0 ? ` · ${spec.mass} t` : ""}
                 </p>
+                <BuyRow id={rake.loco} />
                 <div className="dp-swatches" role="radiogroup" aria-label="Engine livery">
                   {spec.liveries.map((l, i) => {
                     const p = locoPaint(rake.loco, l.id);
@@ -423,6 +454,7 @@ export function Depot({ onDrive, busy }: { onDrive: () => void; busy: boolean })
                     <span className="dp-line">
                       {hp(l.power)} · {l.maxKmh} km/h
                     </span>
+                    <LockTag id={id} />
                   </button>
                 );
               })}

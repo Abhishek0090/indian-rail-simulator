@@ -58,6 +58,9 @@ import {
 import { ACHIEVEMENTS, achieved, achievedPref } from "./achievements";
 import { beginCareerDuty, type CareerDuty, careerPref, careerReset, careerState, GRADES, gradeIndex, passed, titleOf } from "./career";
 import { FESTIVAL_CHOICES, FESTIVAL_NAME, festivalByDate } from "./festival";
+import { buy, canDrive, grantTrial, priceOf } from "./shop";
+import { rewardedAdsAvailable, showRewardedAd } from "@/platform/host";
+import { type LocoId } from "./trains";
 import { assignKey, boundKey, KEY_ACTIONS, resetKeys } from "./keys";
 import { missionsPref, todaysMissions } from "./missions";
 import { freightStations, ROUTES } from "./routes";
@@ -149,6 +152,54 @@ const fmtTime = (s: number) => `${String(Math.floor(s / 3600) % 24).padStart(2, 
 const STEPS = ["Route", "Train", "Depart"] as const;
 /** Routes on one page of the Play list (two columns of four): more lines than this get pages. */
 const ROUTES_PER_PAGE = 8;
+
+/**
+ * A premium engine picked that is not bought (coin shop, shop.ts): buy it with coins, watch an ad to drive it for one
+ * duty, or go and pick another in the Garage.
+ */
+function LockAsk({ id, onClose, onStart, toGarage }: { id: LocoId; onClose: () => void; onStart: () => void; toGarage: () => void }) {
+  const coins = Math.round(coinsPref.useValue());
+  const price = priceOf(id);
+  const [busy, setBusy] = useState(false);
+  const ads = rewardedAdsAvailable();
+  return (
+    <div className="ym-modal" role="dialog" aria-modal="true" aria-labelledby="ym-lock-title" onKeyDown={(e) => e.key === "Escape" && onClose()}>
+      <div className="ym-modal-card">
+        <h2 id="ym-lock-title">🔒 {LOCOS[id].name}</h2>
+        <p className="ym-muted">A premium engine. Buy it once with coins, or watch an ad and drive it for one duty.</p>
+        <p className="ym-note">
+          You have 🪙 {coins.toLocaleString()}
+          {coins < price ? ` • ${(price - coins).toLocaleString()} more needed` : ""}
+        </p>
+        <div className="ym-modal-actions ym-lock-actions">
+          <button type="button" className="ym-btn ghost" onClick={toGarage}>
+            Pick another
+          </button>
+          {ads && (
+            <button
+              type="button"
+              className="ym-btn ghost"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                const ok = await showRewardedAd("try-engine");
+                setBusy(false);
+                if (!ok) return;
+                grantTrial(id);
+                onStart();
+              }}
+            >
+              ▶ Watch an ad: try it
+            </button>
+          )}
+          <button type="button" className="ym-btn primary" disabled={coins < price} onClick={() => buy(id) && onStart()}>
+            Buy for 🪙 {price.toLocaleString()}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 /** Play: a route on the map, then the train (with the showroom beside the panel), then a summary to depart. */
 function PlayWizard({ step, setStep, start, busy, toGarage }: { step: number; setStep: (n: number) => void; start: () => void; busy: boolean; toGarage: () => void }) {
@@ -540,6 +591,13 @@ function Menu(props: HomeUiProps) {
   const sharpness = Math.round(sharpPref.useValue());
   const kavach = kavachPref.useValue() !== 0;
   const go = (t: Tab) => setTab((cur) => (cur === t ? "home" : t));
+  // The coin shop: a locked engine asks first (LockAsk); a career duty runs whatever engine it calls for.
+  const [lockAsk, setLockAsk] = useState<LocoId | null>(null);
+  const drive = () => {
+    const loco = selectedRake(ROUTES[Math.max(0, Math.min(ROUTES.length - 1, Math.round(routePref.get())))]).loco;
+    if (!canDrive(loco)) setLockAsk(loco);
+    else props.start();
+  };
   const startCareer = (d: CareerDuty) => {
     applyCareer(d);
     props.start();
@@ -589,7 +647,7 @@ function Menu(props: HomeUiProps) {
           </span>
         </div>
         <ResumeButton start={props.start} busy={props.busy} />
-        <button type="button" className="ym-quick" onClick={props.start} disabled={props.busy}>
+        <button type="button" className="ym-quick" onClick={drive} disabled={props.busy}>
           <Icon name="quick" />
           <span>
             <b>Quick play</b>
@@ -630,13 +688,13 @@ function Menu(props: HomeUiProps) {
 
       {tab === "play" && (
         <Panel title="Play" onBack={() => setTab("home")} showroom={step === 1}>
-          <PlayWizard step={step} setStep={setStep} start={props.start} busy={props.busy} toGarage={() => setTab("garage")} />
+          <PlayWizard step={step} setStep={setStep} start={drive} busy={props.busy} toGarage={() => setTab("garage")} />
         </Panel>
       )}
 
       {tab === "garage" && (
         <Panel title="Garage" onBack={() => setTab("home")} showroom>
-          <Depot onDrive={props.start} busy={props.busy} />
+          <Depot onDrive={drive} busy={props.busy} />
         </Panel>
       )}
 
@@ -683,7 +741,7 @@ function Menu(props: HomeUiProps) {
                 disabled={props.busy}
                 onClick={() => {
                   applyRun(run);
-                  props.start();
+                  drive();
                 }}
               >
                 <em>{run.tag}</em>
@@ -891,6 +949,20 @@ function Menu(props: HomeUiProps) {
       )}
 
       {dialogs}
+      {lockAsk && (
+        <LockAsk
+          id={lockAsk}
+          onClose={() => setLockAsk(null)}
+          onStart={() => {
+            setLockAsk(null);
+            props.start();
+          }}
+          toGarage={() => {
+            setLockAsk(null);
+            setTab("garage");
+          }}
+        />
+      )}
     </div>
   );
 }

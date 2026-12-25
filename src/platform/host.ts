@@ -355,8 +355,11 @@ let lastInterstitial = 0;
 let gameOvers = 0;
 
 /** Whether this platform can show ads at all. */
+/** Test pages only (#showroom with "fakeads" in the address): rewarded ads that always "play" to the end. */
+const fakeAds = () => typeof location !== "undefined" && location.hash.includes("showroom") && location.hash.includes("fakeads");
+
 export function rewardedAdsAvailable() {
-  return !!yt()?.ads || !!cg() || !!poki() || !!gd();
+  return !!yt()?.ads || !!cg() || !!poki() || !!gd() || fakeAds();
 }
 
 /** GameDistribution: an ad of the given kind; for rewarded, true only after SDK_REWARDED_WATCH_COMPLETE. */
@@ -439,6 +442,7 @@ function cgAd(type: "midgame" | "rewarded"): Promise<boolean> {
 
 /** Shows a rewarded ad. Resolves true only if the player watched it to the end. */
 export async function showRewardedAd(rewardId: string): Promise<boolean> {
+  if (fakeAds()) return new Promise((r) => setTimeout(() => r(true), 400));
   const p = poki();
   if (p) {
     try {

@@ -6503,3 +6503,53 @@ button.dp-veh:hover i {
     display: none;
   }
 }
+
+/* A rewarded ad on offer while playing (GameDef.rewardOffer): under the duty-complete board. */
+.reward-offer {
+  position: absolute;
+  left: 50%;
+  bottom: 18%;
+  z-index: 6;
+  transform: translateX(-50%);
+  padding: 12px 22px;
+  border: none;
+  border-radius: 12px;
+  background: var(--game);
+  color: #0b1020;
+  font-weight: 800;
+  font-size: 15px;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+}
+
+.reward-offer:disabled {
+  opacity: 0.6;
+}
+
+/* The coin shop: a premium engine's lock and price, and buying it in the Garage. */
+.shop-lock {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #ffd76a;
+  font-size: 12px;
+  font-weight: 700;
+  width: fit-content;
+}
+.shop-buy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 8px 0;
+}
+.shop-buy small {
+  opacity: 0.75;
+}
+.ym-lock-actions {
+  flex-wrap: wrap;
+}

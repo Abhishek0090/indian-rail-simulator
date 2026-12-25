@@ -574,6 +574,12 @@ first), and the land beside each loop is level. Routed into a loop, a big statio
 loop's turnouts lie wholly clear of the platform (`loopSpan` in engine.ts: the points 15 m past the home signal and 15 m
 past the platform's far end), so the train runs straight all along the platform and never swings across its edge.
 
+The crossovers lie beyond the loop turnouts (`XOVER_OFF` in engine.ts: their middles 225 m past each platform end,
+the loop points ending at 165 m), so a crossover's diagonal never cuts across a loop's curve or shares its stretch
+of main line. The home signal stands 50 m short of the outer crossover's points (`HOME_OFF`, 320 m from the
+platform end), so it still protects the crossing light engine. The extra platform lines at big stations are stub
+lines with a buffer stop at each end.
+
 The rear view (from the last coach) keeps what you have passed: the land, buildings, villages, trees, masts,
 boards and stations reach back the train's length and 800 m more (`backReach`), not the few hundred metres behind the
 engine as in the other views. The overhead wires (2-3 cm thick, thinner than a pixel from the chase or drone
@@ -841,6 +847,25 @@ contact wire and fold down with the PANTO switch (both of them, on every electri
 The HUD keeps to what a driver needs: next halt and punctuality, the clock and score, the caution order in force,
 the speed, signal and brakes.
 
+## Coin shop and rewarded ads
+
+Four premium engines cost coins: WDP-4D 400, WAG-12 500, WAP-5 700 and Vande Bharat 900. Every other engine is free.
+
+- Starting a duty with a locked engine opens a prompt: **Buy** with coins, **Watch an ad** to drive it for one duty, or **Pick another** (opens the Garage).
+- The Garage shows a lock and price on locked engines and ready-made trains, and a Buy button in the engine detail.
+- Career duties run whatever engine they call for, locked or not.
+- After a duty that earned coins, a **Watch an ad: double your coins** button appears once.
+- Ad buttons only show on hosts that serve rewarded ads (CrazyGames, Poki, GameDistribution, YouTube Playables). For a local test, open `/#showroom&fakeads`: every ad then succeeds after 0.4 s.
+
+The shop is switched at build time with `NEXT_PUBLIC_GAME_MODE` (see `.env.example`):
+
+| Value | Effect |
+| --- | --- |
+| `locked` (default) | The coin shop and ad offers as above. |
+| `unlocked` | Every engine free to drive, no coin offers. |
+
+On Vercel, set it under Project settings, Environment Variables, then redeploy. For the platform zips: `NEXT_PUBLIC_GAME_MODE=unlocked node scripts/build-playables.mjs --platform poki`.
+
 ## Checks and release
 
 ```bash
@@ -947,3 +972,4 @@ Track geometry © OpenStreetMap contributors, ODbL 1.0 (credited in the game's S
 | `src/games/shared/` | Shared engine pieces: audio, 3D world helpers, crowd, types |
 | `src/platform/` | Games-portal SDKs (ads, saves) |
 | `scripts/` | Smoke test, share scripts, portal builds, icons, model conversion, route geometry, station chime |
+| `scripts/icon-source/` | The app icon's source: the game's WAP-7 rendered from the front three-quarters, cut out (`npm run icons` sets it on a dusk sky at every size) |
