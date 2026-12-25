@@ -4661,13 +4661,14 @@ button.dp-veh:hover i {
   margin: 0;
 }
 
-/* Grouped cab switches (DashSwitch.group): the traction switches over the HUD console, bottom left; the lights
-   and wipers in a column beside the controller, over HORN and VIEW. Each collapses to its icon. */
+/* Grouped cab switches (DashSwitch.group), always out, each a picture with its name under it: the traction
+   switches in a row over the HUD's console, bottom left; lights, wipers, photo and map in a grid beside the
+   controller, over HORN and VIEW. The reverser is a key on the controller itself (.lever-rev). */
 .dash-panel {
   position: absolute;
   display: flex;
   gap: 6px;
-  padding: 5px;
+  padding: 6px;
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 14px;
   background: linear-gradient(180deg, rgba(28, 36, 52, 0.86), rgba(9, 12, 20, 0.86));
@@ -4679,72 +4680,149 @@ button.dp-veh:hover i {
   left: calc(var(--safe-left) + 12px);
   bottom: calc(var(--safe-bottom) + var(--hud-console, 230px));
   flex-direction: row;
-  align-items: center;
+  align-items: stretch;
 }
 
 .dash-panel.dash-right {
   right: calc(var(--safe-right) + 12px + 128px + 12px);
-  bottom: calc(var(--safe-bottom) + 12px + 68px + 12px);
-  flex-direction: column-reverse;
-  align-items: stretch;
-}
-
-.dash-toggle {
+  bottom: calc(var(--safe-bottom) + 12px + 68px + 10px);
   display: grid;
-  place-items: center;
-  width: 38px;
-  height: 38px;
-  padding: 0;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 10px;
-  background: linear-gradient(180deg, #2a313d, #161b24);
-  color: #7ee0d2;
-  touch-action: none;
-  cursor: pointer;
+  grid-template-columns: repeat(3, 48px);
 }
 
 .dash-panel .dash-btn {
   position: relative;
-  width: auto;
-  min-width: 70px;
-  height: 38px;
-  padding: 0 12px 0 26px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  width: 48px;
+  min-width: 48px;
+  height: 48px;
+  padding: 0;
   border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 10px;
+  border-radius: 11px;
   background: linear-gradient(180deg, #2a313d, #161b24);
-  color: rgba(255, 255, 255, 0.75);
-  font-size: 11px;
-  font-weight: 900;
-  letter-spacing: 0.08em;
+  color: rgba(255, 255, 255, 0.72);
   touch-action: none;
+  cursor: pointer;
 }
 
-.dash-panel .dash-btn::before {
-  content: "";
-  position: absolute;
-  left: 10px;
-  top: 50%;
-  width: 9px;
-  height: 9px;
-  margin-top: -4.5px;
-  border-radius: 50%;
-  background: #3a4247;
-  box-shadow: inset 0 0 2px rgba(0, 0, 0, 0.6);
+.dash-panel.dash-left .dash-btn {
+  width: auto;
+  min-width: 64px;
+  padding: 0 8px;
+}
+
+.dash-panel .dash-icon {
+  width: 20px;
+  height: 20px;
+  flex: none;
+}
+
+.dash-panel .dash-label {
+  font-size: 7.5px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  line-height: 1;
+  white-space: nowrap;
 }
 
 .dash-panel .dash-btn.on {
-  color: #fff;
-  border-color: rgba(76, 217, 100, 0.5);
+  color: #4cd964;
+  border-color: rgba(76, 217, 100, 0.55);
+  box-shadow: 0 0 10px rgba(76, 217, 100, 0.25), inset 0 0 8px rgba(76, 217, 100, 0.12);
 }
 
-.dash-panel .dash-btn.on::before {
-  background: #4cd964;
-  box-shadow: 0 0 8px #4cd964;
+.dash-panel .dash-btn.on .dash-label {
+  color: #ffffff;
 }
 
-.dash-panel .dash-flasher.on::before {
-  background: #ffb020;
-  box-shadow: 0 0 8px #ffb020;
+.dash-panel .dash-flasher.on {
+  color: #ffb020;
+  border-color: rgba(255, 176, 32, 0.6);
+  box-shadow: 0 0 10px rgba(255, 176, 32, 0.3);
+}
+
+.dash-panel .dash-btn:active {
+  transform: translateY(1px);
+}
+
+/* The reverser key, on the controller's left at the top: F (forward) above, R (reverse) below, the knob at the
+   one selected, green forward and amber in reverse. */
+.lever-side {
+  position: absolute;
+  top: 0;
+  right: calc(100% + 8px);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.lever-rev {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 48px;
+  padding: 7px 0 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 12px;
+  background: linear-gradient(180deg, #2a313d, #161b24);
+  color: rgba(255, 255, 255, 0.55);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+  touch-action: none;
+  cursor: pointer;
+}
+
+.lever-rev-f,
+.lever-rev-r {
+  font: 900 12px/1 system-ui, sans-serif;
+}
+
+.lever-rev-f {
+  color: #4cd964;
+}
+
+.lever-rev.rev .lever-rev-f {
+  color: rgba(255, 255, 255, 0.35);
+}
+
+.lever-rev.rev .lever-rev-r {
+  color: #ffb020;
+}
+
+.lever-rev-slot {
+  position: relative;
+  width: 12px;
+  height: 40px;
+  border-radius: 6px;
+  background: #0b0d0f;
+}
+
+.lever-rev-knob {
+  position: absolute;
+  left: -5px;
+  top: 2px;
+  width: 22px;
+  height: 14px;
+  border-radius: 7px;
+  background: linear-gradient(180deg, #4a4f56, #16181b);
+  border: 2px solid #4cd964;
+  transition: top 0.15s;
+}
+
+.lever-rev.rev .lever-rev-knob {
+  top: 24px;
+  border-color: #ffb020;
+}
+
+.lever-rev-label {
+  font: 900 6.5px/1 system-ui, sans-serif;
+  letter-spacing: 0.08em;
+  color: rgba(255, 255, 255, 0.6);
 }
 
 /* With a lever, HORN and VIEW show on every screen (mouse too), beside it. */
@@ -4758,25 +4836,50 @@ button.dp-veh:hover i {
     padding: 4px;
   }
 
-  .dash-toggle {
-    width: 32px;
-    height: 32px;
+  .dash-panel.dash-right {
+    right: calc(var(--safe-right) + 12px + 104px + 10px);
+    bottom: calc(var(--safe-bottom) + 12px + 58px + 8px);
+    grid-template-columns: repeat(3, 40px);
   }
 
   .dash-panel .dash-btn {
-    min-width: 56px;
+    width: 40px;
+    min-width: 40px;
+    height: 40px;
+    gap: 2px;
+    border-radius: 9px;
+  }
+
+  .dash-panel.dash-left .dash-btn {
+    min-width: 54px;
+    padding: 0 6px;
+  }
+
+  .dash-panel .dash-icon {
+    width: 17px;
+    height: 17px;
+  }
+
+  .dash-panel .dash-label {
+    font-size: 6.5px;
+  }
+
+  .lever-side {
+    right: calc(100% + 6px);
+  }
+
+  .lever-rev {
+    width: 40px;
+    padding: 5px 0 6px;
+    gap: 3px;
+  }
+
+  .lever-rev-slot {
     height: 32px;
-    padding: 0 8px 0 21px;
-    font-size: 9.5px;
   }
 
-  .dash-panel .dash-btn::before {
-    left: 7px;
-  }
-
-  .dash-panel.dash-right {
-    right: calc(var(--safe-right) + 12px + 104px + 10px);
-    bottom: calc(var(--safe-bottom) + 12px + 58px + 10px);
+  .lever-rev.rev .lever-rev-knob {
+    top: 16px;
   }
 }
 
@@ -6075,4 +6178,328 @@ button.dp-veh:hover i {
 }
 .ym-badge.on .ym-icon {
   color: #ffd447;
+}
+
+/* Phones on their side: the resume card and the settings rows compact, so more fits above the fold. */
+@media (max-height: 500px) and (orientation: landscape) {
+  .ym-resume {
+    margin-bottom: 6px;
+    padding: 6px 12px;
+    gap: 10px;
+  }
+  .ym-resume b {
+    font-size: 13px;
+  }
+  .ym-resume small {
+    font-size: 11px;
+  }
+  .ym-resume .ym-icon {
+    width: 18px;
+    height: 18px;
+  }
+  .ym-settings {
+    gap: 6px;
+  }
+  .ym-setting {
+    padding: 8px 12px;
+    gap: 12px;
+  }
+  .ym-setting b {
+    font-size: 13.5px;
+  }
+  .ym-setting small {
+    font-size: 11px;
+    line-height: 1.3;
+  }
+}
+
+/* Five graphics levels (Auto to Ultra): on a phone the row stacks, the buttons in one line across under the text. */
+@media (max-width: 900px), (max-height: 500px) {
+  .ym-setting.gx-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .gx-row .gx-seg {
+    display: flex;
+  }
+
+  .gx-row .gx-seg button {
+    flex: 1;
+    padding: 6px 4px;
+  }
+}
+
+/* Six festival choices: on a narrow phone they wrap to a second line instead of widening the panel. */
+.gx-seg.gx-wrap {
+  flex-wrap: wrap;
+}
+
+/* A choice's name stays on one line ("Tune only" broke in two on a phone). */
+.gx-seg button {
+  white-space: nowrap;
+}
+
+/* Phones (on their side, or upright): the menus keep to the essentials. Smaller headings and tabs, a smaller map,
+   and the long descriptions left out (settings, routes, notes); the engine shows its key numbers only. */
+@media (max-height: 500px) and (orientation: landscape), (max-width: 600px) {
+  .ym-panel-head {
+    gap: 10px;
+    padding: 8px 12px;
+  }
+
+  .ym-panel-head h2 {
+    font-size: 19px;
+  }
+
+  .ym-panel-head p,
+  .ym-desc,
+  .dp-note,
+  .ym-trains,
+  .yd-desc,
+  .ym-route > p,
+  .ym-setting > span > small:not(.gx-stats) {
+    display: none;
+  }
+
+  .ym-back {
+    width: 32px;
+    height: 32px;
+    font-size: 20px;
+  }
+
+  .ym-steps-bar button {
+    padding: 5px 8px;
+    font-size: 12px;
+  }
+
+  .ym-steps-bar span {
+    width: 18px;
+    height: 18px;
+    font-size: 10px;
+  }
+
+  .ym-map {
+    max-height: 150px;
+  }
+
+  .ym-setting {
+    padding: 8px 12px;
+  }
+
+  .dp-tabs button {
+    padding: 5px 10px;
+    font-size: 12px;
+  }
+
+  .dp-h {
+    margin: 10px 0 6px;
+    font-size: 12px;
+  }
+}
+
+/* The engine's key numbers in the Garage: power, top speed, weight. */
+.dp-keys {
+  margin: 4px 0 10px;
+  color: #7ee0d2;
+  font-weight: 800;
+  font-size: 14px;
+}
+
+/* Phones: the Garage's big engine picture kept short, so its numbers and colours show without scrolling. */
+@media (max-height: 500px) and (orientation: landscape), (max-width: 600px) {
+  .dp-art.big,
+  .dp-art.big.veh-pic {
+    max-width: 280px;
+    max-height: 96px;
+    margin: 2px auto;
+    object-fit: contain;
+  }
+}
+
+/* Phones, in the full-screen menu too (its own larger head otherwise wins). */
+@media (max-height: 500px) and (orientation: landscape), (max-width: 600px) {
+  .ym.full .ym-panel-head {
+    padding: 8px 12px;
+  }
+
+  .ym.full .ym-panel-head h2 {
+    font-size: 19px;
+  }
+
+  .ym.full .ym-back {
+    width: 32px;
+    height: 32px;
+    font-size: 20px;
+  }
+}
+
+/* The link from the ready-made trains to the Garage: a quiet text button in the menu's own colours (it had none, so
+   the browser drew white text on a white box). */
+.ym-rake-custom {
+  display: inline-block;
+  margin: 10px 0 4px;
+  padding: 7px 12px;
+  border: 1px solid var(--ym-line);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  color: #7ee0d2;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.ym-rake-custom:hover {
+  border-color: #7ee0d2;
+  background: rgba(126, 224, 210, 0.08);
+}
+
+/* Career (menu > Career): the logbook, then each grade with its three duties: passed in green, the current grade
+   bright, the grades still to come dimmed and locked. */
+.yc {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.yc-log {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.yc-log span {
+  padding: 6px 12px;
+  border: 1px solid var(--ym-line);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.04);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.yc-log b {
+  color: #fff;
+  font-size: 14px;
+}
+
+.yc-grade h3 {
+  margin: 0 0 8px;
+  font-size: 15px;
+  font-weight: 900;
+}
+
+.yc-grade h3 small {
+  margin-left: 8px;
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--muted);
+}
+
+.yc-grade.done h3 small {
+  color: #4cd964;
+}
+
+.yc-grade.now h3 {
+  color: #7ee0d2;
+}
+
+.yc-grade.locked {
+  opacity: 0.5;
+}
+
+.yc-duties {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.yc-duty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 10px 12px;
+  border: 1px solid var(--ym-line);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.yc-duty:disabled {
+  cursor: default;
+}
+
+.yc-duty b {
+  font-size: 13px;
+}
+
+.yc-duty small {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.yc-duty span {
+  margin-top: 4px;
+  font-size: 11px;
+  font-weight: 900;
+  color: #7ee0d2;
+}
+
+.yc-reset {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.yc-reset span {
+  flex: 1 1 220px;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.yc-reset button {
+  padding: 8px 14px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.yc-reset button.yc-reset-yes {
+  background: #c1272d;
+  border-color: #c1272d;
+}
+
+.yc-duty.ok {
+  border-color: rgba(76, 217, 100, 0.5);
+}
+
+.yc-duty.ok span {
+  color: #4cd964;
+}
+
+.yc-duty:not(:disabled):hover {
+  border-color: #7ee0d2;
+}
+
+@media (max-height: 500px) and (orientation: landscape), (max-width: 700px) {
+  .yc-duties {
+    grid-template-columns: 1fr;
+  }
+
+  .yc-duty small {
+    display: none;
+  }
 }

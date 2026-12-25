@@ -16,10 +16,13 @@ export const resumePref = storedText("indian-train-yatra:yatra-resume");
 /** Set by the menu's Resume button: the duty about to start picks up the saved one. */
 export const resumeNext = { on: false };
 
-/** What makes a duty the same duty: the route, the train, the service and the time of day. */
+/** Which way a duty started from the menu runs: 0 up (the route as listed, the default), 1 down (back the other way). */
+export const directionPref = storedNumber("indian-train-yatra:yatra-direction", 0);
+
+/** What makes a duty the same duty: the route, the train, the service, the time of day and the direction. */
 export function dutyKey() {
   const r = selectedRoute();
-  return `${r.id}|${JSON.stringify(selectedRake(r))}|${servicePref.get()}|${timePref.get()}`;
+  return `${r.id}|${JSON.stringify(selectedRake(r))}|${servicePref.get()}|${timePref.get()}|${directionPref.get()}`;
 }
 
 /** The saved duty, when it is the one the menu would start now (else null). */
@@ -111,6 +114,14 @@ export const lessonsOn = (duties: number) => lessonsPref.get() === 1 || (lessons
 export const timeFlowPref = storedNumber("indian-train-yatra:yatra-time-flow");
 /** Breakdowns (1 on, the default): now and then a failure on the way, at most one a duty (never in free roam). */
 export const failuresPref = storedNumber("indian-train-yatra:yatra-failures", 1);
+/** Situations and the control radio (1 on, the default): overtaken in a loop, the alarm chain, a platform change, running late. */
+export const situationsPref = storedNumber("indian-train-yatra:yatra-situations", 1);
+/** Ghost race (1 on, the default): your best run of the same duty replayed as a see-through engine. */
+export const ghostRacePref = storedNumber("indian-train-yatra:yatra-ghost-race", 1);
+/** Festival decorations: 0 by the date, 1 off, 2 Diwali, 3 Holi, 4 Christmas, 5 Independence Day. */
+export const festivalPref = storedNumber("indian-train-yatra:yatra-festival");
+/** Events on the way (1 on, the default): cattle or trespassers on the line, a fallen tree or boulders ahead. */
+export const eventsPref = storedNumber("indian-train-yatra:yatra-events", 1);
 /** A loco-hauled duty starts with the engine ahead of its coaches, to back on and couple up (1, the default) or coupled (0). */
 export const couplingPref = storedNumber("indian-train-yatra:yatra-coupling", 1);
 /** An engine change at a big station on about half the loco-hauled duties (1, the default) or never (0). */
@@ -137,13 +148,19 @@ export function startForTime(start: number, tod = Math.round(timePref.get())) {
 }
 /** Kavach train protection in the cab (1 on, the default). */
 export const kavachPref = storedNumber("indian-train-yatra:yatra-kavach", 1);
-/** Graphics: 0 Auto (the default: by the device, see autoLevel), 1 Low, 2 Medium, 3 High. A level picked is kept. */
+/**
+ * Graphics: 0 Auto (the default: by the device, see autoLevel), 1 Low, 2 Medium, 3 High, 4 Ultra (High with
+ * post-processing and sharper shadows; only when picked). A level picked is kept.
+ */
 export const graphicsPref = storedNumber("indian-train-yatra:yatra-graphics", 0);
-export const GRAPHICS = ["Auto", "Low", "Medium", "High"] as const;
-/** The graphics level in use: 1 Low, 2 Medium, 3 High. */
-export function graphicsLevel(): 1 | 2 | 3 {
+export const GRAPHICS = ["Auto", "Low", "Medium", "High", "Ultra"] as const;
+/** Sharpness (Medium graphics and up): 0 Off, 1 Low (the default), 2 High: a contrast-adaptive sharpen as the last step. */
+export const sharpPref = storedNumber("indian-train-yatra:yatra-sharpness", 1);
+export const SHARPNESS = ["Off", "Low", "High"] as const;
+/** The graphics level in use: 1 Low, 2 Medium, 3 High, 4 Ultra. */
+export function graphicsLevel(): 1 | 2 | 3 | 4 {
   const p = Math.round(graphicsPref.get());
-  return p >= 1 && p <= 3 ? (p as 1 | 2 | 3) : autoLevel();
+  return p >= 1 && p <= 4 ? (p as 1 | 2 | 3 | 4) : autoLevel();
 }
 
 /**

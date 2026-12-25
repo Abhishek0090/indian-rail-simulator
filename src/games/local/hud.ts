@@ -583,6 +583,12 @@ function drawHud(ctx: Ctx, v: View, g: LocalGame, clock: number) {
   if (g.phase !== "done") {
     const gr = g.grade;
     const items: [string, string][] = [];
+    const ahead = g.eventAhead;
+    if (ahead) items.push([`${ahead.what} ${ahead.dist} m`, "#ff6b6b"]);
+    if (g.rival) {
+      const gap = Math.round(g.rivalGap);
+      items.push([Math.abs(gap) < 5 ? "GHOST LEVEL" : `GHOST ${Math.abs(gap).toLocaleString()} m ${gap > 0 ? "AHEAD" : "BEHIND"}`, gap > 0 ? "#7fe3ff" : "#4cd964"]);
+    }
     if (g.weather === "fog") items.push(["FOG 75", "#d8dde2"]);
     if (!g.emu && Math.abs(gr) > 0.0015) items.push([`${gr > 0 ? "▲" : "▼"} 1 in ${Math.round(1 / Math.abs(gr))}`, gr > 0 ? "#ffb870" : "#7ee0d2"]);
     if (g.banker) items.push(["BANKERS PUSHING", "#4cd964"]);
@@ -618,20 +624,36 @@ function drawHud(ctx: Ctx, v: View, g: LocalGame, clock: number) {
   // Shorter screens move the cab switches up a little (CSS): leave them more room.
   const below = small ? ry + 62 : pad + (v.h < 700 ? 150 : 124);
 
+  // A phone on its side: the banner and the boarding card are compact (the width of their words, smaller type) so
+  // they cover less of the line ahead.
+  const phone = hudScale < 1;
+  let bannerBottom = below;
   if (g.banner) {
     const b = g.banner;
     ctx.globalAlpha = Math.min(1, b.t * 3);
-    const bw = Math.min(520, v.w - 24);
-    const bx = (v.w - bw) / 2;
     const sub = b.tone === "bad" ? b.sub : "";
-    const bh = sub ? 54 : 34;
+    const size = phone ? 14 : small ? 14 : 16;
+    const subSize = phone ? 11 : small ? 10 : 12;
+    let bw = Math.min(520, v.w - 24);
+    if (phone) {
+      ctx.font = `900 ${size}px ${FONT}`;
+      let need = ctx.measureText(b.text).width;
+      if (sub) {
+        ctx.font = `700 ${subSize}px ${FONT}`;
+        need = Math.max(need, ctx.measureText(sub).width);
+      }
+      bw = Math.min(380, v.w - 24, Math.max(200, need + 40));
+    }
+    const bx = (v.w - bw) / 2;
+    const bh = phone ? (sub ? 44 : 28) : sub ? 54 : 34;
     const color = b.tone === "good" ? "#4cd964" : b.tone === "bad" ? "#ff5d73" : "#ffd447";
-    card(ctx, bx, below, bw, bh, 12);
+    card(ctx, bx, below, bw, bh, phone ? 10 : 12);
     ctx.fillStyle = color;
-    ctx.fillRect(bx, below + 8, 4, bh - 16);
-    txt(ctx, b.text, v.w / 2, below + 17, small ? 14 : 16, color, "center", 900, bw - 24);
-    if (sub) txt(ctx, sub, v.w / 2, below + 39, small ? 10 : 12, "#ffffff", "center", 700, bw - 24);
+    ctx.fillRect(bx, below + 7, 4, bh - 14);
+    txt(ctx, b.text, v.w / 2, below + (phone ? 14 : 17), size, color, "center", 900, bw - 24);
+    if (sub) txt(ctx, sub, v.w / 2, below + (phone ? 32 : 39), subSize, "#ffffff", "center", 700, bw - 24);
     ctx.globalAlpha = 1;
+    bannerBottom = below + bh;
   }
 
   // Camera: the view name after switching, and the zoom level.
@@ -648,14 +670,14 @@ function drawHud(ctx: Ctx, v: View, g: LocalGame, clock: number) {
 
   // Dwell: doors and the guard.
   if (g.phase === "dwell") {
-    const dw = small ? 230 : 270;
+    const dw = phone ? 210 : small ? 230 : 270;
     const dx = (v.w - dw) / 2;
-    // At the top, under the message banner, so it never covers the train.
-    const dy = below + 60;
+    // At the top, under the message banner, so it never covers the train (on a phone, close under it).
+    const dy = phone ? Math.max(below, bannerBottom + 6) : below + 60;
     card(ctx, dx, dy, dw, 36, 14);
     if (g.couple) {
       // Coupling up: what to do next, instead of the boarding countdown.
-      const step = g.couple === 1 ? (g.reverse ? `BACK ON  ${Math.ceil(g.coupleGap)} m` : "REVERSER BACK (X)") : g.couple === 2 ? "BRAKE TEST: FULL BRAKE" : g.couple === 3 ? "BRAKE TEST: RELEASE" : "ENGINE CHANGE: UNCOUPLING";
+      const step = g.couple === 1 ? (g.reverse ? `BACK ON  ${Math.ceil(g.coupleGap)} m` : "REVERSER BACK (X)") : g.couple === 2 ? "BRAKE TEST: FULL BRAKE" : g.couple === 3 ? "BRAKE TEST: RELEASE" : g.couple === 5 ? "WAIT: OLD ENGINE TO THE SHED" : "ENGINE CHANGE: UNCOUPLING";
       txt(ctx, step, v.w / 2, dy + 18, 14, "#7ee0d2", "center", 900);
     } else if (g.guardReady) {
       txt(ctx, "READY ✓  POWER UP", v.w / 2, dy + 18, 14, "#4cd964", "center", 900);
@@ -762,6 +784,36 @@ function drawHud(ctx: Ctx, v: View, g: LocalGame, clock: number) {
       const acx = small ? v.w / 2 : Math.max(left + aw / 2, Math.min(v.w / 2, v.w - 190 - aw / 2));
       stopAssist(ctx, acx, ay, aw, togo, g.emu ? "12-CAR MARKER" : "STOP MARKER");
     }
+  }
+
+  // The cab radio: who is speaking and the message, over the stop-marker bar at the bottom.
+  if (g.radio && g.phase !== "done") {
+    const r = g.radio;
+    ctx.globalAlpha = Math.min(1, r.t * 2);
+    const rw = small ? v.w - 24 : Math.min(460, v.w - conW - 420);
+    const rx = small ? 12 : Math.max(pad + conW + 16, (v.w - rw) / 2);
+    const size = small ? 12 : 13;
+    ctx.font = `700 ${size}px ${FONT}`;
+    // Wrapped to the panel's width, up to three lines.
+    const lines: string[] = [];
+    let line = "";
+    for (const word of r.text.split(" ")) {
+      const next = line ? `${line} ${word}` : word;
+      if (ctx.measureText(next).width > rw - 28 && line) {
+        lines.push(line);
+        line = word;
+      } else line = next;
+    }
+    if (line) lines.push(line);
+    const shown = lines.slice(0, 3);
+    const rh = 30 + shown.length * (size + 5);
+    const ry = small ? sigY - 64 - rh - 8 : v.h - pad - 46 - rh - 10;
+    card(ctx, rx, ry, rw, rh, 12);
+    ctx.fillStyle = r.who === "CONTROL" ? "#7ee0d2" : r.who === "GUARD" ? "#ffd447" : "#cfe8ff";
+    ctx.fillRect(rx, ry + 8, 4, rh - 16);
+    txt(ctx, `RADIO • ${r.who}`, rx + 14, ry + 15, 11, r.who === "CONTROL" ? "#7ee0d2" : r.who === "GUARD" ? "#ffd447" : "#cfe8ff", "left", 900);
+    shown.forEach((l, i) => txt(ctx, l, rx + 14, ry + 34 + i * (size + 5), size, "#ffffff", "left", 700, rw - 24));
+    ctx.globalAlpha = 1;
   }
 
   if (g.phase === "done") report(ctx, v, g);

@@ -35,6 +35,12 @@ export type Sound =
   /** The station's PA recording, quiet in the background (Station Chaiwala). */
   | "pa"
   | "passhorn"
+  /** A point machine throwing a set of points: the motor's whirr, then the blades locking with a clunk. */
+  | "pointmachine"
+  /** A festival rocket bursting in the distance: the pop and the crackle. */
+  | "firework"
+  /** The cab radio: a crackle and a beep before a message from control, the guard or the station master. */
+  | "radio"
   /** The driver lets go of the horn: a held horn fades out. */
   | "hornstop"
   /** Thunder after a lightning strike: a crack, then the long rumble. */
@@ -394,8 +400,14 @@ export interface DashSwitch {
   /** The label while on, when it differs (ENGINE START / ENGINE STOP). */
   labelOn?: string;
   /**
-   * Where the switch sits: "left" over the HUD's console (bottom left), "right" beside the controller lever. Each
-   * group can be collapsed to an icon. Without groups, all switches sit in one row (dashAt).
+   * Where the switch sits: "left" over the HUD's console (bottom left), "right" in a grid of icons beside the
+   * controller lever, "lever" on the lever itself (the reverser key). Without groups, all switches sit in one row
+   * (dashAt).
    */
-  group?: "left" | "right";
+  group?: "left" | "right" | "lever";
+  /** The picture on the switch (grouped switches). */
+  icon?: DashIcon;
 }
+
+/** Pictures for the cab switches. */
+export type DashIcon = "power" | "regen" | "brake" | "sand" | "light" | "hazard" | "wiper" | "camera" | "map" | "reverse";

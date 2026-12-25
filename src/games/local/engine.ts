@@ -4,12 +4,14 @@ import { hash, pick, rand } from "../shared/random";
 import { PA_TUNE_S } from "../shared/samples";
 import type { Action, ArcadeEvents, ArcadeGame, Speech, TrackHit } from "../shared/types";
 
-import { announcerPref, coinsPref, couplingPref, dutyKey, engineChangePref, failuresPref, mapPref, freeRoamPref, lessonsOn, lessonsPref, timeFlowPref, resumeNext, resumePref, savedDuty, type SavedDuty, dutiesPref, kavachPref, pickService, realisticPref, selectedRake, selectedRoute, servicePref, startForTime, startViewPref, voicePref, weatherPref, xpPref } from "./progress";
+import { announcerPref, coinsPref, directionPref, couplingPref, dutyKey, engineChangePref, eventsPref, failuresPref, ghostRacePref, situationsPref, mapPref, freeRoamPref, lessonsOn, lessonsPref, timeFlowPref, resumeNext, resumePref, savedDuty, type SavedDuty, dutiesPref, kavachPref, pickService, realisticPref, selectedRake, selectedRoute, servicePref, startForTime, startViewPref, voicePref, weatherPref, xpPref } from "./progress";
 import { type AchievementId, ACHIEVEMENTS, bump, hornCrossings, noteDuty, onTimeArrivals, perfectStops, unlock } from "./achievements";
 import { checkMissions } from "./missions";
-import { type End, LineMap, rangeAt, routeById, type RouteDef, ROUTES, type Service, type Station } from "./routes";
+import { type End, freightStations, LineMap, rangeAt, routeById, type RouteDef, ROUTES, type Service, type Station, YARD_PAST } from "./routes";
 import { brakeCurve, type KavachInfo, mainSpan, otherAt, type OtherTrain, scheduleRun, type SignalKind, stepTrain, type TrafficTrain, type Weather } from "./traffic";
-import { coachById, coachLabels, coachLen, fixedSet, isFreight, type LocoId, LOCOS, type Rake, rakeLen, rakeMass, rakeMaxKmh } from "./trains";
+import { careerDutyFor, recordDuty } from "./career";
+import { ghostAt, loadBest, saveBest, TRACE_STEP, type BestRun } from "./bestrun";
+import { coachById, coachLabels, coachLen, fixedSet, isFreight, type LocoId, LOCOS, PRESETS, type Rake, rakeLen, rakeMass, rakeMaxKmh } from "./trains";
 
 /** Seconds from a station announcement's tune to its voice: the tune, then a breath. */
 const PA_SPEAK_AFTER = PA_TUNE_S + 0.35;
@@ -34,6 +36,72 @@ export const LOOP_TURN = 150;
 const JOINT = 39;
 /** The buffer stops at the terminus, past the marker. */
 export const BUFFER = 14;
+/** A freight berths in the goods siding this far short of the buffer stop (the target; nearer is fine, touching is not). */
+export const BERTH = 4;
+/** The goods siding ends this far before the last platform; it is as long as the train, the turnout and 80 m. */
+export const SIDING_GAP = 250;
+/**
+ * The old engine's way to the shed at an engine change: points this far ahead of where it stood, a turnout of this
+ * length out to the shed line OLD_X across (on the left), and how far it runs before it is out of the picture.
+ */
+export const OLD_POINTS = 5;
+export const OLD_TURN = 60;
+export const OLD_X = -7.5;
+export const OLD_RUN = 900;
+
+/**
+ * Something on the line ahead (Settings: Events on the way). Cattle, or on the Mumbai suburban section people
+ * crossing the tracks: they stand on your line until the horn sends them off (or, the train stopped short, they
+ * wander off). A fallen tree, or boulders in the ghats and the Konkan: a trackman shows a red flag FLAG_BACK metres
+ * before it, 30 km/h from him, and once the train stops short a gang clears it.
+ */
+export interface LineEvent {
+  kind: "cattle" | "people" | "tree" | "rocks";
+  pos: number;
+  /** waiting on the line; leaving it (t: seconds since); gone; an obstruction being cleared (t), cleared. */
+  state: "waiting" | "leaving" | "gone" | "clearing" | "cleared";
+  t: number;
+  /** The side the animals or people go off to: +1 right, -1 left. */
+  side: 1 | -1;
+  warned: boolean;
+  /** Seconds the train has stood short of it. */
+  wait: number;
+}
+/** Who is on the cab radio. */
+export type RadioWho = "CONTROL" | "GUARD" | "STATION MASTER";
+/**
+ * Situations on a duty (Settings: Situations and control radio), told over the radio. state: 0 planned, 1 told (or
+ * under way), 2 waiting, 3 done.
+ * - overtake: you are looped at a halt (halt) and your starter is held at danger while a Rajdhani overtakes on the main.
+ * - platform: the halt's platform changed to the loop line, told about 2 km before its home signal (at).
+ * - acp: the alarm chain pulled in a coach (coach) at line position at: the brakes come on, the guard resets it.
+ * - crossing: at a big station's home signal (at), held red while a light engine crosses over in front of you
+ *   from your line to the other main line (crossMove).
+ */
+export interface Situation {
+  kind: "overtake" | "platform" | "acp" | "crossing";
+  halt: number;
+  at: number;
+  state: 0 | 1 | 2 | 3;
+  t: number;
+  coach: string;
+}
+/** The Rajdhani that overtakes you in a loop: its preset, and its length. */
+const OVERTAKER = PRESETS.find((p) => p.id === "rajdhani") ?? PRESETS[0];
+
+/** A big station's crossovers: 90 m long, from your line across to the other main line this far over (right). */
+export const XOVER_LEN = 90;
+export const XOVER_X = 14;
+const XOVER_DIAG = Math.hypot(XOVER_LEN, XOVER_X);
+/** The light engine crossing over stands this far before the crossover's points on your line, and runs at 11 km/h. */
+const XOVER_LEAD = 40;
+const XOVER_V = 3;
+/** Its body fouls your line while closer than this across (half its width and half yours, with a little room). */
+const FOUL_X = 3.4;
+
+/** The trackman with the red flag stands this far before an obstruction. */
+export const FLAG_BACK = 1000;
+const onTheLine = (e: LineEvent) => e.state === "waiting" || (e.state === "leaving" && e.t < (e.kind === "cattle" ? 3 : 1.5));
 
 /** One vehicle of your train, front first: the engine, a coach, or an EMU car. */
 export interface Vehicle {
@@ -55,9 +123,9 @@ const dbLoad = (v: number) => Math.min(1, v / 2.8);
 const REVERSE_KMH = 15;
 const REVERSE_LIMIT = 400;
 
-export type View = "cab" | "chase" | "side" | "top" | "front" | "track" | "window" | "rear" | "free";
+export type View = "cab" | "chase" | "side" | "top" | "front" | "track" | "window" | "inside" | "rear" | "free";
 /** The cameras, in the order VIEW steps through them. Only "free" can be dragged and zoomed; the rest are fixed. */
-export const VIEWS: View[] = ["cab", "chase", "side", "top", "front", "track", "window", "rear", "free"];
+export const VIEWS: View[] = ["cab", "chase", "side", "top", "front", "track", "window", "inside", "rear", "free"];
 export const VIEW_NAMES: Record<View, string> = {
   cab: "CAB",
   chase: "CHASE",
@@ -66,9 +134,20 @@ export const VIEW_NAMES: Record<View, string> = {
   front: "FRONT",
   track: "TRACKSIDE",
   window: "WINDOW SEAT",
+  inside: "INSIDE THE COACH • THE SLIDER PICKS THE COACH",
   rear: "LAST COACH",
   free: "FREE CAMERA • DRAG TO LOOK, PINCH TO ZOOM",
 };
+
+/** A coach with seats and passengers, for the Inside view: where it starts (from the front of the train), its length and floor. */
+export interface SeatedCoach {
+  z: number;
+  len: number;
+  id: string;
+  label: string;
+  /** Floor height above the rail (the Vande Bharat's is higher). */
+  floor: number;
+}
 
 /** Metres before a level crossing where the W/L (whistle) board stands. */
 export const WHISTLE = 480;
@@ -148,6 +227,20 @@ const G = 9.81;
 
 export class LocalGame implements ArcadeGame {
   status: "running" | "crashed" = "running";
+  /**
+   * A collision under way: seconds since the impact, your speed then, the train you ran into (a traffic train's id)
+   * and where. It plays out for a few seconds (the scene shows it) before the incident screen.
+   */
+  collision: { t: number; kmh: number; id: number; at: number } | null = null;
+  /** Incidents this duty (each lifeline used), for the career logbook. */
+  private incidents = 0;
+  /** Ghost race: this run's trace (null after a resume: a part-run never becomes the best), and the best run replayed. */
+  private trace: number[] | null = null;
+  private traceT = 0;
+  rival: BestRun | null = null;
+  /** Where the ghost's front is, and how far ahead of yours (negative: behind). */
+  rivalPos = 0;
+  rivalGap = 0;
   lifelines = FREE_LIFELINES;
   readonly chaseT = 0;
   phase: Phase = "dwell";
@@ -189,6 +282,19 @@ export class LocalGame implements ArcadeGame {
   private harshT = 0;
   /** The halt (index into halts) where the engine is changed on this duty, or -1. */
   changeAt = -1;
+  /**
+   * The engine taken off at an engine change, on its way to the shed by itself: which engine, where its front
+   * stood at the head of the coaches, and the seconds since it was uncoupled. Null when there is none.
+   */
+  oldLoco: { id: LocoId; livery: string; from: number; t: number } | null = null;
+  /** The shed line's points at this duty's engine change, once it has happened (planned, see shedSpur). */
+  private shedAt: number | null = null;
+
+  /** The points of the shed line at the engine-change halt, planned or done: the line is there either way. */
+  get shedSpur(): number | null {
+    if (this.changeAt >= 0 && this.halts[this.changeAt]) return this.stopAt(this.halts[this.changeAt]) + OLD_POINTS;
+    return this.shedAt;
+  }
   /** Seconds left of the old engine being uncoupled (stage 4). */
   private changeT = 0;
   /** Ticket money taken this shift, rupees: each passenger pays by the kilometre, at their coach's fare. */
@@ -209,6 +315,14 @@ export class LocalGame implements ArcadeGame {
    * as line positions. The train runs across the turnout over LOOP_TURN metres at each end.
    */
   loopsP: [number, number][] = [];
+  /**
+   * A freight duty ends in the goods siding before the last station: the points off your line (facing, to the
+   * left, like a loop) and the buffer stop at the end. Null for every other duty.
+   */
+  siding: { from: number; end: number } | null = null;
+  /** The front has touched the siding's buffer stop (once a duty: the penalty is not repeated). */
+  private bufferTouched = false;
+  private sidingSaid = false;
   /** Points on your line, for their sound: the loop turnouts (through the curve) and the big stations' crossovers. */
   turnoutsP: { pos: number; diverge: boolean }[] = [];
   /** Rail joints and points the front has just run over, newest last (LocoSound.hits). */
@@ -288,6 +402,43 @@ export class LocalGame implements ArcadeGame {
    */
   failure: { kind: "ohe" | "engine" | "hotaxle" | "signal" | "brakes"; at: number; fired: boolean } | null = null;
   failPlanned = false;
+  /** The cab radio's message on show, and seconds left. */
+  radio: { who: RadioWho; text: string; t: number } | null = null;
+  /** This duty's situations (Situation). */
+  situations: Situation[] = [];
+  /** The train overtaking you on the main line while you stand in the loop: its front, speed and length. */
+  overtaker: { front: number; v: number; len: number; preset: string; horned: boolean } | null = null;
+  /**
+   * A light engine crossing over at a big station (Situation "crossing"): xc the crossover's middle (line position),
+   * s how far its front has gone along its way (on your line, over the crossover, then on the other line).
+   */
+  crossMove: { xc: number; s: number; moving: boolean; loco: LocoId; livery: string; len: number; told: boolean } | null = null;
+
+  /** A point of the crossing engine's way, s metres along it: line position and how far across (right) of your line. */
+  crossAt(s: number) {
+    const m = this.crossMove;
+    if (!m) return { p: 0, x: 0 };
+    const a = m.xc - XOVER_LEN / 2;
+    if (s < XOVER_LEAD) return { p: a - XOVER_LEAD + s, x: 0 };
+    if (s < XOVER_LEAD + XOVER_DIAG) {
+      const u = (s - XOVER_LEAD) / XOVER_DIAG;
+      return { p: a + XOVER_LEN * u, x: XOVER_X * u };
+    }
+    return { p: a + XOVER_LEN + (s - XOVER_LEAD - XOVER_DIAG), x: XOVER_X };
+  }
+  /** The alarm chain: 1 the brakes coming on, 2 standing while the guard resets it. */
+  private acp = 0;
+  /**
+   * After running into cattle or people: -1 none; 0 braking to a stand (the brakes as for the alarm chain); then
+   * seconds standing while the guard inspects the train.
+   */
+  private inspectT = -1;
+  /** The halt (index) control asked you to make up time to, or -1. */
+  private catchUp = -1;
+  /** Events on the way this duty (LineEvent). */
+  events: LineEvent[] = [];
+  /** When the horn was last sounded (the duty's clock, t). */
+  private lastHorn = -99;
   /**
    * How fast the sky's time runs against the timetable's (Settings, Time of day passes): 1 real time, 20 fast. The
    * timetable, due times and lateness keep real seconds; the sky, the sun, the lamps and the light follow skyClock.
@@ -370,7 +521,8 @@ export class LocalGame implements ArcadeGame {
     this.roamTold = false;
     // The camera picked in Settings for the start of a run.
     if (!ghost && startViewPref.get() === 1) this.view = "chase";
-    this.begin(fast, true);
+    // Up or down, as picked in Play.
+    this.begin(fast, directionPref.get() !== 1);
     // Coupling up: the engine stands ahead of its coaches and backs on (loco-hauled trains, not during the lessons).
     this.couple = 0;
     if (!ghost && this.lesson < 0 && couplingPref.get() === 1 && !fixedSet(this.rake)) {
@@ -404,7 +556,7 @@ export class LocalGame implements ArcadeGame {
       fast: this.fast,
       t: this.t,
       // Saved while coupling up: resumed coupled, at the platform.
-      pos: this.couple === 1 ? this.coupleHome : this.pos,
+      pos: this.couple === 1 || this.couple === 5 ? this.coupleHome : this.pos,
       next: this.next,
       points: this.points,
       carried: this.carried,
@@ -442,6 +594,7 @@ export class LocalGame implements ArcadeGame {
       this.setTrain();
     }
     this.changeAt = s.changeAt ?? -1;
+    this.trace = null;
     this.t = s.t;
     this.pos = s.pos;
     this.furthest = s.pos;
@@ -488,6 +641,12 @@ export class LocalGame implements ArcadeGame {
   /** The real train you are driving, or null for the all-stops passenger, a freight or a Mumbai local. */
   service: Service | null = null;
 
+  /** The duty a best run belongs to: the route, the direction, the service and the engine. */
+  private runKey() {
+    const what = this.emu ? (this.fast ? "fast" : "slow") : this.service ? String(this.service.no) : this.freight ? "freight" : "pass";
+    return `${this.routeDef.id}|${this.up ? 1 : 0}|${what}|${this.emu ? "emu" : this.rake.loco}`;
+  }
+
   /** Takes the service pick; returns true unless it is an all-stops run. */
   private choose(pick: number) {
     const { train, allStops } = pickService(this.routeDef, Math.round(pick));
@@ -505,6 +664,9 @@ export class LocalGame implements ArcadeGame {
     // Trains needing bankers stop where they are attached and dropped.
     const b = this.routeDef.banker;
     if (b && this.up && !this.emu && !this.trainset && (st.en === b.from || st.en === b.to)) return true;
+    // A freight runs through a station just short of the end (on these shortened lines, under 2.5 km): there is no
+    // reason for a goods train to stop there, and its goods siding needs the room.
+    if (this.freight && this.stationPos(n - 1) - this.stationPos(i) < 2500) return false;
     if (this.service) return this.service.stops.includes(st.en);
     return !this.fast || st.fast;
   }
@@ -565,12 +727,12 @@ export class LocalGame implements ArcadeGame {
 
   get mass() {
     // Backing on: the engine alone.
-    return this.couple === 1 ? LOCOS[this.rake.loco].mass : rakeMass(this.rake);
+    return this.couple === 1 || this.couple === 5 ? LOCOS[this.rake.loco].mass : rakeMass(this.rake);
   }
 
   /** Metres between the engine and its coaches while it backs on (0 once coupled). */
   get coupleGap() {
-    return this.couple === 1 ? Math.max(0, this.pos - this.coupleHome) : 0;
+    return this.couple === 1 || this.couple === 5 ? Math.max(0, this.pos - this.coupleHome) : 0;
   }
 
   get maxKmh() {
@@ -628,8 +790,14 @@ export class LocalGame implements ArcadeGame {
     return this.stationPos(this.route.length - 1);
   }
 
+  /** A freight's goods yard lies past the last station (it runs through the platform into it). */
+  get yardPast() {
+    return !!this.siding && this.siding.from > this.lineEnd;
+  }
+
   /** Where the front of the train should stop at a halt. */
   stopAt(h: Halt) {
+    if (this.siding && h === this.halts[this.halts.length - 1]) return this.siding.end - BERTH;
     return h.pos + this.marker;
   }
 
@@ -653,7 +821,9 @@ export class LocalGame implements ArcadeGame {
 
   /** Speed limit in km/h: the approach to the terminus, the route's restrictions, line speed, and the train's top speed. */
   limitAt(p: number) {
-    const toEnd = this.lineEnd + this.marker - p;
+    // The goods siding: 30 km/h from its home signal over the points, 15 km/h in the siding.
+    if (this.siding && p >= this.siding.from - 40) return p >= this.siding.from + LOOP_TURN ? 15 : 30;
+    const toEnd = (this.siding ? this.siding.end : this.lineEnd + this.marker) - p;
     if (toEnd < 330) return 25;
     if (toEnd < 1100) return 50;
     let lim = Math.min(rangeAt(this.routeDef.limits, this.kmAt(p), this.routeDef.lineKmh), Math.floor(this.maxKmh / 5) * 5);
@@ -663,6 +833,8 @@ export class LocalGame implements ArcadeGame {
     for (const s of this.signals) if (s.callOnUsed && p >= s.pos && p <= s.pos + 400) lim = Math.min(lim, 15);
     // Into the loop line: 30 km/h over the points until the whole train is through.
     for (const s of this.signals) if (s.loop && p >= s.pos && p <= s.pos + 120 + this.trainLen) lim = Math.min(lim, 30);
+    // A trackman showing red: 30 km/h from him until the whole train is past the obstruction.
+    for (const e of this.events) if ((e.kind === "tree" || e.kind === "rocks") && e.state !== "cleared" && p >= e.pos - FLAG_BACK && p <= e.pos + this.trainLen) lim = Math.min(lim, 30);
     // Dense fog: the fog rule, 75 km/h.
     if (this.weather === "fog") lim = Math.min(lim, 75);
     // A hot axle: 60 km/h for the rest of the run.
@@ -825,6 +997,8 @@ export class LocalGame implements ArcadeGame {
     else if (action === "grab" || action === "left" || action === "right") {
       const n = VIEWS.length;
       this.view = VIEWS[(VIEWS.indexOf(this.view) + (action === "left" ? n - 1 : 1)) % n];
+      // No seats to sit among on a freight: past the Inside view.
+      if (this.view === "inside" && !this.seatedCoaches.length) this.view = VIEWS[(VIEWS.indexOf(this.view) + (action === "left" ? n - 1 : 1)) % n];
       this.camYaw = 0;
       this.camPitch = 0;
       this.camAlong = 0;
@@ -882,6 +1056,340 @@ export class LocalGame implements ArcadeGame {
     this.startT = 0;
     this.ev.onSound?.("panto");
     this.say("STARTING UP", "Pantograph up, then the VCB closes", "info");
+  }
+
+  /**
+   * Events on the way: one or two a duty, well clear of the stations (an obstruction's trackman too), tunnels,
+   * bridges, level crossings, track work and the goods siding, and a few kilometres apart.
+   */
+  private planEvents(zones: number[][], free: (a: number, b: number) => boolean) {
+    this.events = [];
+    if (this.ghost || eventsPref.get() !== 1) return;
+    const n = 1 + (Math.random() < 0.45 ? 1 : 0);
+    const mumbai = this.routeDef.id === "mumbai";
+    for (let tries = 0; tries < 60 && this.events.length < n; tries++) {
+      const blocked = !mumbai && Math.random() >= 0.6;
+      const back = blocked ? FLAG_BACK + 150 : 400;
+      const pos = rand(this.pos + 1800 + back, this.lineEnd - 1500);
+      // Boulders in the hills (half the time), a fallen tree elsewhere.
+      const hills = ["ghat", "konkan"].includes(rangeAt(this.routeDef.themes, this.kmAt(pos), "plains"));
+      const kind: LineEvent["kind"] = mumbai ? "people" : !blocked ? "cattle" : hills && Math.random() < 0.5 ? "rocks" : "tree";
+      const a = pos - back;
+      const b = pos + 300;
+      if (!free(a, b) || zones.some(([z0, z1]) => b > z0 - 500 && a < z1 + 500)) continue;
+      if ([...this.tunnelsP, ...this.bridgesP].some(([x, y]) => b > x - 300 && a < y + 300)) continue;
+      if (this.cautions.some((c) => b > c.from - 300 && a < c.to + 300)) continue;
+      if (this.siding && b > this.siding.from - 400) continue;
+      if (this.events.some((e) => Math.abs(e.pos - pos) < 3000)) continue;
+      this.events.push({ kind, pos, state: "waiting", t: 0, side: Math.random() < 0.5 ? 1 : -1, warned: false, wait: 0 });
+    }
+    this.events.sort((x, y) => x.pos - y.pos);
+  }
+
+  /** A message on the cab radio (a crackle first). */
+  private call(who: RadioWho, text: string) {
+    if (this.ghost) return;
+    this.radio = { who, text, t: 9 };
+    this.ev.onSound?.("radio");
+  }
+
+  /**
+   * This duty's situations: now and then being overtaken in a loop by a Rajdhani (not on a local), a late platform
+   * change to the loop line, and the alarm chain pulled (not on a freight).
+   */
+  private planSituations(free: (a: number, b: number) => boolean) {
+    this.situations = [];
+    this.overtaker = null;
+    this.crossMove = null;
+    this.acp = 0;
+    this.catchUp = -1;
+    this.inspectT = -1;
+    this.radio = null;
+    if (this.ghost || situationsPref.get() !== 1) return;
+    const mids = this.halts.map((_, k) => k).filter((k) => k > 0 && k < this.halts.length - 1);
+    const homeOf = (k: number) => this.signals.find((s) => s.kind === "home" && s.pos < this.halts[k].pos && this.halts[k].pos - s.pos < 1000);
+    const starterOf = (k: number) => this.signals.find((s) => s.kind === "starter" && s.pos > this.halts[k].pos);
+    if (!this.emu && mids.length && Math.random() < 0.55) {
+      const k = pick(mids);
+      const home = homeOf(k);
+      const starter = starterOf(k);
+      if (home && starter && !home.callOn) {
+        if (!home.loop) {
+          home.loop = true;
+          this.loopsP.push([home.pos + 40, starter.pos + 60]);
+          this.loopsP.sort((a, b) => a[0] - b[0]);
+          this.halts[k].left = true;
+        }
+        this.situations.push({ kind: "overtake", halt: k, at: home.pos, state: 0, t: 0, coach: "" });
+      }
+    }
+    const others = mids.filter((k) => !this.situations.some((s) => s.halt === k));
+    if (!this.emu && others.length && Math.random() < 0.35) {
+      const k = pick(others);
+      const home = homeOf(k);
+      if (home && starterOf(k) && !home.loop && !home.callOn) this.situations.push({ kind: "platform", halt: k, at: home.pos - 2000, state: 0, t: 0, coach: "" });
+    }
+    // A light engine crossing over at a big station: its home signal held at danger while it does.
+    const bigs = mids.filter((k) => this.route[this.halts[k].idx].big && !this.situations.some((s) => s.halt === k));
+    if (!this.emu && bigs.length && Math.random() < 0.4) {
+      const k = pick(bigs);
+      const home = homeOf(k);
+      if (home && !home.loop && !home.callOn) this.situations.push({ kind: "crossing", halt: k, at: home.pos, state: 0, t: 0, coach: "" });
+    }
+    if (!this.freight && Math.random() < 0.4) {
+      const labels = this.emu ? Array.from({ length: 10 }, (_, i) => `car ${i + 2}`) : this.trainset ? Array.from({ length: 14 }, (_, i) => `C${i + 1}`) : coachLabels(this.rake.coaches).filter((l) => !["EOG", "PC"].includes(l));
+      for (let tries = 0; tries < 30 && labels.length; tries++) {
+        const a = rand(this.pos + 2500, this.lineEnd - 2000);
+        if (!free(a - 200, a + 700) || this.halts.some((h) => Math.abs(h.pos - a) < 900)) continue;
+        this.situations.push({ kind: "acp", halt: -1, at: a, state: 0, t: 0, coach: pick(labels) });
+        break;
+      }
+    }
+    this.planTurnouts();
+  }
+
+  /** The situations as the duty runs (see Situation), and the radio's message timing out. */
+  private stepSituations(dt: number) {
+    if (this.radio) {
+      this.radio.t -= dt;
+      if (this.radio.t <= 0) this.radio = null;
+    }
+    const o = this.overtaker;
+    if (o) {
+      o.front += o.v * dt;
+      if (!o.horned && o.front > this.pos - this.trainLen - 150) {
+        o.horned = true;
+        this.ev.onSound?.("passhorn");
+      }
+      if (o.front - o.len > this.pos + 2500) this.overtaker = null;
+    }
+    if (this.ghost) return;
+    for (const s of this.situations) {
+      if (s.state === 3) continue;
+      const h = this.halts[s.halt];
+      const name = h ? this.route[h.idx].en : "";
+      if (s.kind === "overtake" && h) {
+        const starter = this.signals.find((x) => x.kind === "starter" && x.pos > h.pos);
+        if (s.state === 0 && this.next <= s.halt && this.pos > s.at - 2500) {
+          s.state = 1;
+          this.call("CONTROL", `Take the loop at ${name}. The Rajdhani Express is close behind and will overtake you there: your starter stays at danger until it has passed.`);
+          // The timetable allows for the wait.
+          for (let i = s.halt; i < this.halts.length; i++) this.halts[i].due += 150;
+        }
+        if (s.state === 1 && this.phase === "dwell" && this.next - 1 === s.halt && starter) {
+          s.state = 2;
+          starter.hold = 1e6;
+          this.overtaker = { front: h.pos - 1000, v: 31, len: rakeLen(OVERTAKER.rake), preset: OVERTAKER.id, horned: false };
+          this.call("STATION MASTER", `You are in the loop at ${name}. The Rajdhani is a kilometre out: stand by, the starter clears once it has passed.`);
+        }
+        if (s.state === 2 && starter && (!this.overtaker || this.overtaker.front - this.overtaker.len > starter.pos + 60)) {
+          s.state = 3;
+          starter.hold = 0;
+          this.call("STATION MASTER", "Rajdhani has passed. Your starter is off: right away when you are ready.");
+        }
+        continue;
+      }
+      if (s.kind === "platform" && h) {
+        if (this.next > s.halt) s.state = 3;
+        else if (this.pos > s.at) {
+          s.state = 3;
+          const home = this.signals.find((x) => x.kind === "home" && x.pos < h.pos && h.pos - x.pos < 1000);
+          const starter = this.signals.find((x) => x.kind === "starter" && x.pos > h.pos);
+          // Too close to the points by now, or the engine change is here: no change after all.
+          if (!home || !starter || home.loop || home.pos - this.pos < 800 || s.halt === this.changeAt) continue;
+          home.loop = true;
+          this.loopsP.push([home.pos + 40, starter.pos + 60]);
+          this.loopsP.sort((a, b) => a[0] - b[0]);
+          h.left = true;
+          h.platform = 3;
+          this.planTurnouts();
+          this.call("STATION MASTER", `Platform change at ${name}: you will be received on platform 3, the loop line. The home signal shows the route: 30 km/h over the points.`);
+        }
+        continue;
+      }
+      if (s.kind === "crossing" && h) {
+        const home = this.signals.find((x) => x.kind === "home" && Math.abs(x.pos - s.at) < 1);
+        if (!home) {
+          s.state = 3;
+          continue;
+        }
+        if (s.state === 0 && this.next <= s.halt && this.pos > s.at - 3000) {
+          s.state = 1;
+          home.hold = 1e6;
+          const xc = h.pos - this.platformLen / 2 - 70;
+          // Already on its way: its front out on the crossover, its rear still on your line, across your path.
+          const len = LOCOS.wdg4.len;
+          this.crossMove = { xc, s: XOVER_LEAD + len, moving: true, loco: "wdg4", livery: LOCOS.wdg4.liveries[0].id, len, told: false };
+          this.call("STATION MASTER", `Home signal at ${name} is on: a light engine is crossing over to the down line in front of you. Stop at the home signal.`);
+        }
+        const m = this.crossMove;
+        if (s.state === 1 && m) s.state = 2;
+        if (s.state === 2 && m) {
+          // It stands foul of your line, waiting for its road on the other main; once you stand at the home signal
+          // it gets it and runs across (11 km/h), clear of your line in about 7 s.
+          const standing = this.v < 0.3 && s.at - this.pos < 400 && s.at - this.pos > -5;
+          if (standing) s.t += dt;
+          if (m.moving && !this.collision && s.t > 3) m.s += XOVER_V * dt;
+          if (!m.told && this.crossAt(m.s - m.len).x >= FOUL_X) {
+            m.told = true;
+            home.hold = 0;
+            if (this.status === "running") this.call("STATION MASTER", `Light engine is clear of your line. Home signal at ${name} is off.`);
+          }
+          if (m.s - m.len > XOVER_LEAD + XOVER_DIAG + 250) {
+            this.crossMove = null;
+            s.state = 3;
+          }
+        }
+        continue;
+      }
+      if (s.kind === "acp") {
+        if (s.state === 0 && this.phase === "run" && this.pos >= s.at && this.v > 4) {
+          s.state = 1;
+          this.acp = 1;
+          this.ev.onSound?.("brake");
+          this.call("GUARD", `Alarm chain pulled in ${s.coach}! The brakes are coming on: bring the train to a stand.`);
+        } else if (s.state === 1 && this.v < 0.05) {
+          s.state = 2;
+          s.t = 0;
+          this.acp = 2;
+          this.call("GUARD", `Standing. I am walking to ${s.coach} to see what happened and reset the chain.`);
+        } else if (s.state === 2) {
+          s.t += dt;
+          if (s.t > 22) {
+            s.state = 3;
+            this.acp = 0;
+            this.call("GUARD", `${s.coach}: a passenger pulled it to get down at a village. Chain reset, the brake pipe is charging. Right away.`);
+          }
+        }
+      }
+    }
+  }
+
+  /** After running into cattle or people: the stop, then the guard's inspection (see inspectT). */
+  private stepInspection(dt: number) {
+    if (this.inspectT < 0) return;
+    if (this.acp === 1) {
+      if (this.v < 0.05) {
+        this.acp = 2;
+        this.call("GUARD", "Standing. Walking the train: checking the brake gear, the cattle guard and the hose pipes.");
+      }
+      return;
+    }
+    this.inspectT += dt;
+    if (this.inspectT > 18) {
+      this.inspectT = -1;
+      this.acp = 0;
+      this.call("GUARD", "Inspected: no damage to the brake gear or the pipes. Brake pipe charged: right away, and keep a sharp lookout.");
+    }
+  }
+
+  /** The nearest event still on the line ahead that you have been warned of, for the HUD: what and how far. */
+  get eventAhead(): { what: string; dist: number } | null {
+    for (const e of this.events) {
+      const d = e.pos - this.pos;
+      if (!e.warned || d < -5 || d > 1800) continue;
+      if ((e.kind === "cattle" || e.kind === "people") && e.state !== "waiting") continue;
+      if ((e.kind === "tree" || e.kind === "rocks") && e.state === "cleared") continue;
+      return { what: e.kind === "cattle" ? "CATTLE" : e.kind === "people" ? "PEOPLE" : e.state === "clearing" ? "GANG AT WORK" : "OBSTRUCTION", dist: Math.max(0, Math.round(d / 10) * 10) };
+    }
+    return null;
+  }
+
+  /** The events on the line ahead as the train comes up to them (see LineEvent). */
+  private stepEvents(dt: number) {
+    if (this.ghost || !this.events.length) return;
+    // No surprises during the driving lessons.
+    if (this.lesson >= 0) {
+      this.events = [];
+      return;
+    }
+    for (const e of this.events) {
+      const d = e.pos - this.pos;
+      if (e.kind === "cattle" || e.kind === "people") {
+        const what = e.kind === "cattle" ? "cattle" : "people";
+        if (e.state === "waiting") {
+          if (!e.warned && d > 0 && d < 650) {
+            e.warned = true;
+            this.say(e.kind === "cattle" ? "CATTLE ON THE LINE" : "TRESPASSERS ON THE LINE", "Sound the horn (H) to clear them, or stop short", "bad");
+          }
+          if (d > 0 && d < 550 && this.t - this.lastHorn < 0.6) {
+            e.state = "leaving";
+            e.t = 0;
+            if (d > 150) {
+              this.points += 40;
+              this.say("LINE CLEAR", `Your horn moved the ${what} off the line in good time. +40`, "good");
+            }
+          } else if (d > 0 && d < 250 && this.v < 0.1) {
+            e.wait += dt;
+            if (e.wait > 8) {
+              e.state = "leaving";
+              e.t = 0;
+              this.say("LINE CLEAR", `The ${what} moved off. Carry on`, "info");
+            }
+          }
+        } else if (e.state === "leaving") {
+          e.t += dt;
+          if (e.t > (e.kind === "cattle" ? 6 : 3)) e.state = "gone";
+        }
+        if (onTheLine(e) && d <= 0 && d > -40) {
+          e.state = "gone";
+          if (this.kmh > 5) {
+            this.points -= 250;
+            this.rating -= 0.5;
+            this.comfort = Math.max(0, this.comfort - 15);
+            this.ev.onSound?.("stumble");
+            buzz([160, 60, 160]);
+            this.say(e.kind === "cattle" ? "CATTLE HIT" : "NEAR MISS", e.kind === "cattle" ? "You ran into the cattle. Sound the horn early when you see them. −250" : "The people only just jumped clear. Horn early, brake if they stay. −250", "bad");
+            // The rule after running into anything: stop, and the train is inspected before it moves on.
+            this.acp = 1;
+            this.inspectT = 0;
+            this.ev.onSound?.("brake");
+            this.call("GUARD", e.kind === "cattle" ? "We hit cattle! Emergency brakes on: bring the train to a stand, I will check the train." : "Someone was struck at the front! Emergency stop: bring the train to a stand.");
+          }
+        }
+        continue;
+      }
+      // A fallen tree or boulders.
+      if (e.state === "cleared") continue;
+      if (!e.warned && this.pos > e.pos - FLAG_BACK - 700) {
+        e.warned = true;
+        this.ev.onSound?.("whistle");
+        this.say("TRACKMAN SHOWING RED", `${e.kind === "tree" ? "A tree has fallen" : "Boulders have fallen"} across the line ahead: 30 km/h past the trackman, and stop short of it`, "bad");
+      }
+      if (e.state === "waiting" && d > 0 && d < 220 && this.v < 0.1) {
+        e.state = "clearing";
+        e.t = 0;
+        this.say("GANG AT WORK", `The trackmen are clearing the ${e.kind === "tree" ? "tree" : "rocks"}: wait for them`, "info");
+      }
+      if (e.state === "clearing") {
+        e.t += dt;
+        if (e.t > 18) {
+          e.state = "cleared";
+          this.points += 100;
+          this.say("LINE CLEAR", "The gang has cleared the line and the trackman shows green: proceed. +100", "good");
+        }
+      }
+      if ((e.state === "waiting" || e.state === "clearing") && this.pos >= e.pos - 1.5) {
+        this.pos = e.pos - 1.5;
+        if (this.kmh > 12) {
+          // Cleared away meanwhile, so a lifeline puts you back on a clear line.
+          e.state = "cleared";
+          this.status = "crashed";
+          this.v = 0;
+          this.ev.onSound?.("crash");
+          buzz([220, 90, 220]);
+          this.ev.onCrash?.("obstruction");
+          return;
+        }
+        this.v = 0;
+        if (e.state === "waiting") {
+          e.state = "clearing";
+          e.t = 0;
+          this.points -= 100;
+          this.say("INTO THE OBSTRUCTION", "You nudged it at walking pace: no harm done this time. The gang clears it. −100", "bad");
+        }
+      }
+    }
   }
 
   /** Plans the duty's breakdown as the train first moves off, strikes it on the way, and clears what clears itself. */
@@ -1143,6 +1651,7 @@ export class LocalGame implements ArcadeGame {
   /** Sounds the horn (held until let go); it counts for any level crossing whose whistle board you have passed. */
   private horn() {
     this.hornHeld = true;
+    this.lastHorn = this.t;
     const h = this.emu ? "emu" : LOCOS[this.rake.loco].horn;
     this.ev.onSound?.(h === "emd" ? "airhorn3" : h === "vb" ? "vbhorn" : h === "emu" ? "emuhorn" : h === "alco" ? "alcohorn" : "airhorn");
     for (const c of this.crossings) if (!c.passed && c.pos > this.pos && c.pos - this.pos < WHISTLE + 60) c.horn = true;
@@ -1200,8 +1709,34 @@ export class LocalGame implements ArcadeGame {
   }
 
   /** The free camera's slider: moves it along the train, 0 at the engine to 1 at the last coach. */
+  /**
+   * The coaches with seats and passengers, front to back: every passenger coach (not the power cars, the pantry
+   * or the double-decker, which has no inside), the Vande Bharat's cars between its driving cars, a local's
+   * middle cars. None on a freight.
+   */
+  get seatedCoaches(): SeatedCoach[] {
+    if (this.emu) return Array.from({ length: CARS - 2 }, (_, i) => ({ z: (i + 1) * CAR_LEN, len: CAR_LEN, id: "emu", label: "", floor: 1.15 }));
+    if (this.trainset) return Array.from({ length: 14 }, (_, i) => ({ z: (i + 1) * 24, len: 24, id: "cc", label: `C${i + 1}`, floor: 1.37 }));
+    const out: SeatedCoach[] = [];
+    const labels = coachLabels(this.rake.coaches);
+    let z = LOCOS[this.rake.loco].len;
+    this.rake.coaches.forEach((id, i) => {
+      const len = coachLen(id, this.rake.family);
+      if (["gs", "sl", "3a", "2a", "1a", "cc"].includes(id)) out.push({ z, len, id, label: labels[i], floor: 1.15 });
+      z += len;
+    });
+    return out;
+  }
+
+  /** The coach the Inside view stands in: picked along the train by the slider. */
+  get insideCoach(): SeatedCoach | null {
+    const list = this.seatedCoaches;
+    if (!list.length) return null;
+    return list[Math.min(list.length - 1, Math.floor(this.camAlong * list.length))];
+  }
+
   slideCam(v: number) {
-    if (this.view !== "free") return;
+    if (this.view !== "free" && this.view !== "inside") return;
     this.camAlong = Math.max(0, Math.min(1, v));
   }
 
@@ -1231,10 +1766,70 @@ export class LocalGame implements ArcadeGame {
     if (this.notch === -5) this.say("EMERGENCY BRAKE", "Full brake application", "bad");
   }
 
+  /**
+   * Running into the back of a train on your line (only possible past a red signal with Kavach off): above 8 km/h a
+   * collision (it plays out for about 3 s, then the incident); slower, buffering up against it.
+   */
+  private checkCollision() {
+    if (this.ghost || this.collision || this.status !== "running") return;
+    for (const t of this.traffic) {
+      const span = mainSpan(t);
+      if (!span) continue;
+      const rear = span[0];
+      if (this.pos < rear - 0.3 || this.pos > rear + 25) continue;
+      if (this.kmh > 8) {
+        const kmh = this.kmh;
+        this.collision = { t: 0, kmh, id: t.id, at: rear };
+        this.pos = rear - 0.3;
+        this.v = 0;
+        t.v = 0;
+        this.notch = -5;
+        this.ev.onSound?.("crash");
+        buzz([400, 100, 300]);
+        this.say("COLLISION!", `You ran into the train ahead at ${Math.round(kmh)} km/h`, "bad");
+      } else {
+        this.pos = rear - 0.5;
+        this.v = 0;
+        this.points -= 200;
+        this.ev.onSound?.("clank");
+        this.say("BUFFERED UP", "You touched the train ahead at walking pace. Wait for the signal. −200", "bad");
+      }
+      return;
+    }
+    // The light engine crossing over: its rear, while it is still on or across your line.
+    const m = this.crossMove;
+    if (m) {
+      const rear = this.crossAt(m.s - m.len);
+      if (rear.x < FOUL_X && this.pos >= rear.p - 0.3 && this.pos <= rear.p + 25 && m.s > 0) {
+        if (this.kmh > 8) {
+          const kmh = this.kmh;
+          this.collision = { t: 0, kmh, id: -2, at: rear.p };
+          this.pos = rear.p - 0.3;
+          this.v = 0;
+          m.moving = false;
+          this.notch = -5;
+          this.ev.onSound?.("crash");
+          buzz([400, 100, 300]);
+          this.say("COLLISION!", `You hit the light engine crossing over at ${Math.round(kmh)} km/h`, "bad");
+        } else {
+          this.pos = rear.p - 0.5;
+          this.v = 0;
+          this.points -= 200;
+          this.ev.onSound?.("clank");
+          this.say("BUFFERED UP", "You touched the light engine crossing over. Wait for the signal. −200", "bad");
+        }
+      }
+    }
+  }
+
   revive() {
     if (this.status !== "crashed" || this.lifelines <= 0) return false;
     this.lifelines--;
     this.status = "running";
+    // After a side collision the light engine has been cleared away, and the move with it.
+    if (this.collision?.id === -2) this.crossMove = null;
+    this.collision = null;
+    this.incidents++;
     // Back on the line after the inquiry, stopped short of where it went wrong, signals cleared.
     this.v = 0;
     this.reverse = false;
@@ -1261,10 +1856,15 @@ export class LocalGame implements ArcadeGame {
 
   /** Builds the timetable and signals for a duty and puts the train at the first platform. */
   private layout(fast: boolean, up: boolean) {
+    this.oldLoco = null;
+    this.shedAt = null;
+    this.collision = null;
+    this.incidents = 0;
     this.fast = fast;
     this.up = up;
     const st = this.routeDef.stations;
-    this.line = new LineMap(this.routeDef, up ? st : [...st].reverse());
+    const list = up ? st : [...st].reverse();
+    this.line = new LineMap(this.routeDef, this.freight ? freightStations(list) : list);
     this.banker = false;
     this.t = 0;
     this.v = 0;
@@ -1279,7 +1879,8 @@ export class LocalGame implements ArcadeGame {
     this.warnedLimit = -1;
     this.start = up ? this.routeDef.start + Math.floor(this.duty / 2) * 3600 : 17 * 3600 + 52 * 60;
     // Day / night (picked with the duty): the clock, the timetable, the lights and the sky all follow from it.
-    this.start = startForTime(this.start);
+    const career = this.ghost ? null : careerDutyFor(this.routeDef.id, this.service ? Number(this.service.no) : null);
+    this.start = career?.time ? startForTime(this.start, career.time) : startForTime(this.start);
     const r = this.route;
     this.halts = [];
     let due = 0;
@@ -1326,7 +1927,7 @@ export class LocalGame implements ArcadeGame {
     // Level crossings out in the country, clear of platforms, tunnels and bridges (none on the Mumbai suburban line).
     this.crossings = [];
     if (this.routeDef.id !== "mumbai") {
-      const busy = [...zones.map(([a, b]) => [a - 150, b + 150]), ...this.tunnelsP.map(([a, b]) => [a - 220, b + 220]), ...this.bridgesP.map(([a, b]) => [a - 160, b + 160])];
+      const busy = [...(this.siding ? [[this.siding.from - 200, this.siding.end + 150]] : []), ...zones.map(([a, b]) => [a - 150, b + 150]), ...this.tunnelsP.map(([a, b]) => [a - 220, b + 220]), ...this.bridgesP.map(([a, b]) => [a - 160, b + 160])];
       for (let p = this.pos + 1100; p < this.lineEnd - 400; p += rand(1400, 2800)) {
         if (busy.some(([a, b]) => p > a - WHISTLE * 0.2 && p < b)) continue;
         this.crossings.push({ pos: p, horn: false, warned: false, passed: false });
@@ -1350,6 +1951,8 @@ export class LocalGame implements ArcadeGame {
       this.cautions.push({ from: a, to: b, lim, why, kmFrom: Math.min(k1, k2), kmTo: Math.max(k1, k2) });
     }
     this.cautions.sort((x, y) => x.from - y.from);
+    this.planEvents(zones, free);
+    this.planSituations(free);
     this.planTraffic();
     this.planTimetable();
     this.planWeather();
@@ -1436,10 +2039,82 @@ export class LocalGame implements ArcadeGame {
     }
     this.signals = out.sort((a, b) => a.pos - b.pos);
     this.loopsP = [];
+    this.siding = null;
+    this.bufferTouched = false;
+    this.sidingSaid = false;
     if (this.ghost) return;
+    // A freight is routed off the main into the goods siding before the last station, by its own home signal
+    // (yellow with the route indicator, as into a loop). The last station's own signals are never reached.
+    if (this.freight && this.halts.length > 1) {
+      const last = this.halts[this.halts.length - 1];
+      const prev = this.halts[this.halts.length - 2];
+      // Long enough for the whole train clear of the points, with room to spare. Never in a tunnel or on a bridge,
+      // nor at any station on the way (those you run through are there too), nor before the start: the nearest
+      // clear stretch before the last station, up to 1.5 km further back; with none, the freight ends at the
+      // platform as before.
+      const half = this.platformLen / 2;
+      const others = this.route.slice(0, -1).map((_, i) => this.stationPos(i));
+      // m: room kept from the stations on the way; t: from tunnels and bridges; gap: from the buffer stop to the
+      // last platform; run: the siding's length beyond the train and the turnout; back: how far back to look. The
+      // roomy rule first; where the line is tight (a tunnel mouth or two stations close before the end, as on the
+      // Konkan and at Nashik, or a long freight), closer ones.
+      // A small station run through with its platform on the right (the other main line's side) leaves the left
+      // clear for a yard beside it: allowed (beside) where nothing else fits, at a terminus.
+      const haltAt = new Map(this.halts.map((h) => [h.idx, h]));
+      const rightSide = (i: number) => !this.route[i].big && !haltAt.has(i) && hash(i, 13) <= 0.5;
+      const clear = (from: number, end: number, m: number, t: number, beside = false) =>
+        from > this.pos + 1500 &&
+        from - 300 > prev.pos + half + m &&
+        others.every((c, i) => c + half + m < from - 300 || c - half - m > end + 60 || (beside && rightSide(i))) &&
+        ![...this.tunnelsP, ...this.bridgesP].some(([a, b]) => b > from - t && a < end + 60);
+      let end = NaN;
+      let run = 80;
+      for (const r of [
+        { gap: SIDING_GAP, m: 200, t: 250, run: 80, back: 1500, step: 100 },
+        { gap: 120, m: 80, t: 80, run: 80, back: 6000, step: 50 },
+        { gap: 60, m: 60, t: 60, run: 30, back: 6000, step: 25 },
+      ]) {
+        const len = this.trainLen + LOOP_TURN + r.run;
+        for (let back = 0; back <= r.back; back += r.step) {
+          const e = last.pos - half - r.gap - back;
+          if (clear(e - len, e, r.m, r.t)) {
+            end = e;
+            run = r.run;
+            break;
+          }
+        }
+        if (Number.isFinite(end)) break;
+      }
+      // No room before it: the goods yard just past the last station, where it has one. Through the platform on the
+      // main line, its points 250 m beyond the platform end.
+      if (!Number.isFinite(end) && YARD_PAST.has(this.route[this.route.length - 1].en)) {
+        run = 80;
+        end = last.pos + half + 250 + this.trainLen + LOOP_TURN + run;
+      }
+      // A terminus (CSMT, LTT, Chennai Central: nothing past it), with stations close all the way in: the yard
+      // beside a small station the freight runs through, on the side away from its platform.
+      if (!Number.isFinite(end)) {
+        run = 30;
+        const len = this.trainLen + LOOP_TURN + run;
+        for (let back = 0; back <= 8000; back += 25) {
+          const e = last.pos - half - 60 - back;
+          if (clear(e - len, e, 60, 60, true)) {
+            end = e;
+            break;
+          }
+        }
+      }
+      const from = end - this.trainLen - LOOP_TURN - run;
+      if (Number.isFinite(end)) {
+        this.siding = { from, end };
+        this.signals = this.signals.filter((x) => x.pos < from - 300);
+        this.signals.push({ pos: from - 40, kind: "home", name: "HOME GOODS", hold: 0, passed: false, loop: true });
+      }
+    }
     // Loop routing and occupied platforms at some halts (not the first, which you start from).
     for (const s of this.signals) {
       if (s.kind !== "home") continue;
+      if (s.name === "HOME GOODS") continue;
       const h = this.halts.find((x) => x.pos > s.pos && x.pos - s.pos < 1000);
       const big = h ? this.route[h.idx].big : false;
       const r = Math.random();
@@ -1464,6 +2139,7 @@ export class LocalGame implements ArcadeGame {
   private planTurnouts() {
     const out: { pos: number; diverge: boolean }[] = [];
     for (const [a, b] of this.loopsP) out.push({ pos: a, diverge: true }, { pos: b - LOOP_TURN, diverge: true });
+    if (this.siding) out.push({ pos: this.siding.from, diverge: true });
     if (!this.emu) {
       this.route.forEach((st, i) => {
         if (!st.big || i === this.route.length - 1) return;
@@ -1549,7 +2225,8 @@ export class LocalGame implements ArcadeGame {
   private planTraffic() {
     this.traffic = [];
     if (this.ghost) return;
-    const stops = this.halts.slice(1).map((h) => this.stopAt(h));
+    // Trains ahead stop at the platforms (your own last stop may be a goods siding short of one).
+    const stops = this.halts.slice(1).map((h) => h.pos + this.marker);
     let id = 1;
     const train = (kind: TrafficTrain["kind"], front: number, over: Partial<TrafficTrain> = {}): TrafficTrain => ({
       id: id++,
@@ -1597,7 +2274,7 @@ export class LocalGame implements ArcadeGame {
       const h = this.halts[Math.min(this.halts.length - 1, 2)];
       if (h && h.pos > this.pos + 2000) {
         const all = this.route.map((_, i) => this.stopAt({ idx: i, pos: this.stationPos(i), due: 0, left: false, platform: 1 }));
-        this.traffic.push(train("express", this.stopAt(h), { stops: all.filter((p) => p > this.stopAt(h) + 50), dwellT: rand(20, 50) }));
+        this.traffic.push(train("express", h.pos + this.marker, { stops: all.filter((p) => p > h.pos + this.marker + 50), dwellT: rand(20, 50) }));
       }
     }
   }
@@ -1688,7 +2365,8 @@ export class LocalGame implements ArcadeGame {
   /** The weather for this duty: Settings, or by the season of the line and the hour. */
   private planWeather() {
     this.weatherTold = false;
-    const pick = Math.round(weatherPref.get());
+    const career = this.ghost ? null : careerDutyFor(this.routeDef.id, this.service ? Number(this.service.no) : null);
+    const pick = career?.weather ?? Math.round(weatherPref.get());
     if (pick === 1) this.weather = "clear";
     else if (pick === 2) this.weather = "rain";
     else if (pick === 3) this.weather = "fog";
@@ -1786,6 +2464,11 @@ export class LocalGame implements ArcadeGame {
 
   /** How far across onto a loop line the train is at p: 0 on the main, 1 in the loop. */
   loopBlend(p = this.pos) {
+    // Into the goods siding: across over the turnout, and there to the buffers.
+    if (this.siding && p > this.siding.from) {
+      const t = Math.min(1, (p - this.siding.from) / LOOP_TURN);
+      return t * t * (3 - 2 * t);
+    }
     for (const [a, b] of this.loopsP) {
       if (p <= a || p >= b) continue;
       const k = (x: number) => {
@@ -1834,6 +2517,8 @@ export class LocalGame implements ArcadeGame {
 
   /** Name of the service, for banners and announcements. */
   get serviceName() {
+    // A freight is a goods train, not one of the route's passenger services.
+    if (this.freight) return "Goods train";
     if (this.service) return `${this.identity.no} ${this.service.en}`;
     return this.routeDef.services[this.fast ? 0 : 1];
   }
@@ -1900,6 +2585,9 @@ export class LocalGame implements ArcadeGame {
     this.cranking = 0;
     this.startupTip = false;
     this.layout(fast, up);
+    this.trace = this.ghost ? null : [];
+    this.traceT = 0;
+    this.rival = this.ghost || ghostRacePref.get() !== 1 ? null : loadBest(this.runKey());
     this.retime();
     this.changeAt = this.planChange();
     this.startDwell(true);
@@ -1933,7 +2621,7 @@ export class LocalGame implements ArcadeGame {
     const id = this.identity;
     const what = this.trainset ? "16-car set" : `${loco.cls} + ${this.rake.coaches.length} ${this.freight ? "wagons" : "coaches"}`;
     if (this.freight) {
-      this.say(`FREIGHT • ${first.en.toUpperCase()} → ${last.en.toUpperCase()}`, `${what}, ${Math.round(this.mass).toLocaleString()} t. Heavy: brake very early`, "info");
+      this.say(`FREIGHT • ${first.en.toUpperCase()} → ${last.en.toUpperCase()}`, `${what}, ${Math.round(this.mass).toLocaleString()} t. Heavy: brake very early${this.siding ? `. You end in the goods siding before ${last.en}: berth at the buffers` : ""}`, "info");
       return;
     }
     const { from, to } = this.ends;
@@ -1961,6 +2649,8 @@ export class LocalGame implements ArcadeGame {
     };
     const t = this.service;
     if (t) return { no: String(this.up ? t.no : t.back), en: t.en, hi: t.hi, mr: t.hi, ta: t.ta ?? t.en };
+    // A goods train has no passenger train number.
+    if (this.freight) return { no: "", en: "Goods train", hi: "मालगाड़ी", mr: "मालगाडी", ta: "சரக்கு வண்டி" };
     const kind = this.trainset ? "t18" : this.fast ? "sf" : "pass";
     const no = String(ids[this.routeDef.id][kind] + (this.up ? 0 : 1));
     const dest = this.route[this.route.length - 1];
@@ -2058,6 +2748,9 @@ export class LocalGame implements ArcadeGame {
       }
     }
     this.stepFailure(dt);
+    this.stepEvents(dt);
+    this.stepSituations(dt);
+    this.stepInspection(dt);
     if (this.kmh >= 159.5) this.earn("century");
     this.stepLesson();
     // The weather changing on the way.
@@ -2097,7 +2790,7 @@ export class LocalGame implements ArcadeGame {
         this.rake = selectedRake(this.routeDef);
         this.setTrain();
         this.duty = 0;
-        this.begin(this.choose(servicePref.get()), true);
+        this.begin(this.choose(servicePref.get()), directionPref.get() !== 1);
       }
     }
     if (this.phase === "done") {
@@ -2105,6 +2798,28 @@ export class LocalGame implements ArcadeGame {
       return;
     }
     this.t += dt;
+    // A collision playing out: everything stands still while it does, then the incident.
+    if (this.collision) {
+      this.collision.t += dt;
+      this.v = 0;
+      if (this.collision.t > 3.2 && this.status === "running") {
+        this.status = "crashed";
+        this.ev.onCrash?.(this.collision.id === -2 ? "crossing" : "collision");
+      }
+      return;
+    }
+    // Ghost race: a sample of this run every two seconds; the best run's engine where it was at this time.
+    if (this.trace) {
+      this.traceT -= dt;
+      if (this.traceT <= 0) {
+        this.traceT += TRACE_STEP;
+        this.trace.push(this.pos);
+      }
+    }
+    if (this.rival) {
+      this.rivalPos = ghostAt(this.rival, this.t);
+      this.rivalGap = this.rivalPos - this.pos;
+    }
     if (this.ghost) this.autopilot();
     else if (this.status === "running") {
       this.saveT -= dt;
@@ -2121,6 +2836,7 @@ export class LocalGame implements ArcadeGame {
       stepTrain(t, dt, (p) => this.limitAt(p), leader ? leader.front - leader.len : null, this.lineEnd);
     }
     this.updateOccupancy();
+    this.checkCollision();
     for (const tr of this.timetable) {
       // Trains coming the other way sound their horn as they near you (most of them, as drivers do).
       if (tr.dir < 0 && !tr.horned && !this.ghost) {
@@ -2245,6 +2961,9 @@ export class LocalGame implements ArcadeGame {
     }
     // Binding brakes on a coach: a steady drag.
     if (this.binding && this.v > 0) a -= 0.06;
+    // The alarm chain: the brake pipe vents and the brakes come on through the train; standing, it stays put.
+    if (this.acp === 1 && this.v > 0) a = Math.min(a, 0) - 0.55;
+    if (this.acp === 2) a = Math.min(a, 0);
     // In reverse: shunting speed, 15 km/h at most (the power cut and the brakes applied above it).
     if (this.reverse) {
       if (this.v > REVERSE_KMH / 3.6 - 0.3 && a > 0) a = 0;
@@ -2280,6 +2999,8 @@ export class LocalGame implements ArcadeGame {
     if (this.status !== "running") return;
     this.checkCrossings(before, dt);
     this.checkSpeed(dt);
+    // The old engine of an engine change keeps going to the shed after you have left.
+    this.stepOldLoco(dt);
     if (this.phase === "dwell") this.updateDwell(dt);
     else this.updateRun();
   }
@@ -2327,12 +3048,21 @@ export class LocalGame implements ArcadeGame {
           continue;
         }
         if (this.aspect(i) === "R" && !this.ghost) {
-          this.status = "crashed";
-          this.v = 0;
-          this.ev.onSound?.("crash");
+          if (this.kavach.on) {
+            this.status = "crashed";
+            this.v = 0;
+            this.ev.onSound?.("crash");
+            buzz([220, 90, 220]);
+            this.ev.onCrash?.("spad");
+            return;
+          }
+          // Kavach off: nothing stops the train but the driver. The block ahead may hold a train.
+          this.points -= 500;
+          this.rating -= 1;
+          this.ev.onSound?.("bell");
           buzz([220, 90, 220]);
-          this.ev.onCrash?.("spad");
-          return;
+          this.say("SIGNAL PASSED AT DANGER", "Stop at once: the block ahead may be occupied. −500", "bad");
+          this.call("CONTROL", `SPAD at ${s.name}! Stop your train immediately: there is a train in the section ahead.`);
         }
       }
     }
@@ -2383,6 +3113,49 @@ export class LocalGame implements ArcadeGame {
     return this.overspeedT > 0;
   }
 
+  /**
+   * Where the old engine's front is: it stands 2.5 s (brakes off, a toot), then pulls away at 0.8 m/s² (a light
+   * engine) up to 43 km/h.
+   * Its front goes over the points at OLD_POINTS and swings out to the shed line over OLD_TURN.
+   */
+  oldLocoFront() {
+    const o = this.oldLoco;
+    if (!o) return 0;
+    const t = Math.max(0, o.t - 2.5);
+    const a = 0.8;
+    const vmax = 12;
+    const ta = vmax / a;
+    return o.from + (t < ta ? 0.5 * a * t * t : 0.5 * a * ta * ta + vmax * (t - ta));
+  }
+
+  /** How far across onto the shed line the old engine is at line position p (0 on your line, 1 on the shed line). */
+  oldLocoAcross(p: number) {
+    const o = this.oldLoco;
+    if (!o) return 0;
+    const u = Math.max(0, Math.min(1, (p - o.from - OLD_POINTS) / OLD_TURN));
+    return u * u * (3 - 2 * u);
+  }
+
+  /** A set of points being thrown near the camera (the scene says when): its point machine's sound. */
+  /** A festival rocket bursting within earshot. */
+  firework() {
+    if (!this.ghost) this.ev.onSound?.("firework");
+  }
+
+  pointMachine() {
+    if (!this.ghost) this.ev.onSound?.("pointmachine");
+  }
+
+  /** The old engine's own clock: its toot as it sets off, and gone once it is far down the shed line. */
+  private stepOldLoco(dt: number) {
+    const o = this.oldLoco;
+    if (!o) return;
+    const before = o.t;
+    o.t += dt;
+    if (before < 1.8 && o.t >= 1.8) this.ev.onSound?.("passhorn");
+    if (this.oldLocoFront() - o.from > OLD_RUN) this.oldLoco = null;
+  }
+
   private updateDwell(dt: number) {
     if (this.couple) {
       this.stepCouple(dt);
@@ -2423,7 +3196,7 @@ export class LocalGame implements ArcadeGame {
   /** Where this duty changes engines: a big station between the ends, on about half the loco-hauled duties. */
   private planChange() {
     if (this.ghost || this.lesson >= 0 || fixedSet(this.rake) || engineChangePref.get() !== 1 || Math.random() < 0.5) return -1;
-    const big = this.halts.map((h, i) => (i > 0 && i < this.halts.length - 1 && this.route[h.idx].big ? i : -1)).filter((i) => i > 0);
+    const big = this.halts.map((h, i) => (i > 0 && i < this.halts.length - 1 && this.route[h.idx].big && this.loopBlend(this.stopAt(h)) === 0 ? i : -1)).filter((i) => i > 0);
     return big.length ? pick(big) : -1;
   }
 
@@ -2440,7 +3213,7 @@ export class LocalGame implements ArcadeGame {
     this.changeT = 5;
     this.notch = -4;
     const to = LOCOS[this.relief()];
-    this.say("ENGINE CHANGE", `Your ${LOCOS[this.rake.loco].cls} comes off here for the shed. A ${to.cls} takes over: it is waiting ahead`, "info");
+    this.say("ENGINE CHANGE", `Your ${LOCOS[this.rake.loco].cls} comes off here and goes to the shed. A ${to.cls} takes over: it is waiting ahead`, "info");
     this.ev.onSound?.("clank");
     // The timetable allows for it: later halts are due a few minutes on.
     for (let i = this.next; i < this.halts.length; i++) this.halts[i].due += 150;
@@ -2452,20 +3225,33 @@ export class LocalGame implements ArcadeGame {
       if (this.changeT > 0) return;
       // Into the new engine, standing ahead of the coaches: back on as at the start.
       const loco = this.relief();
+      // The old engine stays where it stood, a train of its own now, and sets off for the shed.
+      const old = LOCOS[this.rake.loco];
+      this.oldLoco = { id: this.rake.loco, livery: this.rake.locoLivery, from: this.pos, t: 0 };
+      this.shedAt = this.pos + OLD_POINTS;
       // Another livery where the class has one, so the fresh engine is plain to see (the same models either way).
       const livs = LOCOS[loco].liveries.map((l) => l.id);
       const liv = livs.find((l) => l !== this.rake.locoLivery) ?? livs[0];
       this.rake = { ...this.rake, loco, locoLivery: liv };
       this.setTrain();
-      const gap = Math.round(rand(90, 140));
+      // Far enough ahead that the old engine is off your line before it reaches the new one's rear.
+      const gap = Math.round(rand(115, 150));
       this.coupleHome = this.pos;
       this.pos += gap;
       this.furthest = this.pos;
       this.coupleStart = this.pos;
       this.v = 0;
       this.reverse = false;
+      this.couple = 5;
+      this.say(`YOUR ${old.cls} • OFF TO THE SHED`, `You are in the ${LOCOS[loco].cls}, ${gap} m ahead. The old engine pulls out onto the shed line and passes you on the left`, "info");
+      return;
+    }
+    if (this.couple === 5) {
+      // Held while the old engine leaves the main line; then back on.
+      this.v = 0;
+      if (this.oldLocoFront() < (this.oldLoco?.from ?? 0) + OLD_POINTS + OLD_TURN + LOCOS[this.oldLoco?.id ?? this.rake.loco].len + 10) return;
       this.couple = 1;
-      this.say(`${LOCOS[loco].cls} • BACK ON`, `Your new engine is ${gap} m ahead of the coaches. Reverser back (X), buffer up under 5 km/h, then the brake test`, "info");
+      this.say(`${LOCOS[this.rake.loco].cls} • BACK ON`, `The line is clear. You are ${Math.round(this.pos - this.coupleHome)} m ahead of the coaches. Reverser back (X), buffer up under 5 km/h, then the brake test`, "info");
       return;
     }
     if (this.couple === 1) {
@@ -2516,6 +3302,13 @@ export class LocalGame implements ArcadeGame {
     this.phaseT = 0;
     const h = this.nextHalt;
     if (!h) return;
+    if (!this.ghost && !this.freeRoam && situationsPref.get() === 1) {
+      const late = this.lateness;
+      if (late > 120) {
+        this.catchUp = this.next;
+        this.call("CONTROL", `You are running ${Math.round(late / 60)} minutes late for ${this.route[h.idx].en}. Make up time where the road allows: line speed, never over it.`);
+      }
+    }
     const s = this.route[h.idx];
     const mr = this.routeDef.langs.includes("mr");
     const ta = this.routeDef.langs.includes("ta") && s.ta;
@@ -2560,6 +3353,29 @@ export class LocalGame implements ArcadeGame {
         `${s.en}. ${terminus ? "This train terminates here." : `Doors will open on the ${side ? "left" : "right"} side.`}`,
       ));
     }
+    if (this.siding && terminus && !this.sidingSaid && this.pos > this.siding.from - 40) {
+      this.sidingSaid = true;
+      this.say("INTO THE GOODS SIDING", `15 km/h. Berth close to the buffer stop without touching it: about ${BERTH} m short is perfect`, "info");
+    }
+    // The siding's buffer stop: touched gently, a penalty and the train stands there; harder, a crash.
+    if (this.siding && terminus && this.pos > stop + BERTH) {
+      this.pos = stop + BERTH;
+      if (this.v > 1.5 && !this.ghost) {
+        this.status = "crashed";
+        this.v = 0;
+        this.ev.onSound?.("crash");
+        buzz([220, 90, 220]);
+        this.ev.onCrash?.("buffer");
+        return;
+      }
+      this.v = 0;
+      if (!this.bufferTouched) {
+        this.bufferTouched = true;
+        this.points -= 100;
+        this.ev.onSound?.("clank");
+        this.say("ON THE BUFFERS", "You touched the buffer stop. Next time stop short of it. −100", "bad");
+      }
+    }
     // The buffer stops at the terminus.
     if (terminus && this.pos > stop + BUFFER) {
       this.pos = stop + BUFFER;
@@ -2577,7 +3393,9 @@ export class LocalGame implements ArcadeGame {
     // 3 m past the mark, the halt waits 5 s, time to throw the reverser and back up (in reverse it never counts
     // there); backed up to the mark, it counts once the train has stood 1.5 s.
     const settled = togo >= -3 ? !this.reverse || this.stillT > 1.5 : !this.reverse && this.stillT > 5;
-    if (this.v < 0.05 && this.notch <= 0 && togo < 45 && togo > -this.platformLen * 0.6 && settled) {
+    // In the goods siding a stop well short is only a pause: the berth counts within 16 m of the mark.
+    const reach = this.siding && terminus ? 16 : 45;
+    if (this.v < 0.05 && this.notch <= 0 && togo < reach && togo > -this.platformLen * 0.6 && settled) {
       if (this.reverse) {
         this.reverse = false;
         this.say("REVERSER: FORWARD", "Put back to forward at the halt", "info");
@@ -2641,6 +3459,18 @@ export class LocalGame implements ArcadeGame {
       this.stats.overshoots++;
       msg = `${error > 0 ? "Overshot" : "Stopped short"} by ${e.toFixed(0)} m: coaches off the platform. −100`;
     }
+    // The goods siding: the stop is judged by the gap to the buffer stop.
+    if (this.siding && h === this.halts[this.halts.length - 1]) {
+      const gap = Math.max(0, this.siding.end - this.pos);
+      msg =
+        e <= 2
+          ? `${pick(GOOD)} Berthed ${gap.toFixed(1)} m from the buffers. +300`
+          : e <= 6
+            ? `Good berth, ${gap.toFixed(1)} m from the buffers. +150`
+            : e <= 15
+              ? `${gap.toFixed(0)} m short of the buffers. +50`
+              : `${gap.toFixed(0)} m short: the rear of the train still fouls the points. −100`;
+    }
     let timing: string;
     if (late >= -45 && late <= 20) {
       pts += 200;
@@ -2657,6 +3487,14 @@ export class LocalGame implements ArcadeGame {
       pts -= 50;
       this.stats.late++;
       timing = `${Math.round(late)} s late −50`;
+    }
+    // Made up the time control asked for.
+    if (this.catchUp === this.next) {
+      this.catchUp = -1;
+      if (late <= 20) {
+        pts += 150;
+        this.call("CONTROL", "Right on time now. Time made up, well driven! +150");
+      }
     }
     this.points += pts;
     this.say(s.en.toUpperCase(), `${msg} • ${timing}`, e <= 6 ? "good" : e <= 15 ? "info" : "bad");
@@ -2724,10 +3562,12 @@ export class LocalGame implements ArcadeGame {
       title: `${last.en.toUpperCase()} • DUTY COMPLETE`,
       grade,
       lines: [
-        `${this.emu ? (this.fast ? "Fast local" : "Slow local") : `${this.serviceName}, ${LOCOS[this.rake.loco].cls} + ${this.rake.coaches.length}`}, ${this.route[0].en} → ${last.en}: ${Math.floor(this.t / 60)} min ${Math.round(this.t % 60)} s`,
+        `${this.emu ? (this.fast ? "Fast local" : "Slow local") : `${this.serviceName}, ${LOCOS[this.rake.loco].cls} + ${this.rake.coaches.length}${this.freight ? " wagons" : ""}`}, ${this.route[0].en} → ${last.en}: ${Math.floor(this.t / 60)} min ${Math.round(this.t % 60)} s`,
         `Perfect stops ${st.perfect}/${stops} • On time ${st.onTime}/${stops}`,
         `Bad stops ${st.overshoots} • Overspeed trips ${st.overspeed} • Late ${st.late}`,
-        `Passengers carried ${this.carried.toLocaleString()} • Score ${this.score.toLocaleString()}`,
+        this.freight
+          ? `Load hauled ${Math.round(this.mass).toLocaleString()} t • Score ${this.score.toLocaleString()}`
+          : `Passengers carried ${this.carried.toLocaleString()} • Score ${this.score.toLocaleString()}`,
       ],
     };
     if (!this.freight) this.report.lines.push(`Fares ₹${Math.round(this.revenue).toLocaleString("en-IN")} • Ride comfort ${Math.round(this.comfort)}%`);
@@ -2772,6 +3612,24 @@ export class LocalGame implements ArcadeGame {
         this.earned += m.reward;
         coinsPref.set(coinsPref.get() + m.reward);
         this.report.lines.push(`Mission complete: ${m.title} (+🪙 ${m.reward})`);
+      }
+      const km = Math.abs(last.km - this.route[0].km);
+      const career = recordDuty(this.routeDef.id, this.service ? Number(this.service.no) : null, grade, km, st.perfect, this.incidents);
+      if (career) {
+        this.report.lines.push(`Career: ${career.title} ${career.passed ? "passed ✓" : "not passed (B or better needed)"}`);
+        if (career.promoted) {
+          this.earned += 200;
+          coinsPref.set(coinsPref.get() + 200);
+          this.report.lines.push(`PROMOTED: you are now ${career.promoted}! (+🪙 200)`);
+        }
+      }
+      // Ghost race: the best run of this duty, kept to race next time.
+      if (this.trace && this.trace.length > 1) {
+        const mmss = (t: number) => `${Math.floor(t / 60)}:${String(Math.round(t % 60)).padStart(2, "0")}`;
+        const best = saveBest(this.runKey(), { score: gained, grade, time: this.t, trace: [...this.trace, this.pos] });
+        if (best.saved && best.was) this.report.lines.push(`GHOST BEATEN: new best run, ${gained.toLocaleString()} pts (was ${best.was.score.toLocaleString()}) • ${mmss(this.t)}`);
+        else if (best.saved) this.report.lines.push("Ghost race: this run is now the ghost to beat next time");
+        else if (best.was) this.report.lines.push(`Ghost race: best ${best.was.score.toLocaleString()} pts in ${mmss(best.was.time)} • this run ${gained.toLocaleString()} pts in ${mmss(this.t)}`);
       }
       this.report.lines.push(`Earned 🪙 ${this.earned} coins • +${gained.toLocaleString()} XP`);
     }

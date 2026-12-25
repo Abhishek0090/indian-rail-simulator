@@ -1,13 +1,18 @@
 import * as THREE from "three";
+import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
+import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
+import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
+import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
+import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 
 import { hash } from "../shared/random";
-import { cachedTexture, centreText, disposeTree, mat, mesh, releaseTree } from "../shared/rig3d";
+import { buildRig, cachedTexture, centreText, disposeTree, type Hair, mat, mesh, type Pose, releaseTree, type Rig, setPose, standPose } from "../shared/rig3d";
 import type { Scene3D } from "../shared/types";
+import { photoCopy, uvMetres, whenPhoto } from "./photo-tex";
 
-import { addEnvironment } from "../shared/world3d";
 
-import { type Aspect, BUFFER, CAR_LEN, CARS, type Crossing, fmtClock, type LocalGame, LOOP_TURN, type Station, WHISTLE } from "./engine";
+import { type Aspect, BERTH, BUFFER, FLAG_BACK, type LineEvent, OLD_RUN, OLD_TURN, OLD_X, CAR_LEN, CARS, type Crossing, fmtClock, type LocalGame, LOOP_TURN, type Station, WHISTLE } from "./engine";
 import { buildDesk, type DeskHandles, drawDesk, poseDesk } from "./cab-console";
 import { bendAt, bendTree, TrackBender } from "./curves";
 import {
@@ -20,6 +25,8 @@ import {
   PALM_LEAN,
   palmCrownGeometry,
   palmTrunkGeometry,
+  grassMaterial,
+  grassTuftGeometry,
   plainMaterial,
   TREE_TINTS,
   treeMaterial,
@@ -28,9 +35,10 @@ import {
   windTime,
 } from "./landscape";
 import { loadModels, model, modelsSettled, modelsVersion, paint } from "./models";
-import { graphicsLevel, graphicsPref, menuCamera } from "./progress";
+import { currentFestival, type Festival, fireworksNow } from "./festival";
+import { graphicsLevel, graphicsPref, menuCamera, sharpPref } from "./progress";
 import { rangeAt, type Theme } from "./routes";
-import { buildEmuSet, buildFreight, buildRake, mergeStatic, TAIL_GLOW, TAIL_LENS } from "./stock3d";
+import { buildEmuSet, buildFreight, buildRake, insideRoom, mergeStatic, TAIL_GLOW, TAIL_LENS } from "./stock3d";
 import { mainSpan, otherAt, type TrafficTrain } from "./traffic";
 import { coachLen, LOCOS, PRESETS } from "./trains";
 
@@ -64,18 +72,28 @@ const STN_LOOP_X = -7.5;
  * towards x = side * 1.
  */
 function pointsSet(side: 1 | -1) {
+  const root = new THREE.Group();
   const g = new THREE.Group();
   const steel = mat("#c9ced4", 0.25, 0.9);
   const rust = mat("#6a4a36", 0.75, 0.35);
   const dark = mat("#2b2f35", 0.6, 0.4);
-  // Switch blades: tapered rails from the toe, leaning across to the diverging side.
+  // Switch blades: tapered rails from the toe, thrown across by the point machine (throwPoints), with the
+  // stretcher bars that join them. Kept apart from the rest so they can move.
+  const blades = new THREE.Group();
+  blades.userData.keep = true;
+  const parts: { o: THREE.Object3D; x: number; turn: boolean }[] = [];
   for (const dx of [-0.84, 0.84]) {
-    const blade = mesh(new THREE.BoxGeometry(0.06, 0.14, 9), steel, g, dx + side * 0.06, 0.12, -4.5);
-    blade.rotation.y = side * 0.012;
+    const blade = mesh(new THREE.BoxGeometry(0.06, 0.14, 9), steel, blades, dx, 0.12, -4.5);
     blade.castShadow = false;
+    parts.push({ o: blade, x: dx, turn: true });
   }
-  // Stretcher bars joining the blades, and the point machine (a grey box with its rodding) beside the toe.
-  for (const z of [-0.4, -1.4]) mesh(new THREE.BoxGeometry(1.9, 0.05, 0.08), dark, g, 0, 0.06, z).castShadow = false;
+  for (const z of [-0.4, -1.4]) {
+    const bar = mesh(new THREE.BoxGeometry(1.9, 0.05, 0.08), dark, blades, 0, 0.06, z);
+    bar.castShadow = false;
+    parts.push({ o: bar, x: 0, turn: false });
+  }
+  root.userData.points = { parts, side, t: -1 };
+  // The point machine (a grey box with its rodding) beside the toe.
   mesh(new THREE.BoxGeometry(0.5, 0.36, 1.0), mat("#7d848b", 0.55, 0.4), g, -side * 1.7, 0.18, -0.8);
   mesh(new THREE.BoxGeometry(0.9, 0.04, 0.06), dark, g, -side * 1.2, 0.08, -0.4).castShadow = false;
   // Check rails and the frog where the two routes cross.
@@ -83,7 +101,29 @@ function pointsSet(side: 1 | -1) {
   const frog = mesh(new THREE.BoxGeometry(0.12, 0.14, 3), steel, g, side * 0.4, 0.12, -22);
   frog.rotation.y = side * 0.05;
   frog.castShadow = false;
-  return mergeStatic(g);
+  root.add(mergeStatic(g), blades);
+  throwPoints(root, 0);
+  return root;
+}
+
+/**
+ * Sets a points set's blades: 0 lying for the straight road, 1 thrown for the diverging road (the toes swing
+ * about 12 cm across). With a dt, moves there at the point machine's pace (about 2.5 s end to end) instead.
+ */
+function throwPoints(o: THREE.Object3D, want: number, dt?: number) {
+  const pts = o.userData.points as { parts: { o: THREE.Object3D; x: number; turn: boolean }[]; side: number; t: number } | undefined;
+  if (!pts) return false;
+  const t = dt === undefined || pts.t < 0 ? want : pts.t + Math.max(-dt / 2.5, Math.min(dt / 2.5, want - pts.t));
+  if (t === pts.t) return false;
+  // Set off from rest (lying or thrown): the point machine starts (its sound, near the camera).
+  const started = dt !== undefined && (pts.t === 0 || pts.t === 1);
+  pts.t = t;
+  const s = (t * t * (3 - 2 * t)) * 2 - 1;
+  for (const p of pts.parts) {
+    p.o.position.x = p.x + pts.side * 0.06 * s;
+    if (p.turn) p.o.rotation.y = pts.side * 0.012 * s;
+  }
+  return started;
 }
 
 /**
@@ -148,10 +188,82 @@ const MAIL_INDEX = Math.max(0, PRESETS.findIndex((p) => p.id === "mail"));
 
 /** What each graphics level (Settings) draws. */
 const QUALITY = {
-  1: { ratio: 1, shadows: false, shadowMap: 1024, treeShadows: false, forest: 0.35, cell: 34, fineLand: false },
-  2: { ratio: 1.25, shadows: true, shadowMap: 1024, treeShadows: false, forest: 0.7, cell: 28, fineLand: false },
-  3: { ratio: 2, shadows: true, shadowMap: 2048, treeShadows: true, forest: 1, cell: 22, fineLand: true },
+  1: { ratio: 1, shadows: false, shadowMap: 1024, treeShadows: false, forest: 0.35, cell: 34, fineLand: false, grass: 0.2 },
+  2: { ratio: 1.25, shadows: true, shadowMap: 1024, treeShadows: false, forest: 0.7, cell: 28, fineLand: false, grass: 0.45 },
+  3: { ratio: 2, shadows: true, shadowMap: 2048, treeShadows: true, forest: 1, cell: 22, fineLand: true, grass: 0.8 },
+  4: { ratio: 2, shadows: true, shadowMap: 4096, treeShadows: true, forest: 1, cell: 22, fineLand: true, grass: 1 },
 } as const;
+
+/** How thick the grass grows by the line, by area (times the graphics level's share), and its colours. */
+const GRASS_DENSITY: Record<Theme, number> = { suburban: 0.15, town: 0.4, plains: 0.65, konkan: 0.8, ghat: 0.75 };
+const GRASS_TINTS: Record<Theme, string[]> = {
+  suburban: ["#7f8c4e", "#8f9656", "#71804a"],
+  town: ["#869a4c", "#97a055", "#7a8f46"],
+  plains: ["#b3a75c", "#c4b46a", "#9d9e4e", "#a9a050", "#d0bd78"],
+  konkan: ["#6f9a3c", "#7fa845", "#5e8a34", "#8aa84a"],
+  ghat: ["#5f8a36", "#6e9a40", "#4f7a2e", "#7a9c44"],
+};
+
+/**
+ * The last step on Ultra, after the tone mapping: a soft vignette (the corners a little darker, as through a
+ * lens) and a touch more colour.
+ */
+const GRADE_SHADER = {
+  uniforms: { tDiffuse: { value: null as THREE.Texture | null }, vignette: { value: 0.32 }, saturation: { value: 1.08 } },
+  vertexShader: `
+varying vec2 vUv;
+void main() {
+  vUv = uv;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}`,
+  fragmentShader: `
+uniform sampler2D tDiffuse;
+uniform float vignette;
+uniform float saturation;
+varying vec2 vUv;
+void main() {
+  vec4 c = texture2D(tDiffuse, vUv);
+  float grey = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
+  c.rgb = mix(vec3(grey), c.rgb, saturation);
+  vec2 d = vUv - 0.5;
+  c.rgb *= 1.0 - vignette * smoothstep(0.12, 0.75, dot(d, d) * 2.0);
+  gl_FragColor = c;
+}`,
+};
+
+/**
+ * Sharpening, the very last step (contrast-adaptive, after AMD's FidelityFX CAS): each pixel is pushed away from
+ * its four neighbours, by less where the local contrast is already high, so edges and fine detail (rails, ballast,
+ * lettering, leaves) come out crisp without halos or noise in flat sky. amount 0..1; px: one pixel in UV.
+ */
+const SHARPEN_SHADER = {
+  uniforms: { tDiffuse: { value: null as THREE.Texture | null }, amount: { value: 0.5 }, px: { value: new THREE.Vector2(1 / 1920, 1 / 1080) } },
+  vertexShader: `
+varying vec2 vUv;
+void main() {
+  vUv = uv;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}`,
+  fragmentShader: `
+uniform sampler2D tDiffuse;
+uniform float amount;
+uniform vec2 px;
+varying vec2 vUv;
+void main() {
+  vec4 c4 = texture2D(tDiffuse, vUv);
+  vec3 c = c4.rgb;
+  vec3 a = texture2D(tDiffuse, vUv + vec2(0.0, -px.y)).rgb;
+  vec3 b = texture2D(tDiffuse, vUv + vec2(-px.x, 0.0)).rgb;
+  vec3 d = texture2D(tDiffuse, vUv + vec2(px.x, 0.0)).rgb;
+  vec3 e = texture2D(tDiffuse, vUv + vec2(0.0, px.y)).rgb;
+  vec3 mn = min(c, min(min(a, b), min(d, e)));
+  vec3 mx = max(c, max(max(a, b), max(d, e)));
+  vec3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, vec3(1e-4)), 0.0, 1.0));
+  vec3 w = -amp * mix(0.125, 0.2, amount);
+  vec3 o = (c + (a + b + d + e) * w) / (1.0 + 4.0 * w);
+  gl_FragColor = vec4(clamp(o, 0.0, 1.0), c4.a);
+}`,
+};
 
 // ---- small helpers ----------------------------------------------------------------------
 
@@ -218,8 +330,12 @@ const SHIRTS = ["#9cc3e6", "#f1f1f1", "#f7c9d0", "#cfe8d0", "#e9d8a6", "#b8c6db"
 const PANTS = ["#2b2d42", "#3d405b", "#1d3557", "#5c4d3c", "#4a4e69", "#222222"];
 const SKINS = ["#f1c27d", "#e0ac69", "#c68642", "#a5694f", "#8d5524"];
 
-/** walk: stride phase (radians) for someone on the move; standing still when absent. */
-type Person = { x: number; y: number; z: number; look: number; ry: number; lean?: number; walk?: number };
+/**
+ * walk: stride phase (radians) for someone on the move; standing still when absent. carry: a porter's trunk or a
+ * vendor's basket on the head, the chaiwala's kettle in hand. top: the shirt's colour (porters' red, the chaiwala's
+ * white); man: never drawn as a woman or a child.
+ */
+type Person = { x: number; y: number; z: number; look: number; ry: number; lean?: number; walk?: number; carry?: "trunk" | "basket" | "kettle"; top?: string; man?: boolean };
 
 const SARIS = ["#e63946", "#f4a261", "#2a9d8f", "#e76f51", "#9b5de5", "#f15bb5", "#00bbf9", "#fee440", "#c1121f", "#ffafcc"];
 const BAGS = ["#3d405b", "#6b4a2b", "#1d3557", "#2a2a2a", "#7b2d26"];
@@ -236,6 +352,8 @@ class People {
   private hair: Scatter;
   private sari: Scatter;
   private bag: Scatter;
+  private load: Scatter;
+  private kettle: Scatter;
 
   constructor(parent: THREE.Object3D, max: number) {
     const m = (rough: number) => new THREE.MeshStandardMaterial({ roughness: rough });
@@ -246,15 +364,17 @@ class People {
     this.hair = new Scatter(new THREE.SphereGeometry(0.142, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2), m(0.9), max, parent, false);
     this.sari = new Scatter(new THREE.CylinderGeometry(0.2, 0.31, 0.92, 12), m(0.7), max, parent);
     this.bag = new Scatter(new THREE.BoxGeometry(0.3, 0.36, 0.14), m(0.8), max, parent, false);
+    this.load = new Scatter(new THREE.BoxGeometry(1, 1, 1), m(0.7), 24, parent, false);
+    this.kettle = new Scatter(new THREE.CylinderGeometry(0.08, 0.11, 0.22, 10), new THREE.MeshStandardMaterial({ roughness: 0.3, metalness: 0.8 }), 8, parent, false);
   }
 
   /** lean tips the upper body sideways (x), for people hanging out of the doors. */
   update(list: Person[]) {
-    const parts = [this.legs, this.arms, this.body, this.head, this.hair, this.sari, this.bag];
+    const parts = [this.legs, this.arms, this.body, this.head, this.hair, this.sari, this.bag, this.load, this.kettle];
     for (const s of parts) s.begin();
     for (const p of list) {
-      const child = p.look % 11 === 0;
-      const woman = !child && (p.look >> 2) % 5 < 2;
+      const child = !p.man && p.look % 11 === 0;
+      const woman = !p.man && !child && (p.look >> 2) % 5 < 2;
       const k = child ? 0.62 : 0.9 + hash(p.look, 3) * 0.18;
       const lean = p.lean ?? 0;
       const swing = p.walk === undefined ? 0 : Math.sin(p.walk) * 0.5;
@@ -263,7 +383,7 @@ class People {
       // Person's own frame: lx to their left-right, lz forward.
       const at = (lx: number, lz: number) => [p.x + lx * c + lz * s, p.z - lx * s + lz * c] as const;
       const lx = (h: number) => Math.sin(lean) * h;
-      const top = woman ? SARIS[p.look % SARIS.length] : SHIRTS[p.look % SHIRTS.length];
+      const top = p.top ?? (woman ? SARIS[p.look % SARIS.length] : SHIRTS[p.look % SHIRTS.length]);
       const bob = p.walk === undefined ? 0 : Math.abs(Math.cos(p.walk)) * 0.04 * k;
       if (woman) {
         const [x, z] = at(0, 0);
@@ -284,7 +404,13 @@ class People {
       this.body.add(bx + lx(0.6), p.y + 1.14 * k + bob, bz, k, k, k, top, p.ry);
       this.head.add(bx + lx(1.1), p.y + 1.6 * k + bob, bz, k, k, k, SKINS[(p.look >> 5) % SKINS.length], p.ry);
       this.hair.add(bx + lx(1.12), p.y + 1.63 * k + bob, bz, k, k, k, (p.look >> 7) % 5 === 0 && !child ? "#7a7a7a" : "#16110e", p.ry);
-      if (!child && p.look % 6 === 0) {
+      if (p.carry === "trunk") this.load.add(bx, p.y + 1.88 * k + bob, bz, 0.75 * k, 0.32 * k, 0.5 * k, "#3b2a1a", p.ry);
+      else if (p.carry === "basket") this.load.add(bx, p.y + 1.84 * k + bob, bz, 0.8 * k, 0.24 * k, 0.8 * k, "#b08a4a", p.ry);
+      else if (p.carry === "kettle") {
+        const [kx, kz] = at(0.3 * k, 0.12 * k);
+        this.kettle.add(kx, p.y + 0.86 * k + bob, kz, k, k, k, "#c9ccd1", p.ry);
+      }
+      if (!child && !p.carry && p.look % 6 === 0) {
         const [gx, gz] = at(0, -0.22 * k);
         this.bag.add(gx, p.y + 1.15 * k + bob, gz, k, k, k, BAGS[p.look % BAGS.length], p.ry);
       }
@@ -400,6 +526,11 @@ function lightWindows(root: THREE.Object3D, on: boolean) {
     const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | THREE.MeshStandardMaterial[] | undefined;
     if (!m) return;
     for (const mm of Array.isArray(m) ? m : [m]) {
+      // The passengers (and their seats) in the coach lights after dark.
+      if (mm.userData?.pax && mm.emissive) {
+        mm.emissive.set(on ? 0x57534b : 0x3a3a3a);
+        continue;
+      }
       if (!mm.userData?.window || !mm.emissive) continue;
       mm.emissive.set(on ? 0xffd49a : 0x000000);
       mm.emissiveIntensity = on ? (mm.emissiveMap ? 1.5 : 0.85) : 1;
@@ -625,6 +756,8 @@ uniform vec3 hor;
 uniform vec3 sunDir;
 uniform vec3 sunCol;
 uniform float glow;
+uniform vec3 ground;
+uniform float groundMix;
 varying vec3 vDir;
 void main() {
   vec3 d = normalize(vDir);
@@ -633,8 +766,12 @@ void main() {
   // The sky brightens round the sun, most of all near the horizon at sunrise and sunset.
   float s = max(dot(d, normalize(sunDir)), 0.0);
   c += sunCol * glow * (pow(s, 6.0) * 0.28 + pow(s, 48.0) * 0.45) * (1.0 - up * 0.5);
+  // The copy that lights the scene has the land below the horizon (the sky seen on screen never shows there).
+  c = mix(c, ground, groundMix * smoothstep(0.0, -0.12, d.y));
   gl_FragColor = vec4(c, 1.0);
   #include <colorspace_fragment>
+  // A touch of noise breaks up the bands a smooth gradient leaves on 8-bit screens.
+  gl_FragColor.rgb += (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;
 }`;
 
 /**
@@ -1001,9 +1138,43 @@ function buildLocoCab(kind: CabKind) {
 
 // ---- stations ----------------------------------------------------------------------------
 
+/**
+ * Someone on the move up and down a platform: between z0 and z1 at v m/s and back (from phase metres along), at x
+ * across. pause: stops now and then (the chaiwala at the windows).
+ */
+interface Walker {
+  x: number;
+  z0: number;
+  z1: number;
+  v: number;
+  phase: number;
+  look: number;
+  carry?: Person["carry"];
+  top?: string;
+  pause: boolean;
+  /** The side of the track the platform is on, to turn to the train when stopping. */
+  side: number;
+}
+
+/** Where a walker is at time t (s): striding along, or standing (facing the track) during a pause. */
+function walkerAt(w: Walker, t: number): Person {
+  // Pausers walk 11 s of every 15.
+  const moving = !w.pause || t % 15 < 11;
+  const tw = w.pause ? Math.floor(t / 15) * 11 + Math.min(t % 15, 11) : t;
+  const L = Math.max(1, w.z1 - w.z0);
+  const d = (w.phase + tw * w.v) % (2 * L);
+  const fwd = d < L;
+  const z = fwd ? w.z0 + d : w.z1 - (d - L);
+  return { x: w.x, y: PLAT_Y, z, look: w.look, ry: moving ? (fwd ? 0 : Math.PI) : -w.side * (Math.PI / 2), walk: moving ? tw * 6.2 * w.v : undefined, carry: w.carry, top: w.top, man: !!w.carry };
+}
+
 interface StationView {
   group: THREE.Group;
   people: People;
+  /** People walking up and down the platforms (porters, a vendor, the chaiwala, passengers). */
+  walkers: Walker[];
+  /** The stop lamp beside the STOP board: off, amber on the approach, green at the mark, red past it. */
+  stopLamp: THREE.MeshBasicMaterial;
   /** stay: still on the platform after the train has gone (waiting for another train). */
   crowd: { x: number; z: number; look: number; ry: number; stay: boolean }[];
   lastCount: number;
@@ -1056,7 +1227,7 @@ function signBoard(g: THREE.Object3D, key: string, text: string, sub: string, bg
 }
 
 /** Things on a platform: stalls, a water cooler, a clock, porters and vendors. */
-function platformLife(g: THREE.Group, s: number, si: number, st: Station, len: number, big: boolean) {
+function platformLife(g: THREE.Group, s: number, si: number, st: Station, len: number, big: boolean, walkers: Walker[]) {
   const back = s * (PLAT_EDGE + 7.6);
   const face = s < 0 ? Math.PI / 2 : -Math.PI / 2;
   // Book stall.
@@ -1104,10 +1275,38 @@ function platformLife(g: THREE.Group, s: number, si: number, st: Station, len: n
     g.add(disc);
     mesh(new THREE.BoxGeometry(0.05, 0.9, 0.05), mat("#333"), g, s * (PLAT_EDGE + 3.4), PLAT_Y + 4.25, 0);
   }
-  // Porters in red with trunks on their heads, and a vendor with a basket.
-  const n = big ? 3 : 1;
-  for (let i = 0; i < n; i++) carrier(g, s * (PLAT_EDGE + 2.5 + hash(i, 71 + si) * 4), (hash(i, 72 + si) - 0.5) * (len - 60), face + (hash(i, 73) - 0.5), "#c1272d", "trunk");
-  carrier(g, s * (PLAT_EDGE + 3 + hash(st.km, 74) * 3), (hash(st.km, 75 + si) - 0.5) * (len - 80), face + 0.6, "#f1f1f1", "basket");
+  // On the move up and down the platform: porters in red with trunks on their heads, a vendor with his fruit
+  // basket, the chaiwala with his kettle (stopping now and then at the windows), and passengers walking about.
+  const lim = len / 2 - 25;
+  const add = (k: number, carry: Walker["carry"], top: string | undefined, v: number, pause = false) => {
+    const a = (hash(k, 82 + si) - 0.5) * (len - 70);
+    const b = a + (45 + hash(k, 83 + si) * 90) * (hash(k, 84 + si) > 0.5 ? 1 : -1);
+    walkers.push({
+      x: s * (PLAT_EDGE + 1.9 + hash(k, 81 + si) * 4.6),
+      z0: Math.max(-lim, Math.min(a, b)),
+      z1: Math.min(lim, Math.max(a, b)),
+      v,
+      phase: hash(k, 85 + si) * 500,
+      look: Math.floor(hash(k, 86 + si) * 4096),
+      carry,
+      top,
+      pause,
+      side: s,
+    });
+  };
+  for (let i = 0; i < (big ? 3 : 1); i++) add(10 + i, "trunk", "#c1272d", 1.0 + hash(i, 87) * 0.2);
+  add(20, "basket", "#f1f1f1", 0.9);
+  if (si === 0 || big) add(21, "kettle", "#f4f1e6", 0.8, true);
+  for (let i = 0; i < (big ? 5 : 2); i++) add(30 + i, undefined, undefined, 1.15 + hash(i, 88) * 0.35);
+  // Stray dogs asleep by the back wall, curled up out of the way.
+  for (let i = 0; i < (big ? 2 : 1); i++) {
+    const dz = (hash(i, 89 + si) - 0.5) * (len - 90);
+    const fur = ["#8a6a42", "#3a302a", "#c9b79c"][Math.floor(hash(i, 90) * 3)];
+    const dx = s * (PLAT_EDGE + 7.2);
+    mesh(new THREE.CapsuleGeometry(0.17, 0.5, 3, 8), mat(fur, 0.9), g, dx, PLAT_Y + 0.17, dz).rotation.set(Math.PI / 2, 0, 0.2);
+    mesh(new THREE.SphereGeometry(0.13, 8, 6), mat(fur, 0.9), g, dx + 0.12, PLAT_Y + 0.16, dz - 0.42);
+    for (const ex of [-0.06, 0.06]) mesh(new THREE.ConeGeometry(0.04, 0.09, 4), mat(fur, 0.9), g, dx + 0.12 + ex, PLAT_Y + 0.28, dz - 0.44);
+  }
 }
 
 /** A siding beside a big station with a rake of wagons standing in it. */
@@ -1374,28 +1573,257 @@ function mergeSolids(g: THREE.Object3D, objs: THREE.Object3D[], toStation: THREE
   return { mats, fade };
 }
 
-function buildStation(st: Station, left: boolean, terminus: boolean, PLATFORM_LEN: number, emu: boolean, theme: Theme = "suburban"): StationView {
+/** The platform surface, shared by every station: drawn tiles (1.5 m) until the photographed concrete (3 m a repeat) is in. */
+let platformTopMat: THREE.MeshStandardMaterial | null = null;
+function platformTop() {
+  if (platformTopMat) return platformTopMat;
+  const tex = cachedTexture("plat-tiles3", 128, 128, (c) => {
+    c.fillStyle = "#b5ada0";
+    c.fillRect(0, 0, 128, 128);
+    c.strokeStyle = "rgba(0,0,0,0.14)";
+    c.lineWidth = 2;
+    for (let i = 0; i <= 128; i += 64) {
+      c.beginPath();
+      c.moveTo(i, 0);
+      c.lineTo(i, 128);
+      c.moveTo(0, i);
+      c.lineTo(128, i);
+      c.stroke();
+    }
+  }).clone();
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2, 2);
+  tex.needsUpdate = true;
+  const m = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.85 });
+  whenPhoto("concrete", (t) => {
+    m.map = t;
+    m.color.set("#d9d3c8");
+    m.needsUpdate = true;
+  });
+  whenPhoto("concrete-normal", (t) => {
+    m.normalMap = t;
+    m.normalScale.set(0.6, 0.6);
+    m.needsUpdate = true;
+  });
+  platformTopMat = m;
+  return m;
+}
+
+/** The canopy roof, shared: blue-grey sheeting, then photographed corrugated steel (3 m a repeat, ribs across the platform). */
+let canopyRoofMat: THREE.MeshStandardMaterial | null = null;
+function canopyRoof() {
+  if (canopyRoofMat) return canopyRoofMat;
+  const m = new THREE.MeshStandardMaterial({ color: "#5d6e86", roughness: 0.6, metalness: 0.4 });
+  const turned = (t: THREE.Texture) => {
+    const c = t.clone();
+    c.center.set(0.5, 0.5);
+    c.rotation = Math.PI / 2;
+    c.needsUpdate = true;
+    return c;
+  };
+  whenPhoto("roof", (t) => {
+    m.map = turned(t);
+    m.color.set("#9aa6b8");
+    m.needsUpdate = true;
+  });
+  whenPhoto("roof-normal", (t) => {
+    m.normalMap = turned(t);
+    m.needsUpdate = true;
+  });
+  canopyRoofMat = m;
+  return m;
+}
+
+// ---- Festivals (festival.ts): the platforms dressed for the season.
+/** Lamps that light themselves (unlit colour, so they glow at night and pick up the bloom on Ultra), one per colour. */
+const glowMats = new Map<string, THREE.MeshBasicMaterial>();
+const bulbMat = (col: string) => {
+  let m = glowMats.get(col);
+  if (!m) glowMats.set(col, (m = new THREE.MeshBasicMaterial({ color: col })));
+  return m;
+};
+const FEST_BULBS: Record<Festival, string[]> = {
+  none: [],
+  diwali: ["#ffcf4a", "#ff8a1e", "#ff3d6e", "#ffe9a0"],
+  holi: ["#ff4fa3", "#ffe14d", "#3ddc84", "#3fa9ff", "#b46bff"],
+  christmas: ["#ff3030", "#3ddc5a", "#ffd34a", "#f4f8ff", "#4aa3ff"],
+  tricolour: ["#ff9933", "#ffffff", "#2fb44a"],
+};
+/** A rangoli: rings of petals and dots in festival colours, on a transparent square. */
+const rangoliTex = () =>
+  cachedTexture("rangoli", 256, 256, (c) => {
+    const cols = ["#e63946", "#ffb703", "#2a9d8f", "#8338ec", "#ff006e", "#fb8500"];
+    c.translate(128, 128);
+    c.fillStyle = cols[0];
+    c.beginPath();
+    c.arc(0, 0, 122, 0, Math.PI * 2);
+    c.fill();
+    for (let ring = 0; ring < 5; ring++) {
+      const r = 112 - ring * 22;
+      const n = 8 + (4 - ring) * 4;
+      c.fillStyle = cols[(ring + 1) % cols.length];
+      for (let i = 0; i < n; i++) {
+        c.save();
+        c.rotate((i / n) * Math.PI * 2);
+        c.beginPath();
+        c.ellipse(0, -r + 10, 7 + ring, 15, 0, 0, Math.PI * 2);
+        c.fill();
+        c.restore();
+      }
+      c.fillStyle = "#fff8e8";
+      for (let i = 0; i < n; i++) {
+        const a = ((i + 0.5) / n) * Math.PI * 2;
+        c.beginPath();
+        c.arc(Math.sin(a) * (r - 4), -Math.cos(a) * (r - 4), 3, 0, Math.PI * 2);
+        c.fill();
+      }
+    }
+    c.fillStyle = "#ffd60a";
+    c.beginPath();
+    c.arc(0, 0, 14, 0, Math.PI * 2);
+    c.fill();
+  });
+/** Holi: a splash of colour powder on the platform. */
+const powderTex = (col: string) =>
+  cachedTexture(`powder|${col}`, 128, 128, (c) => {
+    for (let i = 0; i < 9; i++) {
+      const x = 64 + (hash(i, 1) - 0.5) * 60;
+      const y = 64 + (hash(i, 2) - 0.5) * 60;
+      const r = 18 + hash(i, 3) * 30;
+      const gr = c.createRadialGradient(x, y, 0, x, y, r);
+      gr.addColorStop(0, col);
+      gr.addColorStop(1, `${col}00`);
+      c.fillStyle = gr;
+      c.fillRect(0, 0, 128, 128);
+    }
+  });
+const decalMats = new Map<string, THREE.MeshStandardMaterial>();
+const decal = (key: string, tex: () => THREE.Texture) => {
+  let m = decalMats.get(key);
+  if (!m) decalMats.set(key, (m = new THREE.MeshStandardMaterial({ map: tex(), transparent: true, depthWrite: false, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -2 })));
+  return m;
+};
+/** The national flag: saffron, white and green with the navy chakra. */
+const flagTex = () =>
+  cachedTexture("tiranga", 192, 128, (c) => {
+    c.fillStyle = "#ff9933";
+    c.fillRect(0, 0, 192, 43);
+    c.fillStyle = "#ffffff";
+    c.fillRect(0, 43, 192, 42);
+    c.fillStyle = "#138808";
+    c.fillRect(0, 85, 192, 43);
+    c.strokeStyle = "#000080";
+    c.lineWidth = 2;
+    c.beginPath();
+    c.arc(96, 64, 17, 0, Math.PI * 2);
+    for (let i = 0; i < 24; i++) {
+      const a = (i / 24) * Math.PI * 2;
+      c.moveTo(96, 64);
+      c.lineTo(96 + Math.cos(a) * 17, 64 + Math.sin(a) * 17);
+    }
+    c.stroke();
+  });
+/** One platform side's festival dress: string lights under the canopy edge and the festival's own pieces. */
+function festivalDecor(g: THREE.Group, s: number, si: number, roofLen: number, PLATFORM_LEN: number, f: Festival) {
+  if (f === "none") return;
+  const cols = FEST_BULBS[f];
+  // Strings of bulbs sagging between the canopy pillars (12 m apart), along the edge over the track.
+  const bulb = new THREE.IcosahedronGeometry(0.075, 0);
+  const ex = s * (PLAT_EDGE + 1.85);
+  let i = 0;
+  for (let z = -roofLen / 2 + 0.4; z < roofLen / 2; z += 0.8, i++) {
+    const u = (((z + roofLen / 2 - 6) % 12) + 12) % 12 / 12;
+    mesh(bulb, bulbMat(cols[i % cols.length]), g, ex, PLAT_Y + 4.42 - 0.34 * Math.sin(Math.PI * u), z).castShadow = false;
+  }
+  // Lanterns under the canopy, between the pillars.
+  if (f === "diwali" || f === "christmas") {
+    const lantern = new THREE.OctahedronGeometry(0.34, 0);
+    const lcols = f === "diwali" ? ["#ff7a1a", "#ff3d6e", "#ffcf4a"] : ["#f4f8ff", "#ff3030", "#ffd34a"];
+    let k = 0;
+    for (let z = -roofLen / 2 + 12; z < roofLen / 2 - 4; z += 12, k++) {
+      const l = mesh(lantern, bulbMat(lcols[k % lcols.length]), g, s * (PLAT_EDGE + 3.4), PLAT_Y + 3.55, z);
+      l.scale.set(1, 1.35, 1);
+      l.castShadow = false;
+      mesh(new THREE.BoxGeometry(0.02, 0.7, 0.02), mat("#3a2a1a"), g, s * (PLAT_EDGE + 3.4), PLAT_Y + 4.15, z).castShadow = false;
+    }
+  }
+  if (f === "diwali") {
+    // Diyas along the back of the platform: clay lamps with their flames, and rangoli by the canopy.
+    const bowl = new THREE.CylinderGeometry(0.1, 0.06, 0.06, 8);
+    const flame = new THREE.ConeGeometry(0.035, 0.11, 6);
+    const clay = mat("#9a4a22", 0.85);
+    const bx = s * (PLAT_EDGE + PLAT_W - 0.5);
+    for (let z = -roofLen / 2; z < roofLen / 2; z += 2.4) {
+      mesh(bowl, clay, g, bx, PLAT_Y + 0.03, z).castShadow = false;
+      mesh(flame, bulbMat("#ffb347"), g, bx, PLAT_Y + 0.11, z).castShadow = false;
+    }
+    for (const z of [-roofLen / 4, roofLen / 4 + 6]) {
+      const r = mesh(new THREE.PlaneGeometry(2.4, 2.4), decal("rangoli", rangoliTex), g, s * (PLAT_EDGE + 5.6), PLAT_Y + 0.015, z);
+      r.rotation.x = -Math.PI / 2;
+      r.userData.keep = true;
+      r.castShadow = false;
+    }
+  }
+  if (f === "christmas" && si === 0) {
+    // A tree on the platform: three tiers, baubles, a star on top.
+    const t = new THREE.Group();
+    mesh(new THREE.CylinderGeometry(0.14, 0.18, 0.6, 8), mat("#5a3a22", 0.9), t, 0, 0.3, 0);
+    const tiers: [number, number, number][] = [[1.25, 1.6, 1.2], [1.0, 1.4, 2.1], [0.7, 1.2, 2.9]];
+    tiers.forEach(([r, h, y], j) => {
+      mesh(new THREE.ConeGeometry(r, h, 10), mat("#1f6b3a", 0.8), t, 0, y, 0);
+      for (let b = 0; b < 8; b++) {
+        const a = (b / 8) * Math.PI * 2 + j;
+        mesh(new THREE.IcosahedronGeometry(0.08, 0), bulbMat(cols[(b + j) % cols.length]), t, Math.cos(a) * r * 0.72, y - h * 0.32, Math.sin(a) * r * 0.72);
+      }
+    });
+    mesh(new THREE.OctahedronGeometry(0.22, 0), bulbMat("#ffd34a"), t, 0, 3.65, 0);
+    t.position.set(s * (PLAT_EDGE + 6.4), PLAT_Y, 30);
+    t.traverse((o) => (o.castShadow = true));
+    g.add(t);
+  }
+  if (f === "tricolour" || f === "holi") {
+    // Bunting: little pennants along the canopy edge.
+    const pennant = new THREE.ConeGeometry(0.17, 0.34, 3);
+    const pc = f === "tricolour" ? ["#ff9933", "#f4f4f2", "#138808"] : cols;
+    let k = 0;
+    for (let z = -roofLen / 2 + 0.3; z < roofLen / 2; z += 0.6, k++) {
+      const p = mesh(pennant, mat(pc[k % pc.length], 0.7), g, s * (PLAT_EDGE + 1.95), PLAT_Y + 4.22, z);
+      p.rotation.x = Math.PI;
+      p.scale.x = 0.25;
+      p.castShadow = false;
+    }
+  }
+  if (f === "tricolour" && si === 0) {
+    // The flag on its pole near the station building.
+    const z = Math.min(PLATFORM_LEN / 2 - 22, roofLen / 2 + 4);
+    mesh(new THREE.CylinderGeometry(0.06, 0.08, 7.5, 8), mat("#e8e8e8", 0.4, 0.5), g, s * (PLAT_EDGE + 7.8), PLAT_Y + 3.75, z);
+    const fl = mesh(new THREE.PlaneGeometry(2.1, 1.4), new THREE.MeshStandardMaterial({ map: flagTex(), side: THREE.DoubleSide, roughness: 0.8 }), g, s * (PLAT_EDGE + 7.8), PLAT_Y + 6.7, z - 1.1);
+    fl.rotation.y = Math.PI / 2;
+    fl.userData.keep = true;
+  }
+  if (f === "holi") {
+    // Colour powder thrown about on the platform.
+    const pcs = ["#ff4fa3", "#ffe14d", "#3ddc84", "#3fa9ff", "#b46bff"];
+    for (let k = 0; k < 16; k++) {
+      const col = pcs[k % pcs.length];
+      const sz = 1.2 + hash(k, 41 + si) * 2;
+      const d = mesh(new THREE.PlaneGeometry(sz, sz), decal(`powder|${col}`, () => powderTex(col)), g, s * (PLAT_EDGE + 1.2 + hash(k, 43 + si) * (PLAT_W - 2.4)), PLAT_Y + 0.014 + k * 0.0004, (hash(k, 47 + si) - 0.5) * (PLATFORM_LEN - 40));
+      d.rotation.x = -Math.PI / 2;
+      d.rotation.z = hash(k, 49) * 6;
+      d.userData.keep = true;
+      d.castShadow = false;
+    }
+  }
+}
+
+function buildStation(st: Station, left: boolean, terminus: boolean, PLATFORM_LEN: number, emu: boolean, theme: Theme = "suburban", fest: Festival = "none", inLoop = false): StationView {
   const MARKER = PLATFORM_LEN / 2 - 8;
   const g = new THREE.Group();
   const s0 = left ? -1 : 1;
-  const sides = st.big || terminus ? [s0, -s0] : [s0];
-  const tiles = new THREE.MeshStandardMaterial({
-    map: repeatTex("plat-tiles2", 128, 128, PLAT_W / 1.5, PLATFORM_LEN / 1.5, (c) => {
-      c.fillStyle = "#b5ada0";
-      c.fillRect(0, 0, 128, 128);
-      c.strokeStyle = "rgba(0,0,0,0.14)";
-      c.lineWidth = 2;
-      for (let i = 0; i <= 128; i += 64) {
-        c.beginPath();
-        c.moveTo(i, 0);
-        c.lineTo(i, 128);
-        c.moveTo(0, i);
-        c.lineTo(128, i);
-        c.stroke();
-      }
-    }),
-    roughness: 0.85,
-  });
+  // Routed into the loop, the station is shifted across to it: only the loop's own (outer) platform then, as there
+  // is no room for one between the loop and the main line (7.5 m apart), where it stood over the main line's track.
+  const sides = (st.big || terminus) && !inLoop ? [s0, -s0] : [s0];
+  const tiles = platformTop();
   const edge = mat("#8f887c", 0.9);
   const boardMat = new THREE.MeshStandardMaterial({ map: stationBoardTex(st), roughness: 0.5 });
   // Two faces back to back, so the name reads the right way round from both sides.
@@ -1410,18 +1838,21 @@ function buildStation(st: Station, left: boolean, terminus: boolean, PLATFORM_LE
     return b;
   };
   const green = mat("#2f6b4f", 0.6, 0.3);
-  const roof = mat("#5d6e86", 0.6, 0.4);
+  const roof = canopyRoof();
   const crowd: StationView["crowd"] = [];
+  const walkers: Walker[] = [];
   sides.forEach((s, si) => {
     const cx = s * (PLAT_EDGE + PLAT_W / 2);
-    mesh(new THREE.BoxGeometry(PLAT_W, PLAT_Y, PLATFORM_LEN, 1, 1, Math.ceil(PLATFORM_LEN / 5)), [edge, edge, tiles, edge, edge, edge], g, cx, PLAT_Y / 2, 0).castShadow = false;
+    mesh(uvMetres(new THREE.BoxGeometry(PLAT_W, PLAT_Y, PLATFORM_LEN, 1, 1, Math.ceil(PLATFORM_LEN / 5)), PLAT_W / 3, PLATFORM_LEN / 3), [edge, edge, tiles, edge, edge, edge], g, cx, PLAT_Y / 2, 0).castShadow = false;
     mesh(new THREE.BoxGeometry(0.28, 0.01, PLATFORM_LEN, 1, 1, Math.ceil(PLATFORM_LEN / 5)), mat("#f5c518", 0.6), g, s * (PLAT_EDGE + 0.35), PLAT_Y + 0.006, 0).castShadow = false;
-    // Canopy on green pillars over the middle of the platform.
-    const roofLen = PLATFORM_LEN * (st.big ? 0.8 : 0.55);
+    // Canopy on green pillars over the middle of the platform: a long stretch at a big station, a short one at a
+    // wayside halt (over the whole 600 m platform it read as one long grey slab beside the train).
+    const roofLen = Math.min(PLATFORM_LEN * (st.big ? 0.8 : 0.55), st.big ? 220 : 90);
     // In 5 m sections, so it follows the curve like the platform under it (one long box was bent only at its ends
     // and cut straight across the line on a curve).
-    mesh(new THREE.BoxGeometry(7, 0.22, roofLen, 1, 1, Math.ceil(roofLen / 5)), roof, g, s * (PLAT_EDGE + 5.2), PLAT_Y + 4.6, 0);
+    mesh(uvMetres(new THREE.BoxGeometry(7, 0.22, roofLen, 1, 1, Math.ceil(roofLen / 5)), 7 / 3, roofLen / 3), roof, g, s * (PLAT_EDGE + 5.2), PLAT_Y + 4.6, 0);
     platformLamps(g, s, PLATFORM_LEN, roofLen);
+    festivalDecor(g, s, si, roofLen, PLATFORM_LEN, fest);
     // Beyond each end of the canopy, a platform shelter (the station model, public/models/platform.glb: an umbrella
     // canopy on columns with benches, hanging boards, lamps and clocks, 15.4 m long and 4.7 m across).
     for (const end of [-1, 1]) {
@@ -1450,7 +1881,7 @@ function buildStation(st: Station, left: boolean, terminus: boolean, PLATFORM_LE
     g.add(end);
     for (const dx of [-2, 2]) mesh(new THREE.BoxGeometry(0.1, 2.6, 0.1), mat("#333"), g, s * (PLAT_EDGE + 3.4) + dx, PLAT_Y + 1.3, PLATFORM_LEN / 2 - 8.05);
     for (let z = -80; z <= 100; z += 45) mesh(new THREE.BoxGeometry(0.5, 0.08, 2.4), mat("#6b4a2b", 0.7), g, s * (PLAT_EDGE + 7.4), PLAT_Y + 0.48, z);
-    platformLife(g, s, si, st, PLATFORM_LEN, !!st.big);
+    platformLife(g, s, si, st, PLATFORM_LEN, !!st.big, walkers);
     if (si === 0) {
       mesh(new THREE.BoxGeometry(1.4, 1.2, 3), mat("#a0522d", 0.7), g, s * (PLAT_EDGE + 7.6), PLAT_Y + 0.6, -30);
       mesh(new THREE.BoxGeometry(1.6, 0.1, 3.4), mat("#c1272d", 0.6), g, s * (PLAT_EDGE + 7.6), PLAT_Y + 2.4, -30);
@@ -1496,6 +1927,42 @@ function buildStation(st: Station, left: boolean, terminus: boolean, PLATFORM_LE
     mesh(new THREE.BoxGeometry(0.08, 2.3, 0.08), mat("#333"), g, s0 * (PLAT_EDGE + 0.9), PLAT_Y + 1.15, z - 0.06);
     if (n === 12 || n === 0) mesh(new THREE.BoxGeometry(0.6, 0.012, 0.25), mat("#ffffff", 0.5), g, s0 * (PLAT_EDGE + 0.4), PLAT_Y + 0.01, z).castShadow = false;
   }
+  // Stop markings for the driver on the platform edge: the distance to the STOP board painted at 50, 25, 10 and 5 m
+  // (black on yellow), a white STOP bar at the mark itself, and the stop lamp beside the board.
+  const markTex = (d: number) =>
+    cachedTexture(`stop-mark|${d}`, 128, 64, (c) => {
+      c.fillStyle = "#f5c518";
+      c.fillRect(0, 0, 128, 64);
+      c.fillStyle = "#111";
+      c.fillRect(0, 0, 128, 8);
+      c.fillRect(0, 56, 128, 8);
+      centreText(c, `${d} m`, 64, 34, 34, "#111", 120);
+    });
+  const flat = (tex: THREE.Texture, w: number, h: number, z: number) => {
+    const p = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2 }));
+    p.rotation.set(-Math.PI / 2, 0, s0 < 0 ? -Math.PI / 2 : Math.PI / 2);
+    p.position.set(s0 * (PLAT_EDGE + 1.05), PLAT_Y + 0.012, z);
+    p.castShadow = false;
+    g.add(p);
+  };
+  for (const d of [50, 25, 10, 5]) flat(markTex(d), 1.8, 0.9, -MARKER + d);
+  flat(
+    cachedTexture("stop-bar", 128, 32, (c) => {
+      c.fillStyle = "#ffffff";
+      c.fillRect(0, 0, 128, 32);
+      centreText(c, "STOP", 64, 17, 24, "#c1121f", 120);
+    }),
+    1.9,
+    0.5,
+    -MARKER,
+  );
+  const stopLamp = new THREE.MeshBasicMaterial({ color: 0x222222 });
+  stopLamp.userData.live = true;
+  mesh(new THREE.BoxGeometry(0.06, 3.1, 0.06), mat("#333"), g, s0 * (PLAT_EDGE + 1.55), PLAT_Y + 1.55, -MARKER - 0.1);
+  mesh(new THREE.BoxGeometry(0.5, 0.5, 0.24), mat("#1a1a1a", 0.6), g, s0 * (PLAT_EDGE + 1.55), PLAT_Y + 3.15, -MARKER);
+  const lamp = mesh(new THREE.SphereGeometry(0.19, 14, 10), stopLamp, g, s0 * (PLAT_EDGE + 1.55), PLAT_Y + 3.15, -MARKER + 0.11);
+  lamp.castShadow = false;
+  lamp.userData.keep = true;
   // Foot overbridge across all the tracks.
   const fob = mat("#8b8f94", 0.7, 0.2);
   mesh(new THREE.BoxGeometry(48, 0.5, 3.2), fob, g, 6, 7.6, 70);
@@ -1568,6 +2035,9 @@ function buildStation(st: Station, left: boolean, terminus: boolean, PLATFORM_LE
     const head = mat("#d9dee4", 0.18, 0.95);
     const web = mat("#6a4a36", 0.75, 0.35);
     const n = Math.floor(diag / 0.6);
+    // The bed and the rails in short lengths (every 3 m): the curves bend the world vertex by vertex, and in one
+    // 90 m piece they stayed straight chords across a curve while the sleepers followed it, off over the grass.
+    const segs = Math.ceil(diag / 3);
     for (const [z0, dir] of [
       [-PLATFORM_LEN / 2 - 70, -1],
       [PLATFORM_LEN / 2 + 70, 1],
@@ -1575,7 +2045,7 @@ function buildStation(st: Station, left: boolean, terminus: boolean, PLATFORM_LE
       const xo = new THREE.Group();
       // The bed lies a few centimetres under the main lines' (and is pushed back in the depth test), so where
       // the diagonal crosses them their sleepers and rails always show on top; 4 mm apart, it flickered over them.
-      const bed = new THREE.Mesh(new THREE.PlaneGeometry(3.2, diag), ballast);
+      const bed = new THREE.Mesh(new THREE.PlaneGeometry(3.2, diag, 1, segs), ballast);
       bed.rotation.x = -Math.PI / 2;
       bed.position.y = -0.035;
       bed.receiveShadow = true;
@@ -1595,9 +2065,9 @@ function buildStation(st: Station, left: boolean, terminus: boolean, PLATFORM_LE
       sleepers.receiveShadow = true;
       xo.add(sleepers);
       for (const dx of [-GAUGE, GAUGE]) {
-        mesh(new THREE.BoxGeometry(0.072, 0.045, diag), head, xo, dx, 0.1575, 0).castShadow = false;
-        mesh(new THREE.BoxGeometry(0.02, 0.1, diag), web, xo, dx, 0.085, 0).castShadow = false;
-        mesh(new THREE.BoxGeometry(0.14, 0.02, diag), web, xo, dx, 0.035, 0).castShadow = false;
+        mesh(new THREE.BoxGeometry(0.072, 0.045, diag, 1, 1, segs), head, xo, dx, 0.1575, 0).castShadow = false;
+        mesh(new THREE.BoxGeometry(0.02, 0.1, diag, 1, 1, segs), web, xo, dx, 0.085, 0).castShadow = false;
+        mesh(new THREE.BoxGeometry(0.14, 0.02, diag, 1, 1, segs), web, xo, dx, 0.035, 0).castShadow = false;
       }
       xo.rotation.y = Math.atan2(DOWN_X, len) * -dir;
       xo.position.set(DOWN_X / 2, 0, z0);
@@ -1672,7 +2142,7 @@ function buildStation(st: Station, left: boolean, terminus: boolean, PLATFORM_LE
   const { mats: solidMats, fade: solidFade } = mergeSolids(g, solidObjs, toStation);
   mergeStatic(g, true);
   // Room for the crowd and the passengers getting off.
-  const people = new People(g, Math.ceil(crowd.length * 1.45) + 6);
+  const people = new People(g, Math.ceil(crowd.length * 1.45) + walkers.length + 8);
   // Nothing in a station moves against the station except the parts on the main lines (fixed) and the crowd (its
   // instances): the rest have their matrices worked out once here, not again every frame.
   const moving = new Set<THREE.Object3D>();
@@ -1682,7 +2152,7 @@ function buildStation(st: Station, left: boolean, terminus: boolean, PLATFORM_LE
     o.updateMatrix();
     o.matrixAutoUpdate = false;
   });
-  return { group: g, people, crowd, lastCount: -1, side: s0, fixed, solid, solidMats, solidFade };
+  return { group: g, people, walkers, stopLamp, crowd, lastCount: -1, side: s0, fixed, solid, solidMats, solidFade };
 }
 
 // ---- signals ------------------------------------------------------------------------------
@@ -1792,7 +2262,6 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   const scene = new THREE.Scene();
-  addEnvironment(renderer, scene, 0.45);
   const fog = new THREE.Fog(FOG_HILLS, 140, 1050);
   scene.fog = fog;
   const camera = new THREE.PerspectiveCamera(65, 1, 0.08, 2500);
@@ -1807,6 +2276,20 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
   sky.userData.noBend = true;
   scene.add(sky);
   skyMat.transparent = true;
+  // The skyline has a day and an evening painting (the same hills and buildings, dusk colours and lit windows);
+  // the material blends from one to the other as the sun goes down, instead of switching at 5 pm.
+  const skyEve = { map: { value: null as THREE.Texture | null }, mix: { value: 0 } };
+  skyMat.onBeforeCompile = (sh) => {
+    sh.uniforms.eveMap = skyEve.map;
+    sh.uniforms.eveMix = skyEve.mix;
+    sh.fragmentShader = sh.fragmentShader.replace("#include <map_pars_fragment>", "#include <map_pars_fragment>\nuniform sampler2D eveMap;\nuniform float eveMix;").replace(
+      "#include <map_fragment>",
+      `#ifdef USE_MAP
+  diffuseColor *= mix(texture2D(map, vMapUv), texture2D(eveMap, vMapUv), eveMix);
+#endif`,
+    );
+  };
+  skyMat.customProgramCacheKey = () => "skyline-dusk";
   // Behind it: the sky dome (colours by the hour), the stars, the sun and the moon. They follow the camera.
   const domeU = {
     top: { value: new THREE.Color() },
@@ -1814,11 +2297,33 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
     sunDir: { value: new THREE.Vector3(0, 1, 0) },
     sunCol: { value: new THREE.Color() },
     glow: { value: 0 },
+    ground: { value: new THREE.Color() },
+    groundMix: { value: 0 },
   };
   const dome = new THREE.Mesh(
     new THREE.SphereGeometry(1300, 40, 20),
     new THREE.ShaderMaterial({ uniforms: domeU, vertexShader: SKY_VERT, fragmentShader: SKY_FRAG, side: THREE.BackSide, depthWrite: false, fog: false, toneMapped: false }),
   );
+  // Light from the sky: the same dome, with the land below, blurred into the scene's environment light. It
+  // lights the shade and shows in paint and glass: blue at noon, gold at sunset, dark blue at night. It is
+  // redrawn as the sky changes (a few times an hour of the sky's clock), not every frame.
+  const envU = { ...domeU, ground: { value: new THREE.Color() }, groundMix: { value: 1 } };
+  const envScene = new THREE.Scene();
+  envScene.add(new THREE.Mesh(new THREE.SphereGeometry(50, 32, 16), new THREE.ShaderMaterial({ uniforms: envU, vertexShader: SKY_VERT, fragmentShader: SKY_FRAG, side: THREE.BackSide, depthWrite: false, toneMapped: false })));
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  let envTarget: THREE.WebGLRenderTarget | null = null;
+  let envKey = "";
+  /** Redraws the light from the sky when the hour (in steps of about 5 minutes), the weather or the land has changed. */
+  const skyLight = (hour: number, weather: string, groundCol: THREE.Color) => {
+    const key = `${Math.round(hour * 12)}|${weather}|${groundCol.getHexString()}`;
+    if (key === envKey) return;
+    envKey = key;
+    envU.ground.value.copy(groundCol).multiplyScalar(0.55);
+    const next = pmrem.fromScene(envScene, 0, 1, 200, { size: 128 });
+    scene.environment = next.texture;
+    envTarget?.dispose();
+    envTarget = next;
+  };
   dome.renderOrder = -3;
   dome.frustumCulled = false;
   const heavens = new THREE.Group();
@@ -1946,7 +2451,7 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
   const sun = new THREE.DirectionalLight(0xfff1d6, 2.6);
   sun.castShadow = true;
   let quality = graphicsLevel();
-  let q: (typeof QUALITY)[1 | 2 | 3] = QUALITY[quality];
+  let q: (typeof QUALITY)[1 | 2 | 3 | 4] = QUALITY[quality];
   sun.castShadow = q.shadows;
   sun.shadow.mapSize.set(q.shadowMap, q.shadowMap);
   Object.assign(sun.shadow.camera, { left: -70, right: 70, top: 70, bottom: -70, near: 1, far: 300 });
@@ -2021,9 +2526,43 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
   });
   const ballastMat = new THREE.MeshStandardMaterial({ map: ballastTex, bumpMap: ballastTex, bumpScale: 2.5, roughness: 0.95 });
   const shoulderMat = new THREE.MeshStandardMaterial({ map: ballastTex, bumpMap: ballastTex, bumpScale: 2.5, roughness: 0.95, color: "#d8d0c4" });
+  // The photographed ballast and its relief, once loaded: 1.2 m of stones a repeat (the photo is about a metre of
+  // ballast), a shade darker, scrolling with the train.
+  const PHOTO_TILE = SLEEPER_TILE / 2;
+  const ballastPhotos: THREE.Texture[] = [];
+  const ballastOn = (m: THREE.MeshStandardMaterial, width: number, key: "map" | "normalMap", t: THREE.Texture) => {
+    const c = photoCopy(t, width / PHOTO_TILE, TRACK_LEN / PHOTO_TILE);
+    ballastPhotos.push(c);
+    m[key] = c;
+    if (key === "map") m.color.multiplyScalar(0.82);
+    if (key === "normalMap") m.bumpMap = null;
+    m.needsUpdate = true;
+  };
+  whenPhoto("ballast", (t) => {
+    ballastOn(ballastMat, 3.8, "map", t);
+    ballastOn(shoulderMat, 0.9, "map", t);
+  });
+  whenPhoto("ballast-normal", (t) => {
+    ballastOn(ballastMat, 3.8, "normalMap", t);
+    ballastOn(shoulderMat, 0.9, "normalMap", t);
+  });
   /** Rail: the polished running surface on top, rust on the web and foot. */
   const railMat = [mat("#d9dee4", 0.18, 0.95), mat("#6a4a36", 0.75, 0.35), mat("#5e4130", 0.8, 0.3)];
   const wireMat = mat("#3a3a3a", 0.5, 0.6);
+  /**
+   * The wires are 2-3 cm thick, thinner than a pixel from the chase or drone camera, so they vanished: each also gets
+   * a hairline (always a pixel wide, whatever the distance), in points every 10 m so it bends with the track.
+   */
+  const wireLineMat = new THREE.LineBasicMaterial({ color: 0x2b2b2b });
+  const wireLine = (x: number, y: number) => {
+    const pts: number[] = [];
+    for (let z = -TRACK_LEN / 2; z <= TRACK_LEN / 2; z += 10) pts.push(x, y, TRACK_MID + z);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
+    const l = new THREE.Line(geo, wireLineMat);
+    l.frustumCulled = false;
+    world.add(l);
+  };
   // A flat-bottom rail: head, web and foot, in 4 m sections so it can follow real curves (curves.ts). Its top
   // is at 0.18, where the wheels run.
   const railPart = (w: number, h: number, y: number) => new THREE.BoxGeometry(w, h, TRACK_LEN, 1, 1, TRACK_LEN / 4).translate(0, y, 0);
@@ -2080,6 +2619,8 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
     // Contact and catenary wires.
     mesh(new THREE.BoxGeometry(0.03, 0.03, TRACK_LEN, 1, 1, TRACK_LEN / 10), wireMat, world, x, WIRE_Y, TRACK_MID).castShadow = false;
     mesh(new THREE.BoxGeometry(0.02, 0.02, TRACK_LEN, 1, 1, TRACK_LEN / 10), wireMat, world, x, WIRE_Y + 1.1, TRACK_MID).castShadow = false;
+    wireLine(x, WIRE_Y);
+    wireLine(x, WIRE_Y + 1.1);
     if (FAST_X.includes(x)) fastLines.push(...world.children.slice(before));
   }
   // Thane creek water (shown only on that stretch).
@@ -2197,6 +2738,8 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
   // Konkan: coconut palms, laterite cuttings, paddy, whitewashed houses under red Mangalore tiles.
   const palmTrunks = new Scatter(palmTrunkGeometry(), plainMaterial(), 900, city, q.treeShadows);
   const palmCrowns = new Scatter(palmCrownGeometry(), crownMaterial(), 900, city, q.treeShadows);
+  /** Grass by the line: tufts on a world-fixed grid, not casting shadows (they would only cost). */
+  const grass = new Scatter(grassTuftGeometry(), grassMaterial(), 9000, city, false);
   // Keep the scenery off the railway: the station loops and their turnouts, the stations (platform, building and
   // signal cabin on the left), the sidings at big stations, and the roads over level crossings. In line positions
   // (p) and across (x); the town is laid out round the train at keepPos.
@@ -2207,7 +2750,7 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
     for (const k of keepZones) if (p > k.p0 && p < k.p1 && x + half > k.x0 && x - half < k.x1) return true;
     return false;
   };
-  for (const sc of [buildings, tanks, huts, tarps, walls, trees, forest, fields, rocks, palmTrunks, palmCrowns]) sc.keepOut = keepOut;
+  for (const sc of [buildings, tanks, huts, tarps, walls, trees, forest, fields, rocks, palmTrunks, palmCrowns, grass]) sc.keepOut = keepOut;
   // Parts that go together are checked at one size, so none is left without the other.
   for (const sc of [palmTrunks, palmCrowns]) sc.footprint = 2.5;
   for (const sc of [huts, tarps]) sc.footprint = 3;
@@ -2545,6 +3088,14 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
       }
       list.push({ x, y: PLAT_Y, z, look: Math.floor(hash(j, 58) * 4096), ry, walk: clock * 8 + j });
     }
+    for (const w of sv.walkers) list.push(walkerAt(w, clock));
+    // Late: in the last seconds before the train leaves, someone sprints along the platform for a door.
+    const runT = 7 - g.dwellT;
+    if (doors.length && runT > 0 && g.dwellT > 0) {
+      const door = doors[Math.floor(doors.length / 2)];
+      const z = door + 42 - runT * 5.8;
+      if (z > door + 0.5) list.push({ x: edgeX + sv.side * 1.6, y: PLAT_Y, z, look: 6 * 211, ry: Math.PI, walk: clock * 16, lean: 0 });
+    }
     sv.people.update(list);
   };
 
@@ -2575,10 +3126,10 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
   let smokeNext = 0;
   let smokeI = 0;
   let wasCranking = false;
-  const puff = (x: number, y: number, z: number, size: number, grey: number, alpha: number, rise: number, life: number) => {
+  const puff = (x: number, y: number, z: number, size: number, grey: number, alpha: number, rise: number, life: number, tint = -1) => {
     const sp = puffs[smokeI++ % SMOKE_N];
     sp.position.set(x + (Math.random() - 0.5) * 0.15, y, z + (Math.random() - 0.5) * 0.15);
-    Object.assign(sp.userData, { life: 0, max: life, vy: rise, s0: size, a: alpha, grey });
+    Object.assign(sp.userData, { life: 0, max: life, vy: rise, s0: size, a: alpha, grey, tint });
     sp.visible = true;
   };
   const updateSmoke = (g: LocalGame, dt: number, dark: boolean) => {
@@ -2603,7 +3154,7 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
     }
     for (const sp of puffs) {
       if (!sp.visible) continue;
-      const u = sp.userData as { life: number; max: number; vy: number; s0: number; a: number; grey: number };
+      const u = sp.userData as { life: number; max: number; vy: number; s0: number; a: number; grey: number; tint: number };
       u.life += dt;
       if (u.life >= u.max) {
         sp.visible = false;
@@ -2617,7 +3168,147 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
       sp.scale.setScalar(u.s0 + u.life * 0.75);
       const m = sp.material as THREE.SpriteMaterial;
       m.opacity = u.a * (1 - t * t) * Math.min(1, u.life * 6);
-      m.color.setScalar(u.grey * (dark ? 0.35 : 1));
+      if (u.tint >= 0) m.color.setHex(u.tint).multiplyScalar(dark ? 0.4 : 1);
+      else m.color.setScalar(u.grey * (dark ? 0.35 : 1));
+    }
+  };
+
+  // ---- Festivals: which one (checked every few seconds: the date or the Settings pick), Holi colour in the air
+  // over the platform, and fireworks over the line after dark.
+  let festNow: Festival = currentFestival();
+  let festCheck = 0;
+  /** Holi: the nearest station's place (in the world group) and its platform side, while it is close. */
+  let holiAt: { x: number; z: number; side: number } | null = null;
+  let holiNext = 0;
+  const HOLI_COLS = [0xff4fa3, 0xffe14d, 0x3ddc84, 0x3fa9ff, 0xb46bff, 0xff7a1a];
+  const sparkTex = cachedTexture("spark", 32, 32, (c) => {
+    const gr = c.createRadialGradient(16, 16, 0, 16, 16, 16);
+    gr.addColorStop(0, "rgba(255,255,255,1)");
+    gr.addColorStop(0.35, "rgba(255,255,255,0.6)");
+    gr.addColorStop(1, "rgba(255,255,255,0)");
+    c.fillStyle = gr;
+    c.fillRect(0, 0, 32, 32);
+  });
+  const FW_N = 7;
+  const FW_P = 80;
+  const FW_COLS = [0xffd34a, 0xff4060, 0x4ae0ff, 0x7dff6a, 0xff8a1e, 0xd27bff, 0xffffff];
+  interface Burst {
+    pts: THREE.Points;
+    pos: Float32Array;
+    dir: Float32Array;
+    /** The line position it rises from, how far across, how high it bursts. */
+    at: number;
+    x: number;
+    top: number;
+    t: number;
+    live: boolean;
+    popped: boolean;
+  }
+  const bursts: Burst[] = Array.from({ length: FW_N }, () => {
+    const pos = new Float32Array(FW_P * 3);
+    const dir = new Float32Array(FW_P * 3);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    const pts = new THREE.Points(geo, new THREE.PointsMaterial({ size: 2.6, map: sparkTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
+    pts.visible = false;
+    pts.frustumCulled = false;
+    world.add(pts);
+    return { pts, pos, dir, at: 0, x: 0, top: 50, t: 0, live: false, popped: false };
+  });
+  let fwNext = 0;
+  const RISE_T = 1.1;
+  const BURST_T = 2.6;
+  const launch = (at: number, x: number) => {
+    const b = bursts.find((u) => !u.live);
+    if (!b) return;
+    Object.assign(b, { at, x, top: 38 + Math.random() * 36, t: 0, live: true, popped: false });
+    (b.pts.material as THREE.PointsMaterial).color.setHex(FW_COLS[Math.floor(Math.random() * FW_COLS.length)]);
+    for (let i = 0; i < FW_P; i++) {
+      // Even over a sphere, each spark a little faster or slower.
+      const y = 1 - (2 * (i + 0.5)) / FW_P;
+      const r = Math.sqrt(1 - y * y);
+      const a = i * 2.39996;
+      const sp = 0.8 + Math.random() * 0.4;
+      b.dir.set([Math.cos(a) * r * sp, y * sp, Math.sin(a) * r * sp], i * 3);
+    }
+  };
+  const updateFestival = (g: LocalGame, dt: number) => {
+    festCheck -= dt;
+    if (festCheck <= 0) {
+      festCheck = 3;
+      festNow = currentFestival();
+    }
+    // Holi by day: puffs of colour thrown up over the platform crowd.
+    if (holiAt && !lampsOn && g.phase !== "done") {
+      holiNext -= dt;
+      if (holiNext <= 0) {
+        holiNext = 0.18 + Math.random() * 0.3;
+        const x = world.position.x + holiAt.x + holiAt.side * (PLAT_EDGE + 1.8 + Math.random() * 6);
+        const z = holiAt.z + (Math.random() - 0.5) * Math.min(220, g.platformLen * 0.8);
+        puff(x, PLAT_Y + 1.6 + Math.random(), z, 1.1 + Math.random() * 0.8, 1, 0.75, 0.7, 2.6, HOLI_COLS[Math.floor(Math.random() * HOLI_COLS.length)]);
+      }
+    }
+    // Fireworks after dark: thick over a station ahead, now and then over the villages on the way.
+    const on = fireworksNow(festNow) && lampsOn && g.phase !== "done" && !g.inTunnel(g.pos);
+    if (on) {
+      fwNext -= dt;
+      if (fwNext <= 0) {
+        let stn = -1;
+        for (let i = 0; i < g.route.length; i++) {
+          const z = zOf(g.stationPos(i));
+          if (z < 200 && z > -1400) {
+            stn = g.stationPos(i);
+            break;
+          }
+        }
+        fwNext = stn >= 0 ? 0.45 + Math.random() * 0.8 : 2.2 + Math.random() * 3;
+        const at = stn >= 0 ? stn + (Math.random() - 0.5) * 320 : g.pos + 150 + Math.random() * 600;
+        launch(at, (Math.random() < 0.5 ? -1 : 1) * (30 + Math.random() * 90));
+      }
+    }
+    for (const b of bursts) {
+      if (!b.live) {
+        b.pts.visible = false;
+        continue;
+      }
+      b.t += dt;
+      const m = b.pts.material as THREE.PointsMaterial;
+      b.pts.visible = true;
+      b.pts.position.set(b.x, 0, zOf(b.at));
+      const geo = b.pts.geometry;
+      if (b.t < RISE_T) {
+        // The rocket climbing: one spark.
+        const u = b.t / RISE_T;
+        b.pos[0] = Math.sin(b.t * 9) * 0.2;
+        b.pos[1] = 2 + (b.top - 2) * (1 - (1 - u) * (1 - u));
+        b.pos[2] = 0;
+        geo.setDrawRange(0, 1);
+        m.opacity = 0.9;
+        m.size = 4;
+      } else {
+        const t = b.t - RISE_T;
+        if (!b.popped) {
+          b.popped = true;
+          const w = new THREE.Vector3(b.x + world.position.x, b.top, zOf(b.at));
+          if (w.distanceTo(camera.position) < 800) g.firework();
+        }
+        if (t > BURST_T) {
+          b.live = false;
+          continue;
+        }
+        const out = (36 * (1 - Math.exp(-1.7 * t))) / 1.7;
+        const fall = 3 * t * t;
+        for (let i = 0; i < FW_P; i++) {
+          b.pos[i * 3] = b.dir[i * 3] * out;
+          b.pos[i * 3 + 1] = b.top + b.dir[i * 3 + 1] * out - fall;
+          b.pos[i * 3 + 2] = b.dir[i * 3 + 2] * out;
+        }
+        geo.setDrawRange(0, FW_P);
+        const f = 1 - t / BURST_T;
+        m.opacity = f * f * (0.75 + 0.25 * Math.sin(t * 40));
+        m.size = 8;
+      }
+      (geo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
     }
   };
   /** The wheelsets of your train that turn (named "wheel"), and the train they were found in. */
@@ -2710,7 +3401,7 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
   const drops = Array.from({ length: RAIN }, () => new THREE.Vector3((Math.random() - 0.5) * 50, Math.random() * 22, -Math.random() * 70 + 8));
   const dropM = new THREE.Object3D();
   let wxKey = "";
-  /** Light factors for the weather and the hour, applied on top of the day or evening preset. */
+  /** Light factors for the weather, applied on top of the light by the sun's height. */
   const wx = { hemi: 1, sun: 1, env: 1, night: false };
   const setWeather = (g: LocalGame) => {
     const hour = (g.skyClock / 3600) % 24;
@@ -2721,9 +3412,9 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
     const rainy = g.weather === "rain";
     const foggy = g.weather === "fog";
     wx.night = night;
-    wx.sun = (rainy ? 0.35 : foggy ? 0.3 : 1) * (night ? 0.08 : 1);
-    wx.hemi = (rainy ? 0.8 : foggy ? 0.95 : 1) * (night ? 0.45 : 1);
-    wx.env = (rainy ? 0.7 : 1) * (night ? 0.35 : 1);
+    wx.sun = rainy ? 0.35 : foggy ? 0.3 : 1;
+    wx.hemi = rainy ? 1.15 : foggy ? 1.2 : 1;
+    wx.env = rainy ? 0.8 : foggy ? 0.6 : 1;
     rain.visible = rainy;
     // Wet ground and ballast shine a little.
     (land.mesh.material as THREE.MeshStandardMaterial).roughness = rainy ? 0.72 : 1;
@@ -2745,8 +3436,9 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
     // the land take its horizon colour, so the land fades into the sky at sunrise, noon, sunset and night alike.
     sky.visible = !foggy;
     heavens.visible = !foggy;
+    // The sky is worked out even in fog (the light follows the sun behind it); it shows only out of the fog.
+    const horizon = paintSky((g.skyClock / 3600) % 24, rainy);
     if (!foggy) {
-      const horizon = paintSky((g.skyClock / 3600) % 24, rainy);
       skyMat.color.copy(horizon);
       fog.color.copy(horizon);
     }
@@ -2765,7 +3457,18 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
     tex.offset.set(0, 0);
     tex.needsUpdate = true;
     // Under the main lines' bed (and pushed back), so a turnout never covers the line it leaves.
-    const bed = new THREE.Mesh(new THREE.PlaneGeometry(3.6, len, 1, Math.ceil(len / 5)), new THREE.MeshStandardMaterial({ map: tex, bumpMap: tex, bumpScale: 2.5, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 }));
+    const pieceMat = new THREE.MeshStandardMaterial({ map: tex, bumpMap: tex, bumpScale: 2.5, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 });
+    whenPhoto("ballast", (p) => {
+      pieceMat.map = photoCopy(p, 3.6 / PHOTO_TILE, len / PHOTO_TILE);
+      pieceMat.color.multiplyScalar(0.82);
+      pieceMat.needsUpdate = true;
+    });
+    whenPhoto("ballast-normal", (p) => {
+      pieceMat.normalMap = photoCopy(p, 3.6 / PHOTO_TILE, len / PHOTO_TILE);
+      pieceMat.bumpMap = null;
+      pieceMat.needsUpdate = true;
+    });
+    const bed = new THREE.Mesh(new THREE.PlaneGeometry(3.6, len, 1, Math.ceil(len / 5)), pieceMat);
     bed.rotation.x = -Math.PI / 2;
     bed.position.y = -0.035;
     bed.receiveShadow = true;
@@ -2796,7 +3499,8 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
   };
   /** Loop lines are built in lengths of this many metres, laid end to end. */
   const LOOP_PIECE = 100;
-  const stnLoops = Array.from({ length: 2 }, () => {
+  // Four: where stations stand close (round Mumbai) three loops can be in view at once.
+  const stnLoops = Array.from({ length: 4 }, () => {
     const o = new THREE.Group();
     // Up to 2.4 km of loop: pieces shown as needed.
     const pieces = Array.from({ length: 24 }, () => {
@@ -2819,16 +3523,34 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
     const pts = [pointsSet(-1), pointsSet(1)];
     for (const p of pts) o.add(p);
     o.visible = false;
+    o.userData.movingParts = true;
     world.add(o);
     return { o, pieces, turns, pts };
   });
-  const updateStationLoops = (g: LocalGame) => {
-    const near = g.loopsP.filter(([a, b]) => zOf(b) < 700 && zOf(a) > -2200);
+  /** A set of points starting to move: its point machine heard when the camera is within about 350 m. */
+  const pointAt = new THREE.Vector3();
+  const heard = (g: LocalGame, o: THREE.Object3D, started: boolean) => {
+    if (started && o.getWorldPosition(pointAt).distanceTo(camera.position) < 350) g.pointMachine();
+  };
+  /**
+   * Points on your route: set (thrown) from 300 m before the train reaches them until its rear has cleared them, so
+   * you see them move and hear the point machine as you come up (at 700 m they moved out of earshot).
+   */
+  const routeSet = (g: LocalGame, at: number) => (g.pos > at - 300 && g.pos - g.trainLen < at + 8 ? 1 : 0);
+  const updateStationLoops = (g: LocalGame, dt: number) => {
+    // The loop you are in or coming to first, then the rest by distance: never one behind you taking its track.
+    const dist = ([a, b]: [number, number]) => (g.pos < a ? a - g.pos : g.pos > b ? (g.pos - b) * 3 : 0);
+    const near = g.loopsP.filter(([a, b]) => zOf(b) < 700 && zOf(a) > -2200).sort((x, y) => dist(x) - dist(y));
     stnLoops.forEach((L, i) => {
       const r = near[i];
       L.o.visible = !!r;
       if (!r) return;
       const [a, b] = r;
+      // A loop just come into view: its points shown as they stand, not swung from the last loop's.
+      const fresh = L.o.userData.forA !== a;
+      L.o.userData.forA = a;
+      heard(g, L.pts[0], throwPoints(L.pts[0], routeSet(g, a), fresh ? undefined : dt));
+      heard(g, L.pts[1], throwPoints(L.pts[1], routeSet(g, b), fresh ? undefined : dt));
       // The loop proper, between the two turnouts, in lengths laid end to end.
       const za = zOf(a + LOOP_TURN);
       const zb = zOf(b - LOOP_TURN);
@@ -2853,6 +3575,479 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
       L.pts[1].rotation.y = Math.PI;
     });
   };
+
+  // ---- The goods yard a freight duty ends in: the siding off your line on the left (its facing points, the turnout,
+  // the track to a buffer stop with its red lamp), and a second road beside it, off its own points, with a rake of
+  // wagons stabled on it. Placed from g.siding as the train comes up to it.
+  const yard = (() => {
+    const o = new THREE.Group();
+    const tl = Math.hypot(LOOP_TURN, STN_LOOP_X);
+    const slope = -STN_LOOP_X / tl;
+    const turn = trackPiece(tl, (z) => Math.abs(STN_LOOP_X / 2 + slope * z) > 2.7);
+    o.add(turn);
+    // Up to 1.2 km of siding (the longest freight, the turnout and room to spare).
+    const pieces = Array.from({ length: 12 }, () => {
+      const p = trackPiece(LOOP_PIECE);
+      o.add(p);
+      return p;
+    });
+    const pts = pointsSet(-1);
+    o.add(pts);
+    // The second road: 5.5 m further out, off points in the siding, a short turnout across.
+    const ROAD2 = STN_LOOP_X - 5.5;
+    const tl2 = Math.hypot(90, 5.5);
+    const turn2 = trackPiece(tl2, (z) => Math.abs(-5.5 / 2 + (5.5 / tl2) * z) > 2.7);
+    o.add(turn2);
+    const pieces2 = Array.from({ length: 10 }, () => {
+      const p = trackPiece(LOOP_PIECE);
+      o.add(p);
+      return p;
+    });
+    const pts2 = pointsSet(-1);
+    o.add(pts2);
+    const bufferStop = () => {
+      const b = new THREE.Group();
+      mesh(new THREE.BoxGeometry(3, 1.2, 1.2), mat("#c1272d", 0.6), b, 0, 0.9, 0);
+      for (const x of [-0.84, 0.84]) mesh(new THREE.CylinderGeometry(0.25, 0.25, 0.6, 12), mat("#e9e5dc", 0.5), b, x, 1.05, 0.7).rotation.x = Math.PI / 2;
+      mesh(new THREE.SphereGeometry(0.16, 10, 8), new THREE.MeshBasicMaterial({ color: 0xff2020 }), b, 0, 1.7, 0.2).castShadow = false;
+      const lg = glow(0xff3030, 1.6);
+      lg.position.set(0, 1.7, 0.4);
+      b.add(lg);
+      o.add(b);
+      return b;
+    };
+    const buf = bufferStop();
+    const buf2 = bufferStop();
+    // A stop board 'BERTH' where the front should stand, beside the siding.
+    const board = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.9, 0.6),
+      new THREE.MeshStandardMaterial({
+        roughness: 0.5,
+        map: cachedTexture("berth-board", 128, 84, (c) => {
+          c.fillStyle = "#f4f4f0";
+          c.fillRect(0, 0, 128, 84);
+          c.strokeStyle = "#c1272d";
+          c.lineWidth = 8;
+          c.strokeRect(4, 4, 120, 76);
+          centreText(c, "STOP", 64, 44, 34, "#111", 110);
+        }),
+      }),
+    );
+    o.add(board);
+    const post = mesh(new THREE.BoxGeometry(0.08, 2.0, 0.08), mat("#333"), o, 0, 1.0, 0);
+    // Stabled wagons on the second road: covered wagons (BCN) in railway brown, a few in grey.
+    const wagons = new THREE.Group();
+    const brown = mat("#6b3a2a", 0.8);
+    const grey = mat("#5c6670", 0.8);
+    const under = mat("#222", 0.7, 0.4);
+    const bogie = mat("#1a1a1a", 0.7, 0.5);
+    for (let i = 0; i < 24; i++) {
+      const z = -i * 11.2;
+      mesh(new THREE.BoxGeometry(2.6, 0.35, 10.4), under, wagons, 0, 1.0, z);
+      mesh(new THREE.BoxGeometry(3.1, 2.9, 10.2), hash(i, 991) > 0.8 ? grey : brown, wagons, 0, 2.65, z);
+      for (const dz of [-3.6, 3.6]) mesh(new THREE.BoxGeometry(2.2, 0.6, 2.2), bogie, wagons, 0, 0.55, z + dz);
+    }
+    o.add(mergeStatic(wagons));
+    o.visible = false;
+    o.userData.movingParts = true;
+    world.add(o);
+    return { o, turn, pieces, pts, turn2, pieces2, pts2, buf, buf2, board, post, wagons: o.children[o.children.length - 1], ROAD2 };
+  })();
+  const updateGoodsYard = (g: LocalGame, dt: number) => {
+    const sd = g.siding;
+    const Y = yard;
+    Y.o.visible = !!sd && zOf(sd.end) < 700 && zOf(sd.from) > -2200;
+    if (!sd || !Y.o.visible) return;
+    const { from, end } = sd;
+    const ang = Math.atan2(-STN_LOOP_X, LOOP_TURN);
+    Y.turn.position.set(STN_LOOP_X / 2, 0, zOf(from + LOOP_TURN / 2));
+    Y.turn.rotation.y = ang;
+    Y.pts.position.set(0, 0, zOf(from));
+    // The siding: from the end of the turnout to the buffer stop, in lengths laid end to end.
+    const za = zOf(from + LOOP_TURN);
+    const zb = zOf(end + 2);
+    Y.pieces.forEach((p, k) => {
+      const zc = Math.max(zb + LOOP_PIECE / 2, za - LOOP_PIECE / 2 - k * LOOP_PIECE);
+      p.visible = za - k * LOOP_PIECE > zb;
+      p.position.set(STN_LOOP_X, 0, zc);
+    });
+    Y.buf.position.set(STN_LOOP_X, 0, zOf(end) - 1.0);
+    Y.board.position.set(STN_LOOP_X + 2.3, 2.0, zOf(end - BERTH));
+    Y.post.position.set(STN_LOOP_X + 2.3, 1.0, zOf(end - BERTH) - 0.06);
+    // The second road: points in the siding 30 m past its turnout, across in 90 m, then to its own buffers.
+    const p2 = from + LOOP_TURN + 30;
+    Y.pts2.position.set(STN_LOOP_X, 0, zOf(p2));
+    Y.turn2.position.set(STN_LOOP_X - 5.5 / 2, 0, zOf(p2 + 45));
+    Y.turn2.rotation.y = Math.atan2(5.5, 90);
+    const z2a = zOf(p2 + 90);
+    const z2b = zOf(end - 20);
+    Y.pieces2.forEach((p, k) => {
+      const zc = Math.max(z2b + LOOP_PIECE / 2, z2a - LOOP_PIECE / 2 - k * LOOP_PIECE);
+      p.visible = z2a - k * LOOP_PIECE > z2b;
+      p.position.set(Y.ROAD2, 0, zc);
+    });
+    Y.buf2.position.set(Y.ROAD2, 0, zOf(end - 20) - 1.0);
+    Y.wagons.position.set(Y.ROAD2, 0, zOf(end - 26));
+    // Into the siding: the facing points set for it as you come up; the second road's stay lying for the siding.
+    const fresh = Y.o.userData.forFrom !== from;
+    Y.o.userData.forFrom = from;
+    heard(g, Y.pts, throwPoints(Y.pts, routeSet(g, from) || (g.pos > from ? 1 : 0), fresh ? undefined : dt));
+    throwPoints(Y.pts2, 0);
+  };
+
+  // ---- The engine change: the shed line off your line on the left (facing points, a short turnout, the line
+  // running on), and the old engine on it, a train of its own, leaving for the shed.
+  const shed = (() => {
+    const o = new THREE.Group();
+    const tl = Math.hypot(OLD_TURN, OLD_X);
+    const slope = -OLD_X / tl;
+    const turn = trackPiece(tl, (z) => Math.abs(OLD_X / 2 + slope * z) > 2.7);
+    o.add(turn);
+    const pieces = Array.from({ length: Math.ceil(OLD_RUN / LOOP_PIECE) }, () => {
+      const p = trackPiece(LOOP_PIECE);
+      o.add(p);
+      return p;
+    });
+    const pts = pointsSet(-1);
+    o.add(pts);
+    o.visible = false;
+    o.userData.movingParts = true;
+    world.add(o);
+    return { o, turn, pieces, pts };
+  })();
+  let oldObj: THREE.Object3D | null = null;
+  let oldKey = "";
+  const updateShed = (g: LocalGame, dt: number) => {
+    const a = g.shedSpur;
+    shed.o.visible = a !== null && zOf(a + OLD_TURN + OLD_RUN) < 700 && zOf(a) > -2200;
+    if (a !== null && shed.o.visible) {
+      shed.turn.position.set(OLD_X / 2, 0, zOf(a + OLD_TURN / 2));
+      shed.turn.rotation.y = Math.atan2(-OLD_X, OLD_TURN);
+      shed.pts.position.set(0, 0, zOf(a));
+      shed.pieces.forEach((p, k) => p.position.set(OLD_X, 0, zOf(a + OLD_TURN + (k + 0.5) * LOOP_PIECE)));
+      // Set for the shed line while the old engine goes out over them, then back for your train.
+      const o = g.oldLoco;
+      const out = !!o && g.oldLocoFront() - LOCOS[o.id].len < a + 10;
+      heard(g, shed.pts, throwPoints(shed.pts, out ? 1 : 0, dt));
+    }
+    const o = g.oldLoco;
+    const key = o ? `${o.id}|${o.livery}|${o.from}|${modelsVersion()}` : "";
+    if (key !== oldKey) {
+      if (oldObj) release(oldObj);
+      oldObj = null;
+      oldKey = key;
+      if (o) {
+        oldObj = buildRake({ ...g.rake, loco: o.id, locoLivery: o.livery, coaches: [] }, "", true);
+        world.add(oldObj);
+      }
+    }
+    if (!o || !oldObj) return;
+    // Its front on the turnout, the body behind following the curve.
+    const p = g.oldLocoFront();
+    const x = OLD_X * g.oldLocoAcross(p);
+    const dxdp = (OLD_X * (g.oldLocoAcross(p) - g.oldLocoAcross(p - 1))) / 1;
+    oldObj.position.set(x, 0, zOf(p));
+    oldObj.rotation.y = -Math.atan(dxdp);
+    oldObj.visible = !g.inTunnel(p);
+  };
+
+  // ---- Ghost race (bestrun.ts): your best run of this duty, a see-through engine where it was at this time.
+  let rivalObj: THREE.Object3D | null = null;
+  let rivalKey = "";
+  const updateRival = (g: LocalGame, clock: number) => {
+    const r = g.rival;
+    const key = r ? `${g.emu ? `emu|${g.fast}` : `${g.rake.loco}|${g.rake.locoLivery}`}|${modelsVersion()}` : "";
+    if (key !== rivalKey) {
+      if (rivalObj) release(rivalObj);
+      rivalObj = null;
+      rivalKey = key;
+      if (r) {
+        rivalObj = g.emu ? buildTrain("", g.fast) : buildRake({ ...g.rake, coaches: [] }, "", true);
+        const glass = new THREE.MeshBasicMaterial({ color: 0x7fe3ff, transparent: true, opacity: 0.28, depthWrite: false, fog: true });
+        rivalObj.traverse((o) => {
+          const m = o as THREE.Mesh;
+          if (!m.isMesh) return;
+          m.material = glass;
+          m.castShadow = m.receiveShadow = false;
+          m.renderOrder = 5;
+        });
+        rivalObj.userData.glass = glass;
+        world.add(rivalObj);
+      }
+    }
+    if (!r || !rivalObj) return;
+    const p = g.rivalPos;
+    const gap = Math.abs(g.rivalGap);
+    rivalObj.position.set(STN_LOOP_X * g.loopBlend(p), 0, zOf(p));
+    rivalObj.visible = gap > 3 && gap < 1500 && !g.inTunnel(p) && g.phase !== "done";
+    // A slow shimmer, so it reads as a ghost and not a train.
+    // Thinner close ahead of the cab, so it never hides the line and the signals.
+    const thin = g.view === "cab" && g.rivalGap > 0 ? Math.min(1, Math.max(0.45, (g.rivalGap - 30) / 400)) : 1;
+    (rivalObj.userData.glass as THREE.MeshBasicMaterial).opacity = (0.2 + 0.06 * Math.sin(clock * 3)) * thin;
+  };
+
+  // ---- Events on the way (engine.ts LineEvent): cattle or people on your line who go off it when you sound the
+  // horn; a fallen tree or boulders, with the trackman and his flag before it and the gang that clears it.
+  /** A zebu cow, head to -z: body, legs, the hump, head and horns, the tail. */
+  const cow = (col: string) => {
+    const c = new THREE.Group();
+    const m = mat(col, 0.85);
+    mesh(new THREE.BoxGeometry(0.62, 0.62, 1.45), m, c, 0, 1.05, 0);
+    for (const [x, z] of [[-0.2, -0.52], [0.2, -0.52], [-0.2, 0.52], [0.2, 0.52]]) mesh(new THREE.BoxGeometry(0.13, 0.8, 0.13), m, c, x, 0.4, z);
+    mesh(new THREE.BoxGeometry(0.4, 0.26, 0.36), m, c, 0, 1.42, -0.45);
+    mesh(new THREE.BoxGeometry(0.34, 0.36, 0.52), m, c, 0, 1.26, -0.92);
+    mesh(new THREE.BoxGeometry(0.56, 0.05, 0.05), mat("#d8d0bc", 0.6), c, 0, 1.5, -0.82);
+    mesh(new THREE.BoxGeometry(0.05, 0.6, 0.05), m, c, 0, 0.85, 0.75);
+    return mergeStatic(c);
+  };
+  const COW_COLS = ["#f2efe6", "#8a5a3c", "#3a302a", "#c9b79c", "#e9e4d8"];
+  const figure = (top: string, hair: Hair, i: number) =>
+    buildRig({ skin: SKINS[i % SKINS.length], top, trunks: PANTS[i % PANTS.length], boots: "#1a1a1a", hair, hairColor: "#16110e", mustache: i % 2 === 0, belly: false, glasses: false, jacket: false, extra: "none", size: 0.95, sleeves: true });
+  const walkPose = (ph: number): Pose => {
+    const s = Math.sin(ph);
+    return { lean: 0.05, armF: [-s * 0.5, 0.3], armB: [s * 0.5, 0.3], legF: [s * 0.45, 0.1 + Math.max(0, -s) * 0.5], legB: [-s * 0.45, 0.1 + Math.max(0, s) * 0.5], drop: 0 };
+  };
+  /** Faces a figure (local +x forward) or a cow (head to -z) the way of a world direction across (+1 right, -1 left) or back down the line (0). */
+  const faceRig = (r: Rig, dir: number) => (r.inner.rotation.y = dir > 0 ? 0 : dir < 0 ? Math.PI : -Math.PI / 2);
+  interface EventView {
+    g: THREE.Group;
+    cows: { o: THREE.Object3D; x0: number; dz: number; delay: number; ry: number }[];
+    walkers: { r: Rig; x0: number; dz: number; delay: number }[];
+    block: THREE.Group | null;
+    flagman: Rig | null;
+    flag: THREE.Mesh | null;
+    gang: Rig[];
+  }
+  const eventViews = new Map<LineEvent, EventView>();
+  const buildEventView = (e: LineEvent, k: number): EventView => {
+    const g = new THREE.Group();
+    g.name = `event-${e.kind}`;
+    const v: EventView = { g, cows: [], walkers: [], block: null, flagman: null, flag: null, gang: [] };
+    if (e.kind === "cattle") {
+      for (let i = 0; i < 3; i++) {
+        const o = cow(COW_COLS[Math.floor(hash(k, i + 40) * COW_COLS.length)]);
+        g.add(o);
+        v.cows.push({ o, x0: -0.9 + hash(k, i + 41) * 1.9, dz: (i - 1) * 4.5 + (hash(k, i + 42) - 0.5) * 2, delay: i * 0.6 + hash(k, i + 43) * 0.5, ry: hash(k, i + 44) * Math.PI * 2 });
+      }
+    } else if (e.kind === "people") {
+      for (let i = 0; i < 3; i++) {
+        const r = figure(SHIRTS[Math.floor(hash(k, i + 50) * SHIRTS.length)], "short", k + i);
+        g.add(r.outer);
+        v.walkers.push({ r, x0: -1 + i * 0.9, dz: (i - 1) * 2.2, delay: i * 0.25 });
+      }
+    } else {
+      const block = new THREE.Group();
+      if (e.kind === "tree") {
+        const bark = mat("#5a3d2b", 0.9);
+        const leaf = mat("#3f6b2e", 0.85);
+        const trunk = mesh(new THREE.CylinderGeometry(0.3, 0.4, 11, 8), bark, block, 0.8, 0.42, 0);
+        trunk.rotation.set(0, 0.35, Math.PI / 2);
+        for (let i = 0; i < 6; i++) mesh(new THREE.IcosahedronGeometry(0.9 + hash(k, i + 60) * 0.9, 0), leaf, block, -4.2 - hash(k, i + 61) * 2.5, 0.8 + hash(k, i + 62) * 0.8, (hash(k, i + 63) - 0.5) * 3.5);
+        for (let i = 0; i < 3; i++) mesh(new THREE.CylinderGeometry(0.06, 0.1, 2.2, 5), bark, block, -1.5 - i * 1.2, 0.9, (i - 1) * 0.8).rotation.set(0.6 * (i - 1), 0, 0.9);
+      } else {
+        const rock = new THREE.MeshStandardMaterial({ color: "#7a6c5c", roughness: 0.95, flatShading: true });
+        for (let i = 0; i < 7; i++) {
+          const r = 0.35 + hash(k, i + 70) * 0.75;
+          mesh(new THREE.IcosahedronGeometry(r, 0), rock, block, -2.2 + hash(k, i + 71) * 4.4, r * 0.6, (hash(k, i + 72) - 0.5) * 5).rotation.set(hash(k, i + 73) * 3, hash(k, i + 74) * 3, 0);
+        }
+      }
+      g.add(block);
+      v.block = block;
+      const fm = figure("#2a4f8a", "cap", k);
+      const stick = mesh(new THREE.BoxGeometry(0.03, 0.9, 0.03), mat("#6b4a2b", 0.8), fm.hand, 0, -0.1, 0);
+      stick.castShadow = false;
+      const flag = mesh(new THREE.PlaneGeometry(0.55, 0.4), new THREE.MeshStandardMaterial({ color: "#d62828", side: THREE.DoubleSide, roughness: 0.7 }), fm.hand, 0, 0.25, 0.3);
+      flag.rotation.y = Math.PI / 2;
+      g.add(fm.outer);
+      v.flagman = fm;
+      v.flag = flag;
+      for (let i = 0; i < 3; i++) {
+        const w = figure("#ff7a1a", "helmet", k + i + 3);
+        w.outer.visible = false;
+        g.add(w.outer);
+        v.gang.push(w);
+      }
+    }
+    world.add(g);
+    return v;
+  };
+  const updateEvents = (g: LocalGame, clock: number) => {
+    const live = new Set<LineEvent>();
+    g.events.forEach((e, k) => {
+      const blocked = e.kind === "tree" || e.kind === "rocks";
+      const z = zOf(e.pos);
+      const zFlag = zOf(e.pos - FLAG_BACK);
+      if (z > 700 || (blocked ? zFlag : z) < -2000) return;
+      live.add(e);
+      let v = eventViews.get(e);
+      if (!v) {
+        v = buildEventView(e, k);
+        eventViews.set(e, v);
+      }
+      v.g.position.set(0, 0, 0);
+      const across = (x0: number, u: number) => x0 + (e.side * 6.5 - x0) * (u * u * (3 - 2 * u));
+      for (const c of v.cows) {
+        const t = e.state === "waiting" ? 0 : e.state === "gone" ? 99 : Math.max(0, e.t - c.delay);
+        const u = Math.min(1, t / 2.6);
+        const moving = u > 0 && u < 1;
+        c.o.position.set(across(c.x0, u), moving ? Math.abs(Math.sin(clock * 7 + c.delay * 3)) * 0.05 : 0, z + c.dz);
+        // Grazing at an angle on the line; off to the side, then turned to graze there again.
+        c.o.rotation.y = moving ? (e.side > 0 ? -Math.PI / 2 : Math.PI / 2) : u >= 1 ? c.ry + 1 : c.ry;
+      }
+      for (const w of v.walkers) {
+        const t = e.state === "waiting" ? 0 : e.state === "gone" ? 99 : Math.max(0, e.t - w.delay);
+        const u = Math.min(1, t / 1.6);
+        // On the line they dawdle across slowly; the horn sends them off at a trot.
+        const x = e.state === "waiting" ? w.x0 + Math.sin(clock * 0.3 + w.delay * 5) * 0.6 : across(w.x0, u);
+        w.r.outer.position.set(x, 0, z + w.dz);
+        faceRig(w.r, e.state === "waiting" ? (Math.sin(clock * 0.3 + w.delay * 5 + 1.57) > 0 ? 1 : -1) : e.side);
+        setPose(w.r, u < 1 ? walkPose(clock * (e.state === "waiting" ? 5 : 11) + w.delay * 3) : standPose(clock));
+      }
+      if (v.block) {
+        const done = e.state === "cleared";
+        // Cleared: the tree cut and moved aside, the rocks rolled off, beside the line on the left.
+        v.block.position.set(done ? -6.5 : 0, 0, z);
+        v.block.scale.setScalar(done ? 0.6 : 1);
+        v.block.visible = !(done && z > 30);
+      }
+      if (v.flagman && v.flag) {
+        v.flagman.outer.position.set(-4.4, 0, zFlag);
+        faceRig(v.flagman, 0);
+        const wave = e.state === "cleared" ? 0 : Math.sin(clock * 3) * 0.35;
+        setPose(v.flagman, { lean: 0, armF: [2.2 + wave, 0.2], armB: [-0.1, 0.3], legF: [0.1, 0], legB: [-0.1, 0], drop: 0 });
+        (v.flag.material as THREE.MeshStandardMaterial).color.set(e.state === "cleared" ? "#2aa84a" : "#d62828");
+      }
+      v.gang.forEach((r, i) => {
+        r.outer.visible = e.state === "clearing" || e.state === "cleared";
+        if (e.state === "clearing") {
+          r.outer.position.set(-2 + i * 2, 0, z - 2.5 + i * 1.5);
+          faceRig(r, i === 1 ? 0 : i === 0 ? 1 : -1);
+          const h = Math.sin(clock * 4 + i * 2);
+          setPose(r, { lean: 0.35, armF: [1.2 + h * 0.6, 0.6], armB: [1.0 - h * 0.5, 0.6], legF: [0.35, 0.3], legB: [-0.2, 0.2], drop: 0.12 });
+        } else {
+          r.outer.position.set(-4.6 - i * 0.9, 0, z + 3 + i * 1.2);
+          faceRig(r, 1);
+          setPose(r, standPose(clock));
+        }
+      });
+    });
+    for (const [e, v] of eventViews) {
+      if (live.has(e)) continue;
+      release(v.g);
+      eventViews.delete(e);
+    }
+  };
+
+  // ---- The Rajdhani that overtakes you while you stand in a loop (engine.ts overtaker): on the main line beside you.
+  let overObj: THREE.Object3D | null = null;
+  const updateOvertaker = (g: LocalGame) => {
+    const o = g.overtaker;
+    if (!o) {
+      if (overObj) putTrain(overObj);
+      overObj = null;
+      return;
+    }
+    if (!overObj) {
+      const preset = PRESETS.find((p) => p.id === o.preset) ?? PRESETS[0];
+      overObj = takeTrain(`rake|${o.preset}|overtaker`, () => buildRake(preset.rake, "NEW DELHI"));
+    }
+    overObj.position.set(0, 0, zOf(o.front));
+    overObj.visible = !g.inTunnel(o.front);
+  };
+
+  // ---- The light engine crossing over at a big station (engine.ts crossMove): along your line, over the crossover's
+  // diagonal and away on the other main line; its body laid along the chord from its rear to its front.
+  let crossObj: THREE.Object3D | null = null;
+  let crossKey = "";
+  const updateCrossing = (g: LocalGame) => {
+    const m = g.crossMove;
+    const key = m ? `${m.loco}|${m.livery}|${modelsVersion()}` : "";
+    if (key !== crossKey) {
+      if (crossObj) release(crossObj);
+      crossObj = null;
+      crossKey = key;
+      if (m) {
+        crossObj = buildRake({ ...g.rake, loco: m.loco, locoLivery: m.livery, coaches: [] }, "", true);
+        world.add(crossObj);
+      }
+    }
+    if (!m || !crossObj) return;
+    const f = g.crossAt(m.s);
+    const r = g.crossAt(m.s - m.len);
+    crossObj.position.set(f.x, 0, zOf(f.p));
+    crossObj.rotation.y = -Math.atan2(f.x - r.x, f.p - r.p);
+    crossObj.visible = zOf(f.p) < 600 && zOf(f.p) > -2500;
+  };
+
+  // ---- A collision (engine.ts collision): your train jolts, the train you ran into is shoved on and tips, a cloud
+  // of dust and smoke billows up and debris flies; the camera shakes (below). About 3 s before the incident screen.
+  let hitView: THREE.Object3D | null = null;
+  let collisionShown = false;
+  const debrisMat = mat("#3a3530", 0.85);
+  const debris = Array.from({ length: 16 }, () => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.12, 0.4), debrisMat);
+    m.visible = false;
+    m.userData = { v: new THREE.Vector3(), spin: new THREE.Vector3(), noBend: true };
+    scene.add(m);
+    return m;
+  });
+  const updateCollision = (g: LocalGame, dt: number) => {
+    const c = g.collision;
+    if (!c) {
+      if (hitView) hitView.rotation.set(0, 0, 0);
+      hitView = null;
+      collisionShown = false;
+      train.rotation.x = train.rotation.z = 0;
+      for (const d of debris) d.visible = false;
+      return;
+    }
+    const sev = Math.min(1, c.kmh / 60);
+    const zHit = zOf(c.at);
+    if (!collisionShown) {
+      collisionShown = true;
+      for (let i = 0; i < 28; i++) puff((Math.random() - 0.5) * 3.5, 0.4 + Math.random() * 3, zHit + (Math.random() - 0.5) * 5, 1.6 + Math.random() * 2.6 * (0.5 + sev), 0.4 + Math.random() * 0.25, 0.9, 0.5 + Math.random() * 1.5, 3 + Math.random() * 2.5);
+      for (const d of debris) {
+        d.position.set((Math.random() - 0.5) * 2.4, 1 + Math.random() * 1.5, zHit + (Math.random() - 0.5) * 2);
+        d.userData.v.set((Math.random() - 0.5) * 9 * (0.4 + sev), 3 + Math.random() * 6 * (0.4 + sev), (Math.random() - 0.5) * 7 * (0.4 + sev));
+        d.userData.spin.set(Math.random() * 9, Math.random() * 9, Math.random() * 9);
+        d.visible = true;
+      }
+    }
+    for (const d of debris) {
+      if (!d.visible) continue;
+      const v = d.userData.v as THREE.Vector3;
+      const spin = d.userData.spin as THREE.Vector3;
+      v.y -= 9.8 * dt;
+      d.position.addScaledVector(v, dt);
+      if (d.position.y < 0.07) {
+        // Landing: bounces a little and skids to rest.
+        d.position.y = 0.07;
+        v.set(v.x * 0.45, Math.abs(v.y) * 0.22, v.z * 0.45);
+        spin.multiplyScalar(0.5);
+      }
+      d.rotation.x += spin.x * dt;
+      d.rotation.y += spin.y * dt;
+      d.rotation.z += spin.z * dt;
+    }
+    // Your train: a hard jolt that dies away.
+    const jolt = Math.sin(c.t * 14) * Math.exp(-c.t * 2.5) * 0.05 * (0.3 + sev);
+    train.rotation.x = -Math.abs(jolt) * 0.8;
+    train.rotation.z = jolt * 0.5;
+    // The train ahead: shoved on by the blow and tipped.
+    hitView = (c.id === -2 ? crossObj : trafficViews.get(c.id)) ?? hitView;
+    if (hitView) {
+      const u = Math.min(1, c.t / 0.7);
+      const e = 1 - (1 - u) * (1 - u);
+      // A long train turned about its front would swing its rear far off the line: shoved a little and rocked.
+      hitView.position.z -= Math.min(1.8, c.kmh / 40) * e;
+      hitView.rotation.z = Math.sin(c.t * 9) * Math.exp(-c.t * 2) * 0.05 * (0.3 + sev);
+    }
+  };
+
+  /** The Inside view's room, and what it was built for. */
+  let insideObj: THREE.Object3D | null = null;
+  let insideKey = "";
+  let shellsFor = "";
 
   // ---- Trains ahead on your line, and the loop a freight pulls into.
   const LOOP_X = -7.5;
@@ -2879,6 +4074,7 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
     turn.position.set(-LOOP_X, 0, 140);
     loopTrack.add(turn);
     loopTrack.visible = false;
+    loopTrack.userData.movingParts = true;
     world.add(loopTrack);
   }
   // Parts taken out of the scene this frame: their GPU buffers are freed together at the end of the frame.
@@ -2954,29 +4150,56 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
   };
 
   let skyHills = false;
-  const base = { hemi: 1, sun: 2.6, env: 0.45 };
+  const base = { hemi: 1, sun: 2.6, env: 0.6 };
   let skyFlat = false;
   const setSky = (eve: boolean, hillsKind = false, flat = false) => {
     if (evening === eve && skyHills === hillsKind && skyFlat === flat) return;
+    const kindChanged = !skyMat.map || skyHills !== hillsKind || skyFlat !== flat;
     evening = eve;
     skyHills = hillsKind;
     skyFlat = flat;
-    const tex = skylineTex(eve, hillsKind, flat).clone();
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.repeat.set(2, 1);
-    tex.needsUpdate = true;
-    skyMat.map?.dispose();
-    skyMat.map = tex;
-    skyMat.needsUpdate = true;
+    if (kindChanged) {
+      // Both paintings of this kind of skyline; the blend between them follows the sun (lightBySun).
+      const wrap = (t: THREE.Texture) => {
+        const c = t.clone();
+        c.wrapS = THREE.RepeatWrapping;
+        c.repeat.set(2, 1);
+        c.needsUpdate = true;
+        return c;
+      };
+      skyMat.map?.dispose();
+      skyEve.map.value?.dispose();
+      skyMat.map = wrap(skylineTex(false, hillsKind, flat));
+      skyEve.map.value = wrap(skylineTex(true, hillsKind, flat));
+      skyMat.needsUpdate = true;
+    }
     scene.background = new THREE.Color(eve ? "#141d45" : "#6fa8dc");
     fog.color.set(eve ? FOG_EVE : hillsKind ? FOG_HILLS : FOG_CITY);
-    base.hemi = hemi.intensity = eve ? 0.45 : 1.0;
-    hemi.color.set(eve ? "#8a8cc0" : "#dfeeff");
-    sun.color.set(eve ? "#ff9a5a" : "#fff1d6");
-    base.sun = sun.intensity = eve ? 0.9 : 2.6;
-    renderer.toneMappingExposure = eve ? 1.25 : 1.05;
     headBeam.intensity = eve ? 60 : 0;
-    base.env = scene.environmentIntensity = eve ? 0.25 : 0.45;
+  };
+  const smooth = (a: number, b: number, x: number) => {
+    const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+  };
+  /**
+   * The light by the sun's height, smoothly through the day: full sun from about 20 degrees up, dimmer and warmer
+   * as it sinks, the blue hour after sunset, and moonlight (by the moon's phase) at night. The fill light takes
+   * the sky's colours; the exposure opens a little in the dark, as an eye does.
+   */
+  const lightBySun = () => {
+    const e = sunDir.y;
+    const day = smooth(-0.14, 0.28, e);
+    const moon = moonDir.y > 0 ? (0.06 + 0.2 * moonLit) * smooth(0, 0.2, moonDir.y) : 0.03;
+    base.sun = 2.9 * smooth(-0.02, 0.34, e) + moon * (1 - smooth(-0.1, 0, e));
+    base.hemi = 0.2 + 0.55 * day;
+    base.env = 0.55 + 0.2 * (1 - day);
+    renderer.toneMappingExposure = 1.0 + 0.3 * (1 - day);
+    // The skyline turns to its dusk colours from about 5:30 pm, fully by dusk (about 6:20); the reverse at dawn.
+    skyEve.mix.value = 1 - smooth(-0.06, 0.22, e);
+    // The fill: the sky's own colour (its brightness set by the curve above), paler by day.
+    tmpCol.copy(skyTop).lerp(skyHor, 0.4);
+    const m = Math.max(tmpCol.r, tmpCol.g, tmpCol.b, 0.001);
+    hemi.color.copy(tmpCol.multiplyScalar(1 / m)).lerp(tmpCol.set("#ffffff"), 0.42 + 0.2 * day);
   };
 
   let devicePixels = 1;
@@ -2998,6 +4221,17 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
    * way (buildings turn see-through instead: fadeBlockers). The shader's bend moves things ahead of the train
    * sideways, so the line is first moved back by the same amount.
    */
+  /**
+   * How far a camera can go from `from` towards `to` (0..1) with the ground at least 1.2 m below the line of
+   * sight: ten samples of the land's height (cheap enough for every frame, unlike a ray through its triangles).
+   */
+  const groundShare = (from: THREE.Vector3, to: THREE.Vector3) => {
+    for (let i = 1; i <= 10; i++) {
+      armC.lerpVectors(from, to, i / 10);
+      if (armC.y < land.surface(armC.x - bendAt(armC.z), origin - armC.z) + 1.2) return (i - 1) / 10;
+    }
+    return 1;
+  };
   const clearShare = (from: THREE.Vector3, to: THREE.Vector3) => {
     const len = from.distanceTo(to);
     if (len < 1) return 1;
@@ -3166,12 +4400,73 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
   let frameNo = 0;
   let statsT = 0;
   let resCheck = performance.now() + 8000;
+  // ---- Ultra: post-processing. The scene is drawn into an HDR picture (4x multisampled), then: bloom (glow
+  // round lamps, signals and the sun, stronger in the dark), the tone mapping, and a soft vignette with a touch more
+  // colour. Built when Ultra is first used; slow frames turn it off (postLite 1) before anything else, and it comes
+  // back last. (Screen-space ambient occlusion was tried: in this open scenery it was faint and noisy for 4-5 ms.)
+  // Medium and High use a lighter chain when sharpening is on: the same multisampled HDR picture and tone mapping,
+  // then only the sharpen (no bloom or grading: full = false). Slow frames drop it first, as on Ultra.
+  let post: { composer: EffectComposer; bloom: UnrealBloomPass | null; sharpen: ShaderPass; full: boolean } | null = null;
+  let postLite = 0;
+  const postSize = new THREE.Vector2();
+  const makePost = (full: boolean) => {
+    renderer.getDrawingBufferSize(postSize);
+    const rt = new THREE.WebGLRenderTarget(postSize.x, postSize.y, { type: THREE.HalfFloatType, samples: 4 });
+    const composer = new EffectComposer(renderer, rt);
+    composer.addPass(new RenderPass(scene, camera));
+    const bloom = full ? new UnrealBloomPass(postSize.clone(), 0.3, 0.55, 0.92) : null;
+    if (bloom) composer.addPass(bloom);
+    composer.addPass(new OutputPass());
+    if (full) composer.addPass(new ShaderPass(GRADE_SHADER));
+    const sharpen = new ShaderPass(SHARPEN_SHADER);
+    composer.addPass(sharpen);
+    post = { composer, bloom, sharpen, full };
+    sizePost();
+  };
+  const sizePost = () => {
+    if (!post) return;
+    post.composer.setPixelRatio(renderer.getPixelRatio());
+    post.composer.setSize(view.w, view.h);
+    renderer.getDrawingBufferSize(postSize);
+    (post.sharpen.uniforms.px.value as THREE.Vector2).set(1 / Math.max(1, postSize.x), 1 / Math.max(1, postSize.y));
+  };
+  const dropPost = () => {
+    if (!post) return;
+    post.composer.dispose();
+    post.bloom?.dispose();
+    post = null;
+  };
+  /** How hard to sharpen (0 off): by the setting, from Medium graphics up. */
+  const sharpAmount = () => {
+    const s = Math.round(sharpPref.get());
+    return quality < 2 || s <= 0 ? 0 : s === 1 ? 0.35 : 1;
+  };
+  /** Post-processing in use this frame: Ultra's full chain, or the sharpen chain; slow frames turn either off. */
+  const postWanted = () => postLite < 1 && (quality === 4 || sharpAmount() > 0);
+  const renderPost = (dt: number) => {
+    const full = quality === 4;
+    if (post && post.full !== full) dropPost();
+    if (!post) makePost(full);
+    // Added up in HDR before the tone mapping, the lamps' pools of light came out larger and orange: fainter here.
+    lampMats().poolMat.opacity = 0.55;
+    const p = post!;
+    // Glow: faint by day (the sun, bright metal), stronger at night and in tunnels (lamps, signals, windows).
+    const dark = Math.max(1 - smooth(-0.14, 0.28, sunDir.y), tunnelDim);
+    if (p.bloom) {
+      p.bloom.strength = 0.18 + 0.22 * dark;
+      p.bloom.threshold = 0.95 - 0.15 * dark;
+    }
+    const amount = sharpAmount();
+    p.sharpen.enabled = amount > 0;
+    p.sharpen.uniforms.amount.value = amount;
+    p.composer.render(dt);
+  };
   // Each level has a pixel budget: High 3.8 million (a phone's 3x screen in full), Medium 2.4 million (2x on a
   // phone), Low 1.3 million (1.5x on a phone). On a big monitor the budget keeps the level's own ratio; on a small
   // dense screen it keeps the picture sharp (at 1.25x a 3x phone screen looked soft beside the HUD).
   const topRatio = () => {
     const area = Math.max(1, view.w * view.h);
-    if (quality === 3) return Math.min(devicePixels, Math.max(q.ratio, Math.sqrt(3.8e6 / area)));
+    if (quality >= 3) return Math.min(devicePixels, Math.max(q.ratio, Math.sqrt(3.8e6 / area)));
     const [cap, budget] = quality === 2 ? [2, 2.4e6] : [1.5, 1.3e6];
     return Math.min(devicePixels, Math.max(q.ratio, Math.min(cap, Math.sqrt(budget / area))));
   };
@@ -3181,6 +4476,7 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
     const top = topRatio();
     renderer.setPixelRatio(Math.max(floorRatio(top), top * resScale));
     renderer.setSize(view.w, view.h, false);
+    sizePost();
   };
   const applyLite = () => {
     const map = lite >= 1 ? Math.min(1024, q.shadowMap) : q.shadowMap;
@@ -3208,7 +4504,9 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
     if (frameAvg > 24) {
       // Lighter step by step: the shadows (two steps), the pixels down to their floor, then (on Auto, under about
       // 25 fps) the lightest level: no shadows, nearer stations only, a lower pixel floor on phones.
-      if (q.shadows && lite < 2) {
+      if (postWanted()) {
+        postLite++;
+      } else if (q.shadows && lite < 2) {
         lite++;
         applyLite();
       } else if (top * resScale > floorRatio(top) + 0.01) {
@@ -3234,6 +4532,8 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
       } else if (lite > 0) {
         lite--;
         applyLite();
+      } else if (postLite > 0) {
+        postLite--;
       }
     }
   };
@@ -3251,11 +4551,13 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
     }
   };
   /** Applies a graphics level: resolution, shadows, how much forest, how fine the terrain. */
-  const setQuality = (level: 1 | 2 | 3) => {
+  const setQuality = (level: 1 | 2 | 3 | 4) => {
     quality = level;
     q = QUALITY[level];
     resScale = 1;
     lite = 0;
+    postLite = 0;
+    dropPost();
     resCheck = performance.now() + 4000;
     applyRatio();
     sun.castShadow = q.shadows;
@@ -3269,8 +4571,13 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
   let origin = 0;
   const zOf = (p: number) => origin - p;
 
+  /**
+   * How far behind the engine the scenery is laid out: normally a few hundred metres, but from the last coach looking
+   * back (the rear view) the whole train's length and 800 m more, so what you have passed is still there.
+   */
+  const backReach = (g: LocalGame, normal: number) => (g.view === "rear" ? Math.max(normal, Math.round(g.trainLen + 800)) : normal);
   const updateCity = (g: LocalGame) => {
-    const key = `${g.routeDef.id}|${g.up}|${g.duty}`;
+    const key = `${g.routeDef.id}|${g.up}|${g.duty}|${g.view === "rear"}`;
     if (key === cityKey && Math.abs(g.pos - cityBase) < 40) {
       city.position.z = g.pos - cityBase;
       return;
@@ -3302,8 +4609,11 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
       tunnels: g.tunnelsP,
       crossings: g.crossings.map((c) => c.pos),
       falls: fallsP,
+      // Level land on the left for the goods siding, the shed line and every station loop (the loop runs 7.5 m out,
+      // where an embankment or cutting would otherwise bury it).
+      yards: [...g.loopsP.map(([a, b]) => [a, b] as [number, number]), ...(g.siding ? [[g.siding.from, g.siding.end] as [number, number]] : []), ...(g.shedSpur !== null ? [[g.shedSpur, g.shedSpur + OLD_TURN + OLD_RUN] as [number, number]] : [])],
     };
-    land.rebuild(info, pos);
+    land.rebuild(info, pos, backReach(g, 500));
     keepPos = pos;
     const half = g.platformLen / 2;
     keepZones = [
@@ -3311,14 +4621,18 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
       ...stationPs.map((sp) => ({ p0: sp - half - 50, p1: sp + half + 50, x0: -28, x1: -1 })),
       ...stationPs.filter((_, i) => g.route[i].big && i < g.route.length - 1 && !g.emu).map((sp) => ({ p0: sp - half - 90, p1: sp + half + 90, x0: 25, x1: 35 })),
       ...g.crossings.map((c) => ({ p0: c.pos - 7, p1: c.pos + 7, x0: -90, x1: 100 })),
+      // The goods yard: its two tracks and the wagons, on the left.
+      ...(g.siding ? [{ p0: g.siding.from - 10, p1: g.siding.end + 25, x0: -19, x1: -3 }] : []),
+      // The shed line the old engine leaves by at an engine change.
+      ...(g.shedSpur !== null ? [{ p0: g.shedSpur - 5, p1: g.shedSpur + OLD_TURN + OLD_RUN, x0: -12, x1: -3 }] : []),
     ];
     /** Ground height under (x, z) in the town scenery, which starts out at the train. */
     const ground = (x: number, z: number) => land.surface(x, pos - z);
     /** Dry land here: not in a river channel. */
-    const dry = (x: number, z: number) => ground(x, z) > GROUND_Y - 0.3;
+    const dry = (x: number, z: number) => !land.wet(x, pos - z);
     buildings.begin();
     tanks.begin();
-    for (let k = Math.floor((pos - 300) / SLOT); k <= Math.floor((pos + 1500) / SLOT); k++) {
+    for (let k = Math.floor((pos - backReach(g, 300)) / SLOT); k <= Math.floor((pos + 1500) / SLOT); k++) {
       const p = k * SLOT;
       const z = zOf(p);
       const km = g.kmAt(p);
@@ -3352,7 +4666,7 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
     tarps.begin();
     walls.begin();
     const H = 7;
-    for (let k = Math.floor((pos - 120) / H); k <= Math.floor((pos + 700) / H); k++) {
+    for (let k = Math.floor((pos - backReach(g, 120)) / H); k <= Math.floor((pos + 700) / H); k++) {
       const z = zOf(k * H);
       const km = g.kmAt(k * H);
       const th = themeAt(k * H);
@@ -3378,7 +4692,7 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
       }
     }
     const WG = 12;
-    for (let k = Math.floor((pos - 150) / WG); k <= Math.floor((pos + 600) / WG); k++) {
+    for (let k = Math.floor((pos - backReach(g, 150)) / WG); k <= Math.floor((pos + 600) / WG); k++) {
       const km = g.kmAt(k * WG);
       if (mumbai ? km > 33.9 && km < 35.9 : themeAt(k * WG) !== "suburban") continue;
       walls.add(-10.9, ground(-10.9, zOf(k * WG)) - 0.2, zOf(k * WG), 0.3, 1.8, WG - 0.4, hash(k, 300) > 0.85 ? "#e9c46a" : "#cfc6b5");
@@ -3395,7 +4709,7 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
     palmTrunks.begin();
     palmCrowns.begin();
     const T = 13;
-    for (let k = Math.floor((pos - 200) / T); k <= Math.floor((pos + 1200) / T); k++) {
+    for (let k = Math.floor((pos - backReach(g, 200)) / T); k <= Math.floor((pos + 1200) / T); k++) {
       const z = zOf(k * T);
       const km = g.kmAt(k * T);
       const th = themeAt(k * T);
@@ -3421,12 +4735,12 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
           const x = side < 0 ? -16 - w / 2 - hash(k, 714) * 40 : right0 + 12 + w / 2 + hash(k, 715) * 40;
           if (land.slope(x, pos - z) < 0.05 && dry(x, z)) fields.add(x, ground(x, z) - 0.9, z, w, 1, d, PADDY[Math.floor(hash(k, 716) * PADDY.length)]);
         }
-        // Red laterite cuttings either side of the line.
+        // Red laterite boulders on the banks and in the cuttings (the cuttings themselves are in the land).
         if (hash(k, 720) > 0.55 && !atStation) {
-          const r = 2 + hash(k, 721) * 3.5;
+          const r = 1.2 + hash(k, 721) * 2;
           const side = hash(k, 722) > 0.5 ? 1 : -1;
-          const x = side < 0 ? -6.2 - r : right0 + 4.6 + r;
-          rocks.add(x, ground(x, z) + r * 0.4, z, r, r * (1 + hash(k, 723)), r * 1.8, LATERITE[Math.floor(hash(k, 724) * LATERITE.length)], hash(k, 725) * 3);
+          const x = side < 0 ? -8 - r - hash(k, 726) * 6 : right0 + 8 + r + hash(k, 726) * 6;
+          rocks.add(x, ground(x, z) + r * 0.15, z, r, r * (0.8 + hash(k, 723) * 0.6), r * 1.5, LATERITE[Math.floor(hash(k, 724) * LATERITE.length)], hash(k, 725) * 3);
         }
         // Mango and cashew trees between the palms.
         if (hash(k, 730) > 0.55) {
@@ -3447,11 +4761,13 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
           const zz = z + hash(k, j + 603) * 9;
           if (dry(x, zz)) trees.add(x, ground(x, zz) + r * 1.3, zz, r, r * 1.1, r, tint(k, j + 604), hash(k, j + 605) * 6);
         }
-        // Rock cuttings on the hill side of the line, clear of the train and of the stations.
+        // Rock in the cutting on the hill side of the line (the cutting is in the land): boulders half sunk in its
+        // slope, clear of the train, the cameras and the stations.
         const atStation = stationPs.some((sp) => Math.abs(sp - k * T) < g.platformLen / 2 + 40);
         if (hash(k, 610) > 0.35 && !atStation) {
-          const r = 2.5 + hash(k, 611) * 4;
-          rocks.add(-6.2 - r, ground(-6.2 - r, z) + r * 0.5, z, r, r * (1.2 + hash(k, 612)), r * 1.6, ROCK[Math.floor(hash(k, 613) * ROCK.length)], hash(k, 614) * 3);
+          const r = 1.6 + hash(k, 611) * 2.6;
+          const x = -9 - r - hash(k, 615) * 6;
+          rocks.add(x, ground(x, z) + r * 0.1, z, r, r * (0.9 + hash(k, 612) * 0.7), r * 1.6, ROCK[Math.floor(hash(k, 613) * ROCK.length)], hash(k, 614) * 3);
         }
         if (hash(k, 620) > 0.965) {
           // A monsoon waterfall streaming down the hillside.
@@ -3488,7 +4804,7 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
     const CELL = q.cell;
     const corridorL = -40;
     const corridorR = right0 + 40;
-    for (let kp = Math.floor((pos - 150) / CELL); kp <= Math.floor((pos + 1050) / CELL); kp++) {
+    for (let kp = Math.floor((pos - backReach(g, 150)) / CELL); kp <= Math.floor((pos + 1050) / CELL); kp++) {
       const p = kp * CELL;
       const th = themeAt(p);
       const dense = (th === "ghat" ? 0.62 : th === "konkan" ? 0.4 : th === "plains" ? 0.07 : th === "town" ? 0.04 : 0) * q.forest;
@@ -3514,6 +4830,36 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
         forest.add(x, y + r * 1.25, z, r, r * (1 + hash(kx, kp + 929) * 0.3), r, tint(kx, kp + 931), hash(kx, kp + 933) * 6);
       }
     }
+    // Grass: thickest close to the track, in patches, out to about 60 m and 260 m ahead (smaller than that it
+    // cannot be seen). Weeds between the two lines; none on the platforms and station yards, in rivers or on roads.
+    grass.begin();
+    const GC = 2.2;
+    const four = g.routeDef.tracks === 4;
+    if (q.grass > 0) {
+      for (let kp = Math.floor((pos - 70) / GC); kp <= Math.floor((pos + 260) / GC); kp++) {
+        const p = kp * GC;
+        const th = themeAt(p);
+        const dens = GRASS_DENSITY[th] * q.grass;
+        if (wet(p)) continue;
+        const nearSt = stationPs.some((sp) => Math.abs(sp - p) < g.platformLen / 2 + 40);
+        const tints = GRASS_TINTS[th];
+        for (let kx = Math.floor(-62 / GC); kx <= Math.floor((right0 + 62) / GC); kx++) {
+          const x = kx * GC + (hash(kx, kp + 1201) - 0.5) * GC;
+          const between = x > -5.5 && x < right0 + 5.5;
+          if (between ? nearSt || four || x < 3.2 || x > right0 - 3.2 : nearSt && x > -32 && x < right0 + 32) continue;
+          const out = x < 0 ? -5.5 - x : x - right0 - 5.5;
+          const want = between ? 0.15 : out < 25 ? 1 : 0.55;
+          const patch = hash(Math.floor(kx / 3), Math.floor(kp / 3) + 1207);
+          if (hash(kx, kp + 1203) > dens * want * (0.35 + patch)) continue;
+          const z = pos - (p + (hash(kx, kp + 1205) - 0.5) * GC);
+          if (!dry(x, z)) continue;
+          const wide = 0.8 + hash(kx, kp + 1209) * 0.8;
+          const tall = (0.45 + hash(kx, kp + 1211) * 0.55) * (th === "plains" ? 1.3 : 1);
+          grass.add(x, ground(x, z) - 0.03, z, wide, tall, wide, tints[Math.floor(hash(kx, kp + 1215) * tints.length)], hash(kx, kp + 1213) * 6.28);
+        }
+      }
+    }
+    grass.end();
     trees.end();
     forest.end();
     palmTrunks.end();
@@ -3532,28 +4878,39 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
 
   const updateStations = (g: LocalGame, clock: number) => {
     const route = g.route;
+    const fest = festNow;
+    holiAt = null;
     const haltIdx = new Map(g.halts.map((h, i) => [h.idx, i]));
     const near = new Set<string>();
     route.forEach((st, i) => {
       const z = zOf(g.stationPos(i));
-      if (z > 450 || z < (lite >= 3 ? -1000 : -1700)) return;
+      if (z > backReach(g, 450) || z < (lite >= 3 ? -1000 : -1700)) return;
       const hi = haltIdx.get(i);
       const h = hi !== undefined ? g.halts[hi] : null;
       const left = h ? h.left : hash(i, 13) > 0.5;
-      const terminus = i === route.length - 1;
+      // A freight running through the last station to the goods yard past it: no buffer stops across its line.
+      const terminus = i === route.length - 1 && !g.yardPast;
       const stTheme = rangeAt(g.routeDef.themes, st.km, "plains");
-      const key = `${st.en}|${left}|${terminus}|${g.platformLen}|${g.emu}|${stTheme}|${modelsVersion()}`;
+      const inLoop = !!h && !(g.siding && hi === g.halts.length - 1) && g.loopBlend(g.stopAt(h)) > 0.5;
+      const key = `${st.en}|${left}|${terminus}|${g.platformLen}|${g.emu}|${stTheme}|${fest}|${inLoop}|${modelsVersion()}`;
       near.add(key);
       let sv = stations.get(key);
       if (!sv) {
-        sv = buildStation(st, left, terminus, g.platformLen, g.emu, stTheme);
+        sv = buildStation(st, left, terminus, g.platformLen, g.emu, stTheme, fest, inLoop);
         stations.set(key, sv);
         world.add(sv.group);
       }
       sv.group.visible = true;
       // A halt your train is routed into the loop for: its platform is beside the loop line.
-      sv.group.position.set(h && g.loopBlend(g.stopAt(h)) > 0.5 ? STN_LOOP_X : 0, 0, z);
+      // (Not the last halt of a freight: its stop is in the goods siding, off beside or past the platform.)
+      sv.group.position.set(inLoop ? STN_LOOP_X : 0, 0, z);
+      if (fest === "holi" && z < 90 && z > -260 && (!holiAt || Math.abs(z) < Math.abs(holiAt.z))) holiAt = { x: sv.group.position.x, z, side: sv.side };
       for (const o of sv.fixed) o.position.x = o.userData.baseX - sv.group.position.x;
+      // The stop lamp: for the halt you are running into, by the distance to the mark; green while you stand there.
+      if (h && hi !== undefined && hi === g.next && g.phase === "run") {
+        const togo = g.stopAt(h) - g.pos;
+        sv.stopLamp.color.set(togo > 60 ? 0x222222 : togo > 2.5 ? 0xffb020 : togo >= -2.5 ? 0x3ddc84 : 0xff3030);
+      } else sv.stopLamp.color.set(h && hi !== undefined && hi === g.next - 1 && g.phase === "dwell" ? 0x3ddc84 : 0x222222);
       // The crowd walks to the doors during your dwell; a few are left waiting once you've gone.
       if (h && hi !== undefined && hi === g.next - 1 && g.phase === "dwell") {
         animateCrowd(sv, z, g, clock);
@@ -3561,9 +4918,13 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
         return;
       }
       const gone = h && hi !== undefined && (hi < g.next - 1 || (hi === g.next - 1 && g.phase !== "dwell")) ? 1 : 0;
-      if (gone !== sv.lastCount) {
-        sv.lastCount = gone;
-        sv.people.update(sv.crowd.filter((c) => !gone || c.stay).map((c) => ({ x: c.x, y: PLAT_Y, z: c.z, look: c.look, ry: c.ry })));
+      // Within sight the people on the move walk every frame; further off the platform stands still.
+      const live = Math.abs(z) < 700;
+      if (live || gone !== sv.lastCount) {
+        sv.lastCount = live ? -3 : gone;
+        const list: Person[] = sv.crowd.filter((c) => !gone || c.stay).map((c) => ({ x: c.x, y: PLAT_Y, z: c.z, look: c.look, ry: c.ry }));
+        for (const w of sv.walkers) list.push(walkerAt(w, clock));
+        sv.people.update(list);
       }
     });
     for (const [key, sv] of stations) {
@@ -3577,12 +4938,12 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
   };
 
   const updateTrackside = (g: LocalGame) => {
-    const key = `${g.up}|${g.fast}|${g.duty}`;
+    const key = `${g.up}|${g.fast}|${g.duty}|${g.siding?.end}`;
     if (key !== dutyKey) {
       dutyKey = key;
       boardPts = [];
       let prev = g.limitAt(0);
-      for (let p = 0; p < g.lineEnd + 200; p += 10) {
+      for (let p = 0; p < Math.max(g.lineEnd, g.siding?.end ?? 0) + 200; p += 10) {
         const lim = g.limitAt(p);
         if (lim !== prev) boardPts.push({ pos: p, lim });
         prev = lim;
@@ -3591,7 +4952,7 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
     let bi = 0;
     for (const b of boardPts) {
       const z = zOf(b.pos);
-      if (z > 60 || z < -1200 || bi >= speedBoards.length) continue;
+      if (z > backReach(g, 60) || z < -1200 || bi >= speedBoards.length) continue;
       const sb = speedBoards[bi++];
       sb.g.visible = true;
       sb.g.position.set(-3.1, 0, z);
@@ -3638,7 +4999,7 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
       sv.callOn.mat.color.set(lit ? 0xffffff : 0x2a2a2a);
       sv.callOn.glow.visible = lit;
     });
-    const mbase = Math.floor((g.pos - 300) / MAST_GAP);
+    const mbase = Math.floor((g.pos - backReach(g, 300)) / MAST_GAP);
     const four = g.routeDef.tracks === 4;
     for (const o of fastLines) o.visible = four;
     for (const [list, on] of [
@@ -3755,14 +5116,16 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
         if (level !== quality) setQuality(level);
       }
       // Screenshot scripts (#showroom in the address) reach the game to set up a shot.
-      if (showroom) Object.assign(window, { localGame: g, localScene: scene, localCamera: camera, localRes: { resScale, lite, frameAvg: Math.round(frameAvg), ratio: renderer.getPixelRatio() } });
+      if (showroom) Object.assign(window, { localGame: g, localScene: scene, localCamera: camera, localRes: { resScale, lite, postLite, frameAvg: Math.round(frameAvg), ratio: renderer.getPixelRatio() } });
       const portrait = view.w < view.h;
       origin = g.pos;
       const theme = rangeAt(g.routeDef.themes, g.kmAt(g.pos), "plains");
       // The hour of the train's clock: evening colours at dusk and dawn and through the night.
       const hour = (g.skyClock / 3600) % 24;
       setWeather(g);
-      setSky(hour >= 17 || hour < 6, theme !== "suburban", theme === "plains" || (theme === "town" && g.routeDef.id === "agra"));
+      // Evening (the platform lamps, lit windows, the headlight by default) by the sun: from about 5:50 pm, when it is
+      // low, to about 6:30 am.
+      setSky(bodyDir(hour, 6.1, 12.1, 1.2, tmpDir).y < 0.1, theme !== "suburban", theme === "plains" || (theme === "town" && g.routeDef.id === "agra"));
       applyWeatherSky(g);
       // Dusk to dawn: the platform lamps and the coach windows come on.
       const lit = !!evening;
@@ -3774,11 +5137,12 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
       }
 
       const dest = g.route[g.route.length - 1].en.toUpperCase();
-      const tk = `${dest}|${g.fast}|${JSON.stringify(g.rake)}|${modelsVersion()}`;
+      const id = g.identity;
+      const tk = `${dest}|${g.fast}|${JSON.stringify(g.rake)}|${modelsVersion()}|${id.no}`;
       if (tk !== trainKey) {
         trainKey = tk;
         release(train);
-        train = g.emu ? buildTrain(dest, g.fast) : buildRake(g.rake, `${g.route[0].en.toUpperCase()} - ${dest}`, true);
+        train = g.emu ? buildTrain(dest, g.fast) : buildRake(g.rake, `${g.route[0].en.toUpperCase()} - ${dest}`, true, { en: `${id.no} ${id.en}`.trim(), hi: id.hi });
         followPoints(train);
         lightWindows(train, lampsOn);
         scene.add(train);
@@ -3799,11 +5163,38 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
       // Coupling up: the coaches stand back by the gap while the engine backs on.
       const rakePart = train.userData.rake as THREE.Object3D | undefined;
       if (rakePart) rakePart.position.z = g.coupleGap;
+      // The Inside view: the room of the coach you stand in (built for it; the local has its own), and the coaches'
+      // see-through-the-window shells taken away meanwhile.
+      const ic = g.view === "inside" && g.phase !== "done" && !g.ghost ? g.insideCoach : null;
+      const roomKey = ic && ic.id !== "emu" ? `${trainKey}|${ic.z}` : "";
+      if (roomKey !== insideKey) {
+        if (insideObj) release(insideObj);
+        insideObj = null;
+        insideKey = roomKey;
+        if (ic && roomKey) {
+          insideObj = insideRoom(ic.len, ic.id, ic.label, ic.floor);
+          insideObj.position.z = ic.z;
+          (rakePart ?? train).add(insideObj);
+          followPoints(insideObj);
+        }
+      }
+      const shellKey = `${trainKey}|${!!ic}`;
+      if (shellKey !== shellsFor) {
+        shellsFor = shellKey;
+        train.traverse((o) => {
+          if (o.userData.insideShell) o.visible = !ic;
+        });
+      }
       // The driver's seat: in the EMU's cab, the electric's cab behind its nose, or the diesel's cab behind the short hood.
       const eye = g.emu ? { y: BODY_Y0 + 1.9, z: 2.1 } : eyeOf(g);
       const cabSet = g.emu ? emuCab : locoCabs[cabOf(g)];
       // Light bounced off the ground takes its colour: red laterite in the Konkan, green in the ghats.
-      hemi.groundColor.set(evening ? "#3a3040" : theme === "konkan" ? "#8a5a40" : theme === "ghat" ? "#5f6a45" : theme === "plains" ? "#8f8762" : "#7d7262");
+      hemi.groundColor.set(theme === "konkan" ? "#8a5a40" : theme === "ghat" ? "#5f6a45" : theme === "plains" ? "#8f8762" : "#7d7262");
+      lightBySun();
+      // In fog the light is grey and comes from all round.
+      if (g.weather === "fog") hemi.color.set("#dfe4ea");
+      skyLight(hour, g.weather, hemi.groundColor);
+      hemi.groundColor.lerp(tmpCol.set("#3a3040"), 1 - smooth(-0.14, 0.28, sunDir.y));
       windTime.value = clock;
       if (waterMat.normalMap) {
         waterMat.normalMap.offset.x = (clock * 0.004) % 1;
@@ -3864,6 +5255,7 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
       headBeam.position.x = noseX;
       headBeam.target.position.x = noseX;
       ballastTex.offset.y = (g.pos / SLEEPER_TILE) % 1;
+      for (const p of ballastPhotos) p.offset.y = (g.pos / PHOTO_TILE) % 1;
       // The sleepers slide with the train, one spacing at a time.
       for (const sg of sleeperGroups) sg.position.z = ((g.pos % SLEEPER) + SLEEPER) % SLEEPER;
 
@@ -3887,7 +5279,15 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
         updateOthers(g);
         updateTraffic(g);
       }
-      updateStationLoops(g);
+      updateStationLoops(g, dt);
+      updateGoodsYard(g, dt);
+      updateShed(g, dt);
+      updateRival(g, clock);
+      updateFestival(g, dt);
+      updateEvents(g, clock);
+      updateOvertaker(g);
+      updateCrossing(g);
+      updateCollision(g, dt);
       // Through the points into a loop and back: the world slides across under the train.
       const front = g.loopBlend(g.pos);
       world.position.x = -STN_LOOP_X * front;
@@ -3942,7 +5342,7 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
             sigDist: sig ? sig.dist : 0,
             clock: fmtClock(g.clock).slice(0, 8),
             cls: spec.cls,
-            number: `TRAIN ${g.identity.no}`,
+            number: g.freight ? "GOODS TRAIN" : `TRAIN ${g.identity.no}`,
             diesel: g.diesel,
             kavachOn: kv.on,
             kavachState: kv.state,
@@ -3960,14 +5360,14 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
         cabSet.brake.rotation.y = Math.min(0, g.notch) * 0.22;
       } else poseDesk(locoCabs[cabOf(g)].desk, g.notch, g.locoBrakeApplied);
       // Sunlight from the sun's place in the sky (warm when it is low); moonlight, pale blue, at night. Never
-      // lower than about 20 degrees, so the shadows stay readable.
+      // lower than about 13 degrees, so the shadows stay readable: long at sunrise and sunset, short at noon.
       const byDay = sunDir.y > -0.03;
       const lightDir = tmpDir.copy(byDay ? sunDir : moonDir);
-      lightDir.y = Math.max(lightDir.y, 0.36);
+      lightDir.y = Math.max(lightDir.y, 0.22);
       lightDir.normalize();
       sun.target.position.set(0, 0, -30);
       sun.position.copy(lightDir).multiplyScalar(100).add(sun.target.position);
-      if (byDay) sun.color.set("#ffae6a").lerp(tmpCol.set(evening ? "#ff9a5a" : "#fff1d6"), Math.max(0, Math.min(1, sunDir.y / 0.4)));
+      if (byDay) sun.color.set("#ff7a3a").lerp(tmpCol.set("#ffd29a"), smooth(0, 0.18, sunDir.y)).lerp(tmpCol.set("#fff4e2"), smooth(0.15, 0.5, sunDir.y));
       else sun.color.set("#a9bcff");
 
       // Camera: cab, chase or side view; an orbit for the menu, the end of a duty and the hub preview.
@@ -4037,6 +5437,20 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
         const pitch = -0.06 + lookPitch;
         look.set(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)).multiplyScalar(20).add(want);
         fov = (portrait ? 78 : 62) / z;
+      } else if (mode === "inside" && g.insideCoach) {
+        // Standing at the front end of a coach, looking down the aisle at the passengers (drag to look round; the
+        // slider picks the coach). It goes with the train through the points.
+        const c = g.insideCoach;
+        // Past the vestibule partition (2-3.5 m in on the LHB coaches), in the saloon.
+        const along = c.z + 4.0 + (g.emu || g.trainset ? 0 : g.coupleGap);
+        const si = Math.min(SHIFT_N - 1, along / trainShiftStep.value);
+        const i0 = Math.floor(si);
+        const sx = trainShift.value[i0] + (trainShift.value[Math.min(SHIFT_N - 1, i0 + 1)] - trainShift.value[i0]) * (si - i0);
+        want.set(sx, c.floor + 1.6, along);
+        const yaw = Math.PI + lookYaw;
+        const pitch = -0.12 + lookPitch;
+        look.set(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)).multiplyScalar(10).add(want);
+        fov = (portrait ? 84 : 72) / z;
       } else if (mode === "rear") {
         // From the last coach, watching the line run away behind.
         const tail = g.trainLen + 1.2 + g.coupleGap;
@@ -4095,6 +5509,14 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
         want.set(-Math.sin(a) * D, 3.2 + lookPitch * 10, Math.cos(a) * D).add(look);
         fov = portrait ? 70 : 55;
       }
+      // In a cutting or beside a hill the chase, side and drone cameras come in, like the free one, rather than
+      // look at the train through the ground; and no outside camera ever sinks into the land.
+      if (mode === "chase" || mode === "side" || mode === "top") {
+        const share = Math.max(0.35, groundShare(look, want));
+        freeArm += (share - freeArm) * Math.min(1, snap ? 1 : dt * (share < freeArm ? 14 : 2.5));
+        want.lerpVectors(look, want, freeArm);
+      }
+      if (mode !== "cab" && mode !== "window" && mode !== "rear" && mode !== "inside") want.y = Math.max(want.y, land.surface(want.x - bendAt(want.z), origin - want.z) + 1.4);
       camera.fov = Math.max(14, Math.min(100, fov));
       // From the driver's seat the electric's nose is hidden: the cab interior frames the windscreen.
       const nose = train.getObjectByName("nose");
@@ -4105,17 +5527,23 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
       // In the showroom (full-screen Garage), frame it in the see-through space on the right.
       if (g.ghost && !portrait && view.w > 820) camera.setViewOffset(view.w, view.h, menuCamera.showroom ? -view.w * 0.3 : -view.w * 0.2, 0, view.w, view.h);
       else if (camera.view) camera.clearViewOffset();
-      const k = snap || mode === "cab" || mode === "track" || mode === "window" || mode === "rear" || mode === "free" ? 1 : Math.min(1, dt * 4);
+      const k = snap || mode === "cab" || mode === "track" || mode === "window" || mode === "inside" || mode === "rear" || mode === "free" ? 1 : Math.min(1, dt * 4);
       camPos.lerp(want, k);
       camLook.lerp(look, k);
       camera.updateProjectionMatrix();
       camera.position.copy(camPos);
+      // The camera shakes with a collision, the harder the faster it was.
+      if (g.collision) {
+        const sh = Math.max(0, 1 - g.collision.t / 1.6) * Math.min(1, 0.25 + g.collision.kmh / 60) * 0.45;
+        camera.position.x += (Math.random() - 0.5) * sh;
+        camera.position.y += (Math.random() - 0.5) * sh;
+      }
       camera.lookAt(camLook);
       // An outside camera inside a tunnel's hill sees a cutaway: that hill and the lining are hidden.
       for (const tn of tunnels) {
         if (!tn.t.visible) continue;
         const half = tn.lining.scale.z / 2 + 40;
-        const inHill = mode !== "cab" && mode !== "window" && mode !== "rear" && Math.abs(camPos.z - tn.t.position.z) < half && camPos.x > -60 && camPos.x < DOWN_X + 60;
+        const inHill = mode !== "cab" && mode !== "window" && mode !== "inside" && mode !== "rear" && Math.abs(camPos.z - tn.t.position.z) < half && camPos.x > -60 && camPos.x < DOWN_X + 60;
         // The free camera can swing round anywhere: inside the hill's cone itself, it goes too.
         const hp = tn.hill.getWorldPosition(armHit);
         const hs = tn.hill.scale;
@@ -4209,7 +5637,9 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
         camera.getWorldDirection(fogDir);
         const limit = scene.fog.far + 150;
         for (const c of world.children) {
-          if (!c.visible) continue;
+          // Groups whose parts are moved about each frame (the loop, siding and shed tracks): the bounds measured once
+          // would stay where the parts first were, and a loop first seen 2 km ahead was never drawn under the train.
+          if (!c.visible || c.userData.movingParts) continue;
           const b = fogBounds(c);
           if (!b) continue;
           fogAt.setFromMatrixPosition(c.matrixWorld).add(b.center).sub(camera.position);
@@ -4219,10 +5649,17 @@ export async function createLocalScene(canvas: HTMLCanvasElement): Promise<Scene
           }
         }
       }
-      renderer.render(scene, camera);
+      if (postWanted()) renderPost(dt);
+      else {
+        lampMats().poolMat.opacity = 1;
+        renderer.render(scene, camera);
+      }
       for (const c of fogged) c.visible = true;
     },
     dispose() {
+      dropPost();
+      envTarget?.dispose();
+      pmrem.dispose();
       disposeTree(scene);
       renderer.dispose();
       // Free the GPU context now when the page is gone (otherwise each visit to the hub and back leaves one

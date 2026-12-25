@@ -258,8 +258,12 @@ back by the gap; their wheels stay still. A duty saved while coupling resumes co
 
 **Engine change** (Settings > Engine change on the way, on by default): on about half the loco-hauled duties, one of
 the big stations between the ends is where the engine changes (a chip shows which: ENGINE CHANGE AT ...). After the
-stop the old engine is uncoupled for the shed (5 s), and you are in the relief engine 90-140 m ahead, to back on and
-do the brake test as at the start. The relief is the same kind, so it suits the line (WAP-7 ↔ WAP-5, WAP-4 → WAP-7,
+stop the old engine is uncoupled for the shed (5 s), and you are in the relief engine 115-150 m ahead. The old engine
+then leaves by itself (`oldLoco` in engine.ts, drawn by `updateShed` in scene3d.ts): a toot, it pulls away from the
+head of the coaches (0.8 m/s² up to 43 km/h), over facing points 5 m ahead onto the shed line on the left (a 60 m
+turnout, the line running on 900 m; the land level and the scenery kept off it), past your new engine and away out
+of sight. You are held (WAIT: OLD ENGINE TO THE SHED) until it is off your line, about 15 s; then you back on and
+do the brake test as at the start. No engine change at a halt you are routed into the loop for. The relief is the same kind, so it suits the line (WAP-7 ↔ WAP-5, WAP-4 → WAP-7,
 WAG-9 ↔ WAG-12, WAG-7 → WAG-9, WDM-3A ↔ WDP-4D, WDG-4 → WDM-3A), in another of its liveries where it has one, drawn
 with the same models as in the garage. Later halts are due 150 s later to allow for it. A saved duty keeps the
 engine that took over.
@@ -361,6 +365,302 @@ Most of a frame's time is three.js work per object drawn, so the scene keeps the
   signals kilometres off; `fogBounds` in scene3d.ts). Small groups with lamps that shine through the fog (signals) stay.
 
 Mumbai-Pune cab view: about 704 draws a frame before, 616 after; Delhi-Agra 429 to 354.
+
+## Photo textures
+
+`public/textures/` holds photographed surfaces from ambientCG (CC0, see its CREDITS.md), as WebP (about 1 MB in all):
+ballast (1.2 m of stones a repeat, scrolling with the train), a greyscale ground detail with its relief (multiplied
+over each area's own colours, so the Konkan stays red and the ghats green), platform concrete and the canopy's
+corrugated roof (both sized in metres, one shared material for every station). `photo-tex.ts` loads them in the
+background (`whenPhoto`); until one arrives, or if it cannot be had, the drawn texture stays. The service worker
+caches them at install; the platform bundles carry them.
+
+The ground photo repeats every 7 m, and from high up its tiles lined up into a grid and rings round the camera.
+The land's shader (`unTile` in landscape.ts) reads it, and its relief, twice: at its own size and 2.7 times larger
+turned 37 degrees, blended in patches by slow noise, so no repeat lines up; past about 60 m the fine detail fades to
+its average and the relief flattens, leaving the land's own colours to carry the distance.
+
+The platform canopy covers the middle of the platform only: up to 220 m at a big station, 90 m at a wayside halt
+(over the whole 600 m platform it read as one long grey slab).
+
+## Light and sky
+
+The light follows the sun's height every frame (`lightBySun` in scene3d.ts), not a day and an evening preset:
+full sun from about 20 degrees up, dimmer and orange as it sinks, the blue hour after sunset, and moonlight by the
+moon's real phase at night. The sun's shadows go down to about 13 degrees, so they are long at sunrise and sunset.
+The fill light takes the sky's colours, and the exposure opens a little in the dark. Rain and fog scale it.
+
+Reflections and the light in the shade come from the sky itself (`skyLight`): the sky dome's shader, with the
+area's ground colour below the horizon, is blurred into the scene's environment map (PMREM, 128 px). It is redrawn
+when the sky's clock moves about 5 minutes, or the weather or the area changes; not every frame. The sky shader
+adds a little noise so its gradient does not band on 8-bit screens.
+
+The far skyline (hills or a city) has a day and an evening painting with the same outlines; its material holds both
+and blends them by the sun's height (`skyEve`), from about 5:30 pm to dusk at about 6:20, and back at dawn. The
+evening switch (platform lamps, lit windows, the headlight's default) follows the sun too: on when it is below
+about 6 degrees, from about 5:50 pm to 6:30 am, not at a fixed 5 pm.
+
+## Graphics levels
+
+Settings > Graphics: Auto (the default), Low, Medium, High, Ultra (`QUALITY` in scene3d.ts). Auto picks High, or
+Medium on a weak device, and never Ultra. Ultra is High with a 4096 px shadow map and post-processing: the scene is
+drawn into a 4x multisampled HDR picture, then bloom (faint by day, stronger at night and in tunnels), the tone
+mapping (OutputPass) and a grade (a soft vignette, 8% more colour). It is built only when Ultra is first used. If
+frames run slow, the post-processing is the first thing turned off, and the last to come back. Screen-space ambient
+occlusion (GTAOPass from depth) was tried: in this open scenery it was faint and noisy for 4-5 ms, so it is not used.
+On a phone the Graphics row stacks, the five buttons in one line under its text.
+
+## Inside the coach, names and numbers
+
+The Inside view (after Window seat; `inside` in engine.ts) stands you in a passenger coach, 4 m in from its front
+end (past the LHB model's vestibule partition), looking down the aisle at the passengers; drag to look round, and
+the Engine-Last coach slider picks the coach (`seatedCoaches`: every coach with seats, general, sleeper and all the
+AC classes, the Vande Bharat's cars, a local's middle cars). It is skipped on a freight. For that coach a room is
+built round you (`insideRoom` in stock3d.ts): light walls with a row of windows each side, the ceiling and its light
+strips, upper berths in the sleeper (red) and AC sleeper (blue) coaches, luggage racks in the rest, and the coach's
+code and class on the far end wall; the see-through-the-window shells of the coaches are hidden meanwhile. The
+Mumbai local keeps its own inside.
+
+Coach codes (H1 first AC, A1 second AC, B1 third AC, S1 sleeper, C1 chair car, GN general, PC pantry, EOG power
+car) are used in the Inside view and the passenger counts; there are no code plates on the coach sides (taken off at
+your request), and no class plates on the engines. The power car carries the train's name along its side, in Hindi
+and English (for example 12123 Deccan Queen). The engine from the WAG-9 model has a number painted on its sides
+(32008 in the model, whatever the class): it is painted over with the engine's own (`renumber` in stock3d.ts: WAP-7
+30285, WAG-9 31123, WAP-5 30012...), found in the model's lettering and covered in the body colour. The garage pictures of the WAP-7, WAG-9 and WAP-5
+(public/stock-hd, rendered from the same model) were rendered again with the numbers painted (`PIC_VERSION` 15), their
+colour matched to the other pictures.
+
+## Career
+
+Menu > Career (`career.ts`): a driver's way up through five grades, Assistant Loco Pilot (Mumbai locals and an
+all-stops passenger), Loco Pilot (Goods) (freight on the plains, the Konkan and the Bhor Ghat), Loco Pilot
+(Passenger) (the Godan and Goa Expresses, a night mail), Loco Pilot (Mail/Express) (Deccan Queen, Tulsi Express, the
+monsoon Konkan) and Senior Loco Pilot (Rajdhani, Gatimaan, Vande Bharat); then Chief Loco Inspector. Each grade has
+three named duties; a duty passes when it ends with grade B or better, and passing all three promotes you (+200
+coins) and opens the next grade. A career duty sets the route, the train and the rake like a famous run, and its own
+weather or hour where it has one (over Settings, for that duty only). The logbook counts every duty driven: duties,
+kilometres, perfect stops and incidents (lifelines used). Saved on the device (`yatra-career`). Start career afresh, at the foot of
+the Career panel, asks once more in the panel and then clears every grade passed and the logbook (coins, XP and
+badges stay).
+
+## Direction
+
+Play > Depart > Direction (`directionPref`): up (the route as listed, the default) or down (back the other way, for
+example Agra Cantt → H. Nizamuddin). Quick play, the home card and the duty card follow it: a named train shows its
+return number (12279 for the 12280 Taj Express), the duty card the stretch you drive, and down duties leave at the
+evening hour of the timetable (or the Day / Night pick). Famous runs and career duties always start up. After a duty
+the next one still runs back the other way.
+
+The menus say less: each setting has a few words under it, the route list has no paragraph under it, and the home
+card shows only the train, its ends and its make-up. Routes cards give the line, the name, stations, km and tunnels and a Drive
+button (no paragraph); the Garage drops its captions (the service note, the freight note, the route name beside the
+ends); a locked career duty shows its name only.
+
+## Sharpness
+
+Settings > Sharpness (`sharpPref`: Off, Low the default, High; Medium graphics and up): a contrast-adaptive sharpen
+(`SHARPEN_SHADER` in scene3d.ts, after AMD's FidelityFX CAS) as the very last step. Each pixel is pushed away from its
+four neighbours, less where the contrast is already high, so rails, sleepers, ballast, lettering, windows and leaves
+come out crisp without halos or grain in the sky. On Ultra it follows the grading; on Medium and High a light chain
+draws the scene into the same multisampled HDR picture, tone maps it and sharpens (no bloom or grading). When frames
+run slow it is the first thing turned off, as Ultra's post-processing is, and it comes back last. The photo
+textures (ground, ballast, platforms, canopy roofs: `photo-tex.ts`) use 16x anisotropic filtering (capped at what the
+device supports), so the track and the ground stay sharp far ahead instead of blurring where they slope away.
+
+## Windows inside the local
+
+The Mumbai local's room (`coachInside` in stock3d.ts, with the car's window openings) has its side walls cut at every
+window of the body (`EMU_WIN_LO` to `EMU_WIN_HI`), with a sill, head and jambs out to the skin. From the Inside view
+you see out through the open, barred windows as well as the doorways.
+
+## Ghost race
+
+Settings > Ghost race (on by default; `bestrun.ts`): the best run of each duty (the route, the direction, the service
+and the engine) is kept on the device with the train's position every two seconds (`yatra-best|<duty>`). Drive that
+duty again and a see-through, shimmering copy of your engine (the whole set for an EMU or a Vande Bharat) replays the
+best run on your line, thinner when it is just ahead of the cab. The HUD shows `GHOST n m AHEAD` or `BEHIND`.
+At the end of the duty a higher score than the ghost's becomes the new ghost (`GHOST BEATEN`), otherwise the report
+compares the two runs' score and time. A resumed duty is never saved as a best (only part of it was driven).
+
+## Festivals
+
+Settings > Festival (`festival.ts`): Auto (by today's date), Off, or one festival to see now. The stations dress
+for it (`festivalDecor` in scene3d.ts): strings of coloured bulbs along every canopy edge (lit at night, with the
+bloom on Ultra), and
+
+- Diwali (three days before to two after; dates to 2028): lanterns under the canopy, clay diyas along the back of the
+  platform, rangoli on the floor, and fireworks after dark, thick over a station ahead and now and then over the line.
+- Holi (the day and the day before): pennant bunting, colour powder on the platforms and puffs of colour thrown up
+  over the crowd by day.
+- Christmas (20 December to 1 January): star lanterns, a tree on the platform, and New Year's fireworks on 31 December
+  and 1 January (always, when Christmas is picked in Settings).
+- 15 August and 26 January (three days around each): tricolour bunting and the national flag on a pole.
+
+## Side collisions at crossovers
+
+A situation (Settings > Situations, not on the Mumbai local): at a big station the home signal is held at danger
+while a light engine (a WDG-4) crosses over in front of you, from your line to the other main line by the
+crossover past the signal (`crossMove` in engine.ts, drawn by `updateCrossing` in scene3d.ts). The station master
+radios as you come within 3 km. It stands foul of your line until you stand at the home signal; then it runs
+across at 11 km/h and, once its rear is clear of your line, the signal clears ("Light engine is clear"). Pass the
+signal at danger (only possible with Kavach off) and you hit it side-on: above 8 km/h a collision (the same
+dust, debris, jolt and shake; the incident `crossing`), slower a buffer touch (−200).
+
+Station loops always show their track: the loop, siding and shed tracks move their pieces about each frame, and
+the fog check had kept the bounds where a loop was first seen (2 km ahead), so a loop near the start of a duty
+could be left undrawn under the train. They are left out of that check, there are four loop sets (nearest
+first), and the land beside each loop is level. Routed into a loop, a big station is drawn with only the loop's own platform
+(`inLoop` in buildStation): the other one stood over the main line's track once the station shifted across.
+
+The rear view (from the last coach) keeps what you have passed: the land, buildings, villages, trees, masts,
+boards and stations reach back the train's length and 800 m more (`backReach`), not the few hundred metres behind the
+engine as in the other views. The overhead wires (2-3 cm thick, thinner than a pixel from the chase or drone
+camera) also get a hairline each, always a pixel wide.
+
+## Collisions and stop markings
+
+With Kavach on, passing a red signal is an incident at once (as before). With Kavach off (Settings), nothing stops the
+train but the driver: passing red costs 500 and control radios you to stop, and the block ahead may hold a train. Run
+into the back of a train on your line (`checkCollision` in engine.ts) above 8 km/h and it is a collision: the camera
+shakes, your train jolts, the train ahead is shoved a little and rocks, a cloud of dust and smoke billows up and
+debris flies (`updateCollision` in scene3d.ts); after about 3 s the incident screen (a lifeline puts you back with
+the line ahead cleared). Slower, you only buffer up against it (−200).
+
+Every platform has the driver's stop markings beside the STOP board: the distance painted on the platform edge at 50,
+25, 10 and 5 m (black on yellow), a white STOP bar at the mark, and the stop lamp on a post: off far out, amber from
+60 m, green within 2.5 m of the mark (and while you stand there), red past it.
+
+## Living stations
+
+Platforms are busy all the time (`Walker` and `walkerAt` in scene3d.ts, drawn with the crowd's instanced `People`):
+porters in red with trunks on their heads, a vendor with a fruit basket, the chaiwala with his kettle (walking 11 s of
+every 15, then standing turned to the train), and passengers walking up and down, each pacing a stretch of the
+platform. Within about 700 m of the camera they move every frame; further off the platform stands still. In the
+last 7 s before your train leaves a late passenger sprints along the platform for a door, and stray dogs sleep by
+the back wall. After running into cattle or people the train makes an emergency stop (the brakes as for the alarm
+chain) and the guard inspects it for about 18 s before you go on (`stepInspection` in engine.ts).
+
+## Menus kept short
+
+The menus show what matters: no long subtitles under the page titles, the engine as its name, its power, top speed
+and weight (no tractive effort, length or wheel arrangement), the engine cards as power and top speed, the coach
+page without its explanations. On phones (on their side or upright) the headings, tabs and map are smaller, and the
+long descriptions (settings, routes, notes) are left out; the Garage's engine picture is kept short.
+
+## Cab switches on screen
+
+The switches are always out (no more folding them away), each a picture with its name under it (`DashSwitch.icon`,
+drawn by `DashIconSvg` in game-shell.tsx): ENGINE START/STOP, DYN BRAKE and LOCO BRAKE in a row over the HUD's
+console, bottom left; SAND, HEAD, FLASHER, WIPER, PHOTO and MAP in a 3 x 2 grid beside the controller, over HORN and
+VIEW. The reverser is a key on the controller's left at the top (`group: "lever"`, passed into `Lever` as its
+child): F above, R below, the knob at the one selected, green forward and amber in reverse (X still works).
+
+## Situations and the control radio
+
+Settings > Situations and control radio (on by default). The cab radio (`radio` in engine.ts, a panel over the stop
+marker bar with a crackle and a beep) carries messages from CONTROL, the GUARD and the STATION MASTER. Planned per
+duty (`planSituations`), never in the title-screen demo:
+
+- **Overtaken in a loop** (about half the loco-hauled duties): about 2.5 km before an intermediate halt control tells
+  you to take the loop there; the Rajdhani Express is close behind. At the halt your starter is held at danger, and
+  the Rajdhani (`overtaker`, drawn on the main line beside you) comes up from a kilometre back at 110 km/h and runs
+  past with its horn; once its tail is past the starter, the starter clears and the station master gives you right
+  away. Later halts are due 150 s later.
+- **Platform change** (about a third): about 2 km before a halt's home signal you are switched to platform 3, the
+  loop line (not when the points are already near, nor at the engine-change halt).
+- **Alarm chain pulled** (about 40%, not on a freight): between stations the brakes come on through the train
+  (about 0.55 m/s² more, the power cut); standing, the guard walks to the coach and resets it in about 22 s.
+- **Running late**: leaving a halt more than 2 minutes late on the forecast, control asks you to make up time; reach
+  the next halt on time (within 20 s) for +150.
+
+## Events on the way
+
+Settings > Events on the way (on by default): one or two a duty (`events` in engine.ts, drawn by `updateEvents` in
+scene3d.ts), well clear of stations, tunnels, bridges, level crossings, track work and the goods siding, and never in
+the lessons or the title-screen demo. A red chip shows what is ahead and how far once you are warned.
+
+- **Cattle on the line** (or, on the Mumbai suburban section, **people crossing the tracks**): warned 650 m ahead.
+  The horn within 550 m sends them off the line (+40 if it was in good time, over 150 m out); stopped short of them,
+  they wander off after about 8 s. Running into them above 5 km/h costs 250 and comfort.
+- **A fallen tree, or boulders** in the ghats and the Konkan: a trackman with a red flag 1 km before it, 30 km/h from
+  him until the train is past it. Stop short (within 220 m) and a gang in orange clears it in about 18 s (+100); the
+  flag turns green. Reaching it at walking pace costs 100 and the gang clears it; above 12 km/h it is an incident
+  (a lifeline puts you back with the line cleared).
+
+The quick fixes with it: the point machine is heard (a whirr and a clunk) when points move within about 350 m of the
+camera; after dark the passengers are lit by the coach lights; dusk is less red (less of the sky's colour in the fill
+and the sky light); on Ultra the lamps' pools of light on the platforms are fainter (in HDR they added up larger and
+orange).
+
+## Points and the goods siding
+
+Every set of points has switch blades that move (`pointsSet` and `throwPoints` in scene3d.ts): lying for the
+straight road, thrown about 12 cm across for the diverging one, at the point machine's pace (about 2.5 s). Points
+on your route are set from 300 m before the train reaches them until its rear has cleared them: the loop
+lines' facing and trailing points and the goods siding's. Crossovers at big stations lie for the straight road.
+
+A freight duty ends in a goods siding before the last station (`siding` in engine.ts) where there is room: the
+nearest stretch, up to 1.5 km back from 250 m short of the last platform, clear of every station on the way
+(stopping or not), tunnels and bridges, and long enough for the whole train clear of the points (its length, the
+150 m turnout and 80 m). Its own home signal (HOME GOODS) shows yellow with the route indicator; 30 km/h over the
+points, 15 km/h in the siding. The berth is judged by the gap to the buffer stop: the target is 4 m short
+(`BERTH`), and within 2 m of it scores +300; the stop counts only within 16 m of the mark, so a stop well short is
+a pause to creep up. Touching the buffers gently costs 100; above about 5 km/h it is a crash. The yard: the siding
+off facing points on the left, a buffer stop with its red lamp and a STOP board, and a second road off its own
+points with a rake of covered wagons stabled on it; the land is level there and the scenery kept off. Other
+duties, and a freight with no room for a siding, end at the platform.
+
+Where the roomy rule finds nothing, two closer ones are tried: 120 m short of the platform, 80 m from stations,
+tunnels and bridges, up to 6 km back; then 60 m, 60 m and only 30 m spare beyond the train. A freight also runs
+through (does not halt at) any station under 2.5 km before the last (Shivajinagar before Pune, Pratapgarh before
+Sultanpur). Going up, every freight route now has its siding: Agra, Konkan, Dudhsagar, Nashik, Prayagraj and
+Chennai, the long freight too. Going down, every freight has one too: a through station at the end (Madgaon Jn, Kalyan, Chiplun, in
+`YARD_PAST`) has its yard just past it, as Pune does; Chennai Central, a terminus with stations close all the way in,
+has its yard beside a small station the freight runs through, on the side away from that station's platform (the left;
+the other main line is on the right). A goods train never runs into a passenger terminal (CSMT, LTT:
+`PASSENGER_TERMINI`): bound for one, its duty ends at Kalyan's goods yard instead (Pune → Kalyan over the ghat,
+Sultanpur → Kalyan), and going up it starts there (Kalyan → Pune, Kalyan → Sultanpur): `freightStations` in routes.ts,
+used by the duty and by the menu's train card, which also names a freight a goods train whatever service is picked. In the game too a freight has no
+passenger train number (`identity` in engine.ts: "Goods train", मालगाड़ी); the cab display reads GOODS TRAIN.
+
+The Bhor Ghat has five stations in its last 4.3 km before Pune, so its goods yard lies just past Pune instead
+(`YARD_PAST` in engine.ts): the freight runs through the Pune platform on the main line (Pune is drawn as a
+through station then, with no buffer stops across the line, `yardPast`), and 250 m past the platform end the HOME
+GOODS signal and the points take it into the yard, to berth at the buffers as anywhere else.
+
+A freight's duty report names it a goods train with its wagons (`Goods train, WAG-9 + 40 wagons`, not the route's
+passenger service) and gives the load hauled in tonnes in place of passengers carried.
+
+## Long parts bend in pieces
+
+The curves are a vertex shader (curves.ts): it moves each vertex sideways by the bend at its distance. A part
+with vertices only at its two ends stays a straight chord across a curve. Every long part is built in lengths of
+a few metres (track, platforms, canopies, wires, loops), and so are the crossovers at big stations (bed and rails
+every 3 m): built in one 90 m piece, their rails cut straight across the curve and their sleepers, which did
+follow it, were left off over the grass.
+
+On the Mumbai local the door steps and the door frames stop a few centimetres inside the body's skin: flush with
+it (the maroon strip under each doorway), the two surfaces fought over the same pixels and flickered in stripes.
+
+On a phone on its side the message banner is the width of its words (up to 380 px, smaller type) and the
+boarding card sits close under it, so together they cover less of the line ahead.
+
+## Embankments, cuttings and grass
+
+The land beside the line rises and falls with the country (`bankL`/`bankR` per row in landscape.ts): across the
+plains the line runs on an earth bank 1-3.5 m high; in the Konkan it goes from banks to cuttings through the
+laterite; in the ghats it is cut into the hill on the left (up to 5 m) and built out over the valley on the right.
+The side slope starts 5 m outside the outer rails (clear of the masts at 3.3 m) and runs about 1 in 1.7; bank
+slopes are coloured as earth, cuttings as rock. It is level with the land at stations (their loops and points),
+level crossings and tunnel mouths. `Land.wet` says where a river is (the lower land beside a bank is not a river).
+The old rock "cuttings" beside the ghat and Konkan lines are now boulders half sunk in the slopes.
+
+Grass grows in tufts (eight two-piece blades, swaying in the wind) on a world-fixed grid out to about 60 m and 260 m
+ahead, thickest near the line and in the Konkan and the ghats, dry and straw-coloured on the plains, sparse in town,
+with weeds between two-track lines and none on platforms, station yards, roads or rivers. How much grows follows
+the graphics level (`grass` in QUALITY: Low 0.2 to Ultra 1); about 2,000-4,000 tufts at High, one draw call, no
+shadows cast. The chase, side and drone cameras come in when the ground is between them and the train (ten height
+samples along the line of sight), and no outside camera sinks into the land.
 
 ## Scenery by area
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { buzz } from "@/lib/stored";
 import type { LeverDef } from "../games/shared/types";
 
@@ -23,7 +23,7 @@ const TONE: Record<string, string> = { power: "#3ddc84", neutral: "#ffffff", bra
  * steps. Drag it (finger or mouse, anywhere on the plate); it clicks into each notch, with a short buzz on phones.
  * The emergency brake is its own red mushroom above, as in a cab: push to apply, push again to release.
  */
-export function Lever({ def, value, onSet }: { def: LeverDef; value: number; onSet: (v: number) => void }) {
+export function Lever({ def, value, onSet, children }: { def: LeverDef; value: number; onSet: (v: number) => void; children?: ReactNode }) {
   const svg = useRef<SVGSVGElement | null>(null);
   const drag = useRef<number | null>(null);
   const [shown, setShown] = useState(value);
@@ -58,6 +58,8 @@ export function Lever({ def, value, onSet }: { def: LeverDef; value: number; onS
 
   return (
     <div className="lever" onPointerDown={(e) => e.stopPropagation()}>
+      {/* Beside the plate: the reverser key (and any other switch that belongs on the lever). */}
+      {children && <div className="lever-side">{children}</div>}
       {emergency && (
         <button
           type="button"

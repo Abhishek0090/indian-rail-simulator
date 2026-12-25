@@ -26,8 +26,11 @@ import {
   routePref,
   selectedRake,
   servicePref,
+  directionPref,
   GRAPHICS,
   graphicsPref,
+  sharpPref,
+  SHARPNESS,
   kavachPref,
   startForTime,
   TIMES,
@@ -38,6 +41,10 @@ import {
   freeRoamPref,
   couplingPref,
   engineChangePref,
+  eventsPref,
+  situationsPref,
+  ghostRacePref,
+  festivalPref,
   failuresPref,
   timeFlowPref,
   lessonsOn,
@@ -49,9 +56,11 @@ import {
   xpPref,
 } from "./progress";
 import { ACHIEVEMENTS, achieved, achievedPref } from "./achievements";
+import { beginCareerDuty, type CareerDuty, careerPref, careerReset, careerState, GRADES, gradeIndex, passed, titleOf } from "./career";
+import { FESTIVAL_CHOICES, FESTIVAL_NAME, festivalByDate } from "./festival";
 import { assignKey, boundKey, KEY_ACTIONS, resetKeys } from "./keys";
 import { missionsPref, todaysMissions } from "./missions";
-import { ROUTES } from "./routes";
+import { freightStations, ROUTES } from "./routes";
 import { LOCOS, PRESETS } from "./trains";
 import { ROUTE_COLORS, RouteMap } from "./route-map";
 import { type RouteId } from "./routes";
@@ -63,7 +72,7 @@ import { RakeStrip, short } from "./yard";
  * (the title-screen demo) on the right. Play, Garage, Routes, Popular routes and Settings open as panels.
  */
 
-type Tab = "home" | "play" | "garage" | "routes" | "popular" | "missions" | "achievements" | "settings";
+type Tab = "home" | "play" | "career" | "garage" | "routes" | "popular" | "missions" | "achievements" | "settings";
 
 /**
  * A real photo for the right of the menu: public/menu-wap7.jpg (a path relative to the game page, so it
@@ -91,7 +100,17 @@ const POPULAR: { title: string; sub: string; tag: string; route: string; no?: nu
   { title: "Freight up the ghat", sub: "3,400 t of wagons over the Bhor Ghat", tag: "WAG-9 • heavy", route: "ghat", service: 99, preset: "freight" },
 ];
 
+/** A career duty: its route, train and rake set like a famous run, marked as the career duty under way. */
+function applyCareer(d: CareerDuty) {
+  applyRun({ title: d.title, sub: d.sub, tag: "", route: d.route, no: d.no, service: d.service, preset: d.preset });
+  // The Mumbai local has no named trains: its service is the slow (1) or the fast (0) local itself.
+  if (ROUTES.find((r) => r.id === d.route)?.emu) servicePref.set(d.service ?? 0);
+  beginCareerDuty(d, d.no ?? null);
+}
+
 function applyRun(run: (typeof POPULAR)[number]) {
+  // Famous runs and career duties go the way they are listed (up).
+  directionPref.set(0);
   const ri = ROUTES.findIndex((r) => r.id === run.route);
   const route = ROUTES[ri];
   routePref.set(ri);
@@ -106,14 +125,23 @@ function useSelection() {
   servicePref.useValue();
   presetPref.useValue();
   locoPref.useValue();
+  const up = Math.round(directionPref.useValue()) !== 1;
   const route = ROUTES[ri];
   const { train, allStops } = pickService(route);
   const rake = selectedRake(route);
-  const service = route.emu ? (allStops ? "Slow local" : "Fast local") : train ? `${train.no} ${train.en}` : rake.coaches.length && rake.coaches.every((c) => c === "bcn") ? "Freight" : "Passenger (all stops)";
-  const ends = route.emu || !train ? `${route.stations[0].en} → ${route.stations[route.stations.length - 1].en}` : `${short(train.from.en)} → ${short(train.to.en)}`;
+  const freight = !!rake.coaches.length && rake.coaches.every((c) => c === "bcn");
+  // A freight is a goods train whatever service is picked (the duty ignores the pick for one).
+  const service = route.emu ? (allStops ? "Slow local" : "Fast local") : freight ? "Goods train" : train ? `${up ? train.no : train.back} ${train.en}` : "Passenger (all stops)";
+  // A freight's run: cut back from a passenger terminal (CSMT, LTT) to the goods yard, as the duty is.
+  // The stations this duty runs through, in its order (down: the route backwards).
+  const way = up ? route.stations : [...route.stations].reverse();
+  const stops = freight ? freightStations(way) : way;
+  const ends =
+    route.emu || !train || freight ? `${stops[0].en} → ${stops[stops.length - 1].en}` : up ? `${short(train.from.en)} → ${short(train.to.en)}` : `${short(train.to.en)} → ${short(train.from.en)}`;
   const preset = PRESETS.find((p) => JSON.stringify(p.rake) === JSON.stringify(rake));
   const what = rake.loco === "emu" ? "12-car EMU" : rake.loco === "t18" ? "Vande Bharat, 16 cars" : `${LOCOS[rake.loco].cls} + ${rake.coaches.length} ${rake.coaches.every((c) => c === "bcn") ? "wagons" : "coaches"}`;
-  return { route, service, ends, rake, what, preset: preset?.name ?? "Your own rake" };
+  const km = Math.round(Math.abs(stops[stops.length - 1].km - stops[0].km));
+  return { route, service, ends, rake, what, preset: preset?.name ?? "Your own rake", up, stops, km };
 }
 
 const fmtTime = (s: number) => `${String(Math.floor(s / 3600) % 24).padStart(2, "0")}:${String(Math.floor(s / 60) % 60).padStart(2, "0")}`;
@@ -145,7 +173,6 @@ function PlayWizard({ step, setStep, start, busy, toGarage }: { step: number; se
     if (i === vbPreset && vb >= 0) servicePref.set(vb);
     else if (i !== vbPreset && route.trains[trainIdx]?.vb) servicePref.set(firstNonVb);
   };
-  const km = Math.round(Math.abs(route.stations[route.stations.length - 1].km - route.stations[0].km));
   const names = Object.fromEntries(ROUTES.map((r) => [r.id, r.name])) as Record<RouteId, string>;
   const pages = Math.ceil(ROUTES.length / ROUTES_PER_PAGE);
   // The page shown: the chosen route's, until you turn the page.
@@ -201,7 +228,6 @@ function PlayWizard({ step, setStep, start, busy, toGarage }: { step: number; se
                 </button>
               </div>
             )}
-            <p className="ym-desc">{route.desc}</p>
           </div>
         </div>
       )}
@@ -241,7 +267,7 @@ function PlayWizard({ step, setStep, start, busy, toGarage }: { step: number; se
               </h3>
               <PresetCards compact onPick={pickPreset} />
               <button type="button" className="ym-rake-custom" onClick={toGarage}>
-                Choose the engine and every coach in the Garage ›
+                Build your own in the Garage ›
               </button>
             </>
           )}
@@ -255,26 +281,37 @@ function PlayWizard({ step, setStep, start, busy, toGarage }: { step: number; se
             <span className="ym-train-tag">Duty card</span>
             <b>{sel.service}</b>
             <dl>
-              <dt>Route</dt>
-              <dd>{route.name}</dd>
               <dt>You drive</dt>
               <dd>
-                {route.stations[0].en} → {route.stations[route.stations.length - 1].en}
+                {sel.stops[0].en} → {sel.stops[sel.stops.length - 1].en}
               </dd>
               <dt>Distance</dt>
               <dd>
-                {km} km • {route.stations.length} stations
+                {sel.km} km • {sel.stops.length} stations
               </dd>
               <dt>Departs</dt>
-              <dd>{fmtTime(startForTime(route.start, timeOfDay))}</dd>
+              {/* Down duties leave in the evening, as the engine's timetable has them. */}
+              <dd>{fmtTime(startForTime(sel.up ? route.start : 17 * 3600 + 52 * 60, timeOfDay))}</dd>
               <dt>Train</dt>
-              <dd>
-                {sel.what} • {sel.preset}
-              </dd>
+              <dd>{sel.what}</dd>
             </dl>
           </div>
           <div className="ym-conditions">
-            <h3 className="ym-sub">Time and weather</h3>
+            <div className="ym-setting">
+              <span>
+                <b>Direction</b>
+              </span>
+              <div className="gx-seg" role="radiogroup" aria-label="Direction">
+                {[true, false].map((u) => {
+                  const way = u ? route.stations : [...route.stations].reverse();
+                  return (
+                    <button key={String(u)} type="button" role="radio" aria-checked={sel.up === u} className={sel.up === u ? "on" : ""} onClick={() => directionPref.set(u ? 0 : 1)}>
+                      {short(way[0].en)} → {short(way[way.length - 1].en)}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
             <Conditions />
           </div>
         </div>
@@ -321,7 +358,7 @@ function KeyboardKeys() {
     <div className="ym-setting ym-keys">
       <span>
         <b>Keyboard</b>
-        <small>{listen ? "Press the new key (Esc to cancel)" : note || "Click a key to change it. A key another action has swaps with it. The arrows, Enter, Space and Esc stay as they are; a gamepad is not affected."}</small>
+        <small>{listen ? "Press the new key (Esc to cancel)" : note || "Click a key to change it"}</small>
       </span>
       <div className="ym-keygrid" data-map={map}>
         {KEY_ACTIONS.map((a) => {
@@ -344,12 +381,13 @@ function KeyboardKeys() {
 function Conditions() {
   const timeOfDay = Math.round(timePref.useValue());
   const weather = Math.round(weatherPref.useValue());
+  const festival = Math.round(festivalPref.useValue());
+  const today = FESTIVAL_NAME[festivalByDate()];
   return (
     <>
       <div className="ym-setting">
         <span>
           <b>Day / night</b>
-          <small>Auto: the timetable hour</small>
         </span>
         <div className="gx-seg" role="radiogroup" aria-label="Day or night">
           {TIMES.map((c, i) => (
@@ -362,11 +400,23 @@ function Conditions() {
       <div className="ym-setting">
         <span>
           <b>Weather</b>
-          <small>Auto: by the line and the season</small>
         </span>
         <div className="gx-seg" role="radiogroup" aria-label="Weather">
           {WEATHERS.map((c, i) => (
             <button key={c} type="button" role="radio" aria-checked={weather === i} className={weather === i ? "on" : ""} onClick={() => weatherPref.set(i)}>
+              {c}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="ym-setting gx-row">
+        <span>
+          <b>Festival</b>
+          {today && <small>{today}!</small>}
+        </span>
+        <div className="gx-seg gx-wrap" role="radiogroup" aria-label="Festival">
+          {FESTIVAL_CHOICES.map((c, i) => (
+            <button key={c} type="button" role="radio" aria-checked={festival === i} className={festival === i ? "on" : ""} onClick={() => festivalPref.set(i)}>
               {c}
             </button>
           ))}
@@ -474,6 +524,9 @@ function Menu(props: HomeUiProps) {
   const realistic = realisticPref.useValue() === 1;
   const freeRoam = freeRoamPref.useValue() === 1;
   const failures = failuresPref.useValue() === 1;
+  const events = eventsPref.useValue() === 1;
+  const situations = situationsPref.useValue() === 1;
+  const ghostRace = ghostRacePref.useValue() === 1;
   const coupling = couplingPref.useValue() === 1;
   const engineChange = engineChangePref.useValue() === 1;
   const fastSky = timeFlowPref.useValue() === 1;
@@ -484,15 +537,26 @@ function Menu(props: HomeUiProps) {
   const vibrateOn = vibratePref.useValue() === 1;
   const startView = Math.round(startViewPref.useValue());
   const graphics = Math.round(graphicsPref.useValue());
+  const sharpness = Math.round(sharpPref.useValue());
   const kavach = kavachPref.useValue() !== 0;
   const go = (t: Tab) => setTab((cur) => (cur === t ? "home" : t));
+  const startCareer = (d: CareerDuty) => {
+    applyCareer(d);
+    props.start();
+  };
   achievedPref.useValue();
   const badges = achieved();
   missionsPref.useValue();
+  const career = careerState(careerPref.useValue());
+  const grade = gradeIndex(career);
+  // Start career afresh: asks once more in the panel (a browser confirm box is blocked inside some game portals).
+  const [afresh, setAfresh] = useState(false);
+  const started = career.log.duties > 0 || Object.keys(career.done).length > 0;
   const missions = todaysMissions();
   const missionsDone = missions.filter((m) => m.done).length;
   const nav: { id: Exclude<Tab, "home">; label: string; hint: string }[] = [
     { id: "play", label: "Play", hint: "Pick your route and train" },
+    { id: "career", label: "Career", hint: titleOf(gradeIndex(career)) },
     { id: "garage", label: "Garage", hint: "Engines, liveries and coaches" },
     { id: "routes", label: "Routes", hint: `${ROUTES.length} lines across India` },
     { id: "popular", label: "Popular routes", hint: "Famous trains, one tap" },
@@ -559,30 +623,25 @@ function Menu(props: HomeUiProps) {
         <aside className="ym-train" aria-label="Your train">
           <span className="ym-train-tag">Your train</span>
           <b>{sel.service}</b>
-          <span>
-            {sel.ends} • {sel.route.name}
-          </span>
-          <span className="ym-train-rake">
-            {sel.what} • {sel.preset}
-          </span>
-          <span className="ym-hint">Press Enter or Quick play to start</span>
+          <span>{sel.ends}</span>
+          <span className="ym-train-rake">{sel.what}</span>
         </aside>
       )}
 
       {tab === "play" && (
-        <Panel title="Play" sub={["Pick the line you will drive.", "Pick the train: the real service and its rake.", "Check your duty card and depart."][step]} onBack={() => setTab("home")} showroom={step === 1}>
+        <Panel title="Play" onBack={() => setTab("home")} showroom={step === 1}>
           <PlayWizard step={step} setStep={setStep} start={props.start} busy={props.busy} toGarage={() => setTab("garage")} />
         </Panel>
       )}
 
       {tab === "garage" && (
-        <Panel title="Garage" sub="Build your train: the engine, its livery, which coaches to attach and how many, and the route." onBack={() => setTab("home")} showroom>
+        <Panel title="Garage" onBack={() => setTab("home")} showroom>
           <Depot onDrive={props.start} busy={props.busy} />
         </Panel>
       )}
 
       {tab === "routes" && (
-        <Panel title="Routes" sub="Every line in Indian Rail Simulator. Pick one to drive it." onBack={() => setTab("home")}>
+        <Panel title="Routes" onBack={() => setTab("home")}>
           <div className="ym-routes">
             {ROUTES.map((r, i) => {
               const km = Math.round(Math.abs(r.stations[r.stations.length - 1].km - r.stations[0].km));
@@ -590,15 +649,11 @@ function Menu(props: HomeUiProps) {
                 <article key={r.id} className={`ym-route yd-route ${r.id}${sel.route.id === r.id ? " on" : ""}`}>
                   <em>{r.tag}</em>
                   <h3>{r.name}</h3>
-                  <p>{r.desc}</p>
                   <ul className="ym-facts">
                     <li>{r.stations.length} stations</li>
                     <li>{km} km</li>
                     {r.tunnels.length > 0 && <li>{r.tunnels.length} tunnels</li>}
-                    {r.bridges.length > 0 && <li>{r.bridges.length} bridges</li>}
-                    <li>{r.emu ? "EMU local" : `${r.trains.length} real trains`}</li>
                   </ul>
-                  {!r.emu && r.trains.length > 0 && <p className="ym-trains">{r.trains.map((t) => t.en).join(" • ")}</p>}
                   <button
                     type="button"
                     className="ym-btn primary"
@@ -607,7 +662,7 @@ function Menu(props: HomeUiProps) {
                       setTab("play");
                     }}
                   >
-                    Drive this route
+                    Drive
                   </button>
                 </article>
               );
@@ -617,7 +672,7 @@ function Menu(props: HomeUiProps) {
       )}
 
       {tab === "popular" && (
-        <Panel title="Popular routes" sub="Famous trains on famous lines. One tap sets everything up and starts." onBack={() => setTab("home")}>
+        <Panel title="Popular routes" onBack={() => setTab("home")}>
           <div className="ym-popular">
             {POPULAR.map((run) => (
               <button
@@ -642,7 +697,7 @@ function Menu(props: HomeUiProps) {
       )}
 
       {tab === "missions" && (
-        <Panel title="Today's missions" sub="Finish a duty that meets one to earn its coins. New missions every day at midnight." onBack={() => setTab("home")}>
+        <Panel title="Today's missions" onBack={() => setTab("home")}>
           <div className="ym-badges">
             {missions.map((m) => (
               <div key={m.id} className={m.done ? "ym-badge on" : "ym-badge open"}>
@@ -653,6 +708,69 @@ function Menu(props: HomeUiProps) {
                 </span>
               </div>
             ))}
+          </div>
+        </Panel>
+      )}
+
+      {tab === "career" && (
+        <Panel title="Career" sub={titleOf(grade)} onBack={() => setTab("home")}>
+          <div className="yc">
+            <div className="yc-log">
+              <span>
+                <b>{career.log.duties}</b> duties
+              </span>
+              <span>
+                <b>{career.log.km.toLocaleString()}</b> km
+              </span>
+              <span>
+                <b>{career.log.perfect}</b> perfect stops
+              </span>
+              <span>
+                <b>{career.log.incidents}</b> incidents
+              </span>
+            </div>
+            {GRADES.map((g, gi) => {
+              const state = gi < grade ? "done" : gi === grade ? "now" : "locked";
+              const n = g.duties.filter((d) => passed(career.done[d.id])).length;
+              return (
+                <section key={g.title} className={`yc-grade ${state}`}>
+                  <h3>
+                    {gi + 1}. {g.title} <small>{state === "done" ? "Passed ✓" : state === "now" ? `${n} of ${g.duties.length} passed` : "Locked"}</small>
+                  </h3>
+                  <div className="yc-duties">
+                    {g.duties.map((d) => {
+                      const best = career.done[d.id];
+                      return (
+                        <button key={d.id} type="button" className={`yc-duty${passed(best) ? " ok" : ""}`} disabled={state === "locked" || props.busy} onClick={() => startCareer(d)}>
+                          <b>{d.title}</b>
+                          {state !== "locked" && <small>{d.sub}</small>}
+                          <span>{best ? `Best ${best}` : state === "locked" ? "Locked" : "▶ Drive"}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              );
+            })}
+            {started && (
+              <div className="yc-reset">
+                {afresh ? (
+                  <>
+                    <span>Clear every grade passed and the logbook? Coins, XP and badges stay.</span>
+                    <button type="button" className="yc-reset-yes" onClick={() => { careerReset(); setAfresh(false); }}>
+                      Yes, start afresh
+                    </button>
+                    <button type="button" onClick={() => setAfresh(false)}>
+                      Cancel
+                    </button>
+                  </>
+                ) : (
+                  <button type="button" onClick={() => setAfresh(true)}>
+                    Start career afresh
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         </Panel>
       )}
@@ -674,23 +792,26 @@ function Menu(props: HomeUiProps) {
       )}
 
       {tab === "settings" && (
-        <Panel title="Settings" sub="Saved on this device." onBack={() => setTab("home")}>
+        <Panel title="Settings" onBack={() => setTab("home")}>
           <div className="ym-settings">
-            {props.showMute && <Toggle label="Sound" sub="Engine, horn, chimes and effects" on={!props.muted} set={() => props.toggleMute()} />}
-            <Toggle label="Vibration" sub="On phones that have it: the lever's notches, warnings and crashes" on={vibrateOn} set={(v) => vibratePref.set(v ? 1 : 0)} />
-            <Toggle label="FPS meter" sub="Frames per second at the top right while you drive" on={fpsOn} set={(v) => fpsPref.set(v ? 1 : 0)} />
-            <Toggle label="Recorded sounds" sub="The recorded horn and station announcements (sound files). Off: built-in sounds only, and no sound files are downloaded (for networks that block audio files). Takes effect when the game is next opened" on={recorded} set={(v) => recordedSoundsPref.set(v ? 1 : 0)} />
-            <Toggle label="Driving lessons" sub="A guided drive: the guard, the brakes, power, limits and signals, the horn, stopping at the halt. They turn off when done" on={lessons} set={(v) => lessonsPref.set(v ? 1 : 0)} />
-            <Toggle label="Realistic mode" sub="Start-up routine (pantograph, VCB, air pressure) and wheel slip" on={realistic} set={(v) => realisticPref.set(v ? 1 : 0)} />
-            <Toggle label="Free roam" sub="Drive as you like: every signal clear, halts optional, no points lost" on={freeRoam} set={(v) => freeRoamPref.set(v ? 1 : 0)} />
-            <Toggle label="Fast time of day" sub="The sky's day runs 20 times as fast (an hour every 3 minutes): watch evening turn to night on one run. The timetable keeps real time" on={fastSky} set={(v) => timeFlowPref.set(v ? 1 : 0)} />
-            <Toggle label="Breakdowns" sub="Now and then on the way: an overhead power trip, a diesel shutdown, a hot axle, a failed signal or binding brakes" on={failures} set={(v) => failuresPref.set(v ? 1 : 0)} />
-            <Toggle label="Couple up at the start" sub="Loco-hauled trains: your engine waits ahead of its coaches. Back on gently (under 5 km/h), then do the brake test" on={coupling} set={(v) => couplingPref.set(v ? 1 : 0)} />
-            <Toggle label="Engine change on the way" sub="On about half the loco-hauled duties: at a big station your engine comes off and a fresh one (another class) backs on" on={engineChange} set={(v) => engineChangePref.set(v ? 1 : 0)} />
+            {props.showMute && <Toggle label="Sound" sub="Engine, horn and effects" on={!props.muted} set={() => props.toggleMute()} />}
+            <Toggle label="Vibration" sub="On supported phones" on={vibrateOn} set={(v) => vibratePref.set(v ? 1 : 0)} />
+            <Toggle label="FPS meter" sub="While you drive" on={fpsOn} set={(v) => fpsPref.set(v ? 1 : 0)} />
+            <Toggle label="Recorded sounds" sub="Real horn and announcements" on={recorded} set={(v) => recordedSoundsPref.set(v ? 1 : 0)} />
+            <Toggle label="Driving lessons" sub="A guided first drive" on={lessons} set={(v) => lessonsPref.set(v ? 1 : 0)} />
+            <Toggle label="Realistic mode" sub="Start-up routine and wheel slip" on={realistic} set={(v) => realisticPref.set(v ? 1 : 0)} />
+            <Toggle label="Free roam" sub="No signals or penalties" on={freeRoam} set={(v) => freeRoamPref.set(v ? 1 : 0)} />
+            <Toggle label="Fast time of day" sub="An hour every 3 minutes" on={fastSky} set={(v) => timeFlowPref.set(v ? 1 : 0)} />
+            <Toggle label="Breakdowns" sub="Faults now and then" on={failures} set={(v) => failuresPref.set(v ? 1 : 0)} />
+            <Toggle label="Situations and control radio" sub="Overtakes, platform changes, radio calls" on={situations} set={(v) => situationsPref.set(v ? 1 : 0)} />
+            <Toggle label="Ghost race" sub="Race your best run" on={ghostRace} set={(v) => ghostRacePref.set(v ? 1 : 0)} />
+            <Toggle label="Events on the way" sub="Cattle, trespassers, fallen trees" on={events} set={(v) => eventsPref.set(v ? 1 : 0)} />
+            <Toggle label="Couple up at the start" sub="Back onto your coaches first" on={coupling} set={(v) => couplingPref.set(v ? 1 : 0)} />
+            <Toggle label="Engine change on the way" sub="A fresh engine at a big station" on={engineChange} set={(v) => engineChangePref.set(v ? 1 : 0)} />
             <div className="ym-setting">
               <span>
                 <b>Station announcements</b>
-                <small>Tune only: the station tune at each stop. Full: the tune, the platform speakers and the voice (Hindi, English, Marathi; Tamil in Tamil Nadu)</small>
+                <small>At each stop</small>
               </span>
               <div className="gx-seg" role="radiogroup" aria-label="Station announcements">
                 {ANNOUNCE_MODES.map((c, i) => (
@@ -704,7 +825,7 @@ function Menu(props: HomeUiProps) {
             <div className="ym-setting">
               <span>
                 <b>Starting camera</b>
-                <small>Switch any time while driving: C, V or the arrow keys</small>
+                <small>Change any time with C</small>
               </span>
               <div className="gx-seg" role="radiogroup" aria-label="Starting camera">
                 {["Cab", "Chase"].map((c, i) => (
@@ -714,13 +835,13 @@ function Menu(props: HomeUiProps) {
                 ))}
               </div>
             </div>
-            <Toggle label="Kavach (train protection)" sub="Shows the speed allowed and brakes the train itself before a red signal or a limit" on={kavach} set={(v) => kavachPref.set(v ? 1 : 0)} />
+            <Toggle label="Kavach (train protection)" sub="Automatic train protection" on={kavach} set={(v) => kavachPref.set(v ? 1 : 0)} />
             <Conditions />
             <KeyboardKeys />
-            <div className="ym-setting">
+            <div className="ym-setting gx-row">
               <span>
                 <b>Graphics</b>
-                <small>High is full detail on every device. Lower it only if the game stutters</small>
+                <small>Lower it if the game stutters</small>
                 <RenderStats />
               </span>
               <div className="gx-seg" role="radiogroup" aria-label="Graphics">
@@ -731,11 +852,24 @@ function Menu(props: HomeUiProps) {
                 ))}
               </div>
             </div>
+            <div className="ym-setting">
+              <span>
+                <b>Sharpness</b>
+                <small>Medium graphics and up</small>
+              </span>
+              <div className="gx-seg" role="radiogroup" aria-label="Sharpness">
+                {SHARPNESS.map((c, i) => (
+                  <button key={c} type="button" role="radio" aria-checked={sharpness === i} className={sharpness === i ? "on" : ""} onClick={() => sharpPref.set(i)}>
+                    {c}
+                  </button>
+                ))}
+              </div>
+            </div>
             {props.canInstall && (
               <div className="ym-setting">
                 <span>
                   <b>Install the app</b>
-                  <small>Play offline from your home screen</small>
+                  <small>Play offline</small>
                 </span>
                 <button type="button" className="ym-btn ghost" onClick={props.install}>
                   Install

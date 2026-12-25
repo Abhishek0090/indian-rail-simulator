@@ -1332,16 +1332,6 @@ function coachSideTex(id: CoachId, livery: CoachLivery) {
 }
 
 /** Coach code and class written on the side (S3 / SLEEPER), on a small plate of its own. */
-function codeTex(label: string, cls: string, livery: CoachLivery) {
-  return cachedTexture(`coach-code|${label}|${cls}|${livery}`, 192, 64, (c) => {
-    c.clearRect(0, 0, 192, 64);
-    c.fillStyle = livery === "icf" ? "rgba(32,58,124,1)" : LIVERY_COLORS[livery].low;
-    c.fillRect(0, 0, 192, 64);
-    centreText(c, label, 96, 24, 30, "#ffffff", 180);
-    centreText(c, cls, 96, 52, 13, "#f2f2f2", 180);
-  });
-}
-
 function destTex(dest: string) {
   return cachedTexture(`coach-dest|${dest}`, 256, 40, (c) => {
     c.fillStyle = "#f4f1e6";
@@ -1394,13 +1384,9 @@ export function buildCoach(id: CoachId, livery: CoachLivery, label: string, dest
   const spring = mat(icf ? "#2a2c30" : "#a3a7ad", 0.5, 0.5);
   const centres = icf ? 14.8 : 14.9;
   for (const z of [len / 2 - centres / 2, len / 2 + centres / 2]) bogie(g, z, 2, 2.56, 0.45, frame, spring);
-  // Coach code plates near both ends, and the destination board, on both sides.
-  const code = codeTex(label, CLASS_NAME[id], livery);
+  // The destination board, on both sides.
   const board = destTex(dest);
-  for (const s of [-1, 1]) {
-    for (const z of [2.6, len - 2.6]) sidePlate(g, code, 1.05, 0.35, s * (w / 2 + 0.01), y0 + 0.6, z, s);
-    if (id !== "eog") sidePlate(g, board, 1.6, 0.25, s * (w / 2 + 0.01), top - 0.3, len / 2, s);
-  }
+  for (const s of [-1, 1]) if (id !== "eog") sidePlate(g, board, 1.6, 0.25, s * (w / 2 + 0.01), top - 0.3, len / 2, s);
   return g;
 }
 
@@ -1677,7 +1663,7 @@ const PC_GLASS = new THREE.MeshStandardMaterial({ color: "#1b2733", roughness: 0
  * grilles, the vestibule door at the far end; on the roof the two exhaust stacks and the radiator fans; underneath
  * the fuel tank. len: the family's coach length.
  */
-export function buildPowerCar(livery: CoachLivery, label: string, len: number) {
+export function buildPowerCar(livery: CoachLivery, label: string, len: number, name?: TrainName) {
   const col = pcColors(livery);
   const key = `${livery}|${len}`;
   let geo = pcGeos.get(key);
@@ -1733,9 +1719,20 @@ export function buildPowerCar(livery: CoachLivery, label: string, len: number) {
     mesh(new THREE.BoxGeometry(0.03, 2.0, 0.85), mat(col.door, 0.45, 0.25), g, x, 2.1, len - 1.2);
     mesh(new THREE.BoxGeometry(0.035, 0.45, 0.45), PC_GLASS, g, x + s * 0.005, 2.55, len - 1.2);
   }
-  // The coach code plates, as on every coach.
-  const code = codeTex(label, CLASS_NAME.eog, livery);
-  for (const s of [-1, 1]) for (const z of [2.0, len - 2.8]) sidePlate(g, code, 1.05, 0.35, s * (PC_W + 0.02), 1.75, z, s);
+  // The train's name along the generator room, in Hindi and English, as on the power cars of named trains.
+  if (name) {
+    const board = cachedTexture(`pc-name|${name.en}|${name.hi}`, 1024, 128, (c) => {
+      c.fillStyle = "#f4f1e6";
+      c.fillRect(0, 0, 1024, 128);
+      c.strokeStyle = "#7a1f1f";
+      c.lineWidth = 8;
+      c.strokeRect(4, 4, 1016, 120);
+      centreText(c, name.hi, 512, 42, 40, "#7a1f1f", 990);
+      centreText(c, name.en.toUpperCase(), 512, 94, 40, "#111111", 990);
+    });
+    const bw = Math.min(8, len - 9);
+    for (const s of [-1, 1]) sidePlate(g, board, bw, bw / 8, s * (PC_W + 0.02), 3.25, 7.2 + (len - 10.4) / 2, s);
+  }
   // Roof: the exhaust stacks over the generators, the radiator fans in their wells.
   const black = mat("#141517", 0.8);
   for (const z of [8.2, len - 6.2]) {
@@ -2214,6 +2211,9 @@ const EMU_SECTION: [number, number, EmuClass][] = [
   [0, 4.3, "roof"],
 ];
 const EMU_HALF = EMU_SECTION.length;
+/** The window band in the side (the "win" stretch of the section): the openings cut through the body and the room. */
+const EMU_WIN_LO = 1.92;
+const EMU_WIN_HI = 2.78;
 const EMU_W = 1.83;
 const EMU_ROOF = 4.3;
 /** The doorway tops and the floor (the doorways are open, as on every Mumbai local). */
@@ -2328,13 +2328,15 @@ export function buildEmuSet(kinds: string[], len: number, board: THREE.Texture) 
     const { doors, windows } = emuOpenings(len, driving);
     for (const s of [-1, 1]) {
       const x = s * EMU_W;
-      // The doorways: frame posts and header, the step at the floor, the grab pole in the middle.
+      // The doorways: frame posts and header, the step at the floor, the grab pole in the middle. All stop a little
+      // inside the body's skin: flush with it (the maroon strip under the doorway, the skin round the opening) the two
+      // surfaces fought over the same pixels and the step flickered in stripes as the train moved.
       for (const [a, z] of doors) {
         const mid = (a + z) / 2;
-        for (const e of [a, z]) mesh(new THREE.BoxGeometry(0.47, EMU_DOOR_TOP - EMU_FLOOR, 0.06), frameMat, car, s * (EMU_W - 0.235), (EMU_DOOR_TOP + EMU_FLOOR) / 2, e);
-        mesh(new THREE.BoxGeometry(0.47, 0.1, z - a), frameMat, car, s * (EMU_W - 0.235), EMU_DOOR_TOP, mid);
-        // The step: the floor carried out to the doorway, in the inside's colour.
-        const step = mesh(new THREE.BoxGeometry(0.5, 0.06, z - a), stepMat, car, s * (EMU_W - 0.25), EMU_FLOOR - 0.04, mid);
+        for (const e of [a, z]) mesh(new THREE.BoxGeometry(0.47, EMU_DOOR_TOP - EMU_FLOOR, 0.06), frameMat, car, s * (EMU_W - 0.255), (EMU_DOOR_TOP + EMU_FLOOR) / 2, e);
+        mesh(new THREE.BoxGeometry(0.47, 0.1, z - a), frameMat, car, s * (EMU_W - 0.255), EMU_DOOR_TOP, mid);
+        // The step: the floor carried out to the doorway, in the inside's colour, its edge 3 cm inside the skin.
+        const step = mesh(new THREE.BoxGeometry(0.47, 0.06, z - a), stepMat, car, s * (EMU_W - 0.265), EMU_FLOOR - 0.04, mid);
         step.receiveShadow = false;
         step.castShadow = false;
         step.userData.keep = true;
@@ -2352,7 +2354,14 @@ export function buildEmuSet(kinds: string[], len: number, board: THREE.Texture) 
     inside.position.z = driving ? 2.4 : 0;
     // Open across at the doorways, so you see out of the doorway opposite.
     const off = inside.position.z;
-    coachInside(inside, driving ? len - 2.4 : len, "emu", `emu${i}|${kind}`, doors.map(([a, b]) => [a - off - 0.05, b - off + 0.05] as [number, number]));
+    coachInside(
+      inside,
+      driving ? len - 2.4 : len,
+      "emu",
+      `emu${i}|${kind}`,
+      doors.map(([a, b]) => [a - off - 0.05, b - off + 0.05] as [number, number]),
+      windows.filter(([a]) => a - off > 0.7).map(([a, b]) => [a - off, b - off] as [number, number]),
+    );
     car.add(inside);
     mesh(new THREE.BoxGeometry(3.3, 0.12, len - (driving ? 2.6 : 0.6)), ceiling, car, 0, 3.05, driving ? (len + 2.5) / 2 : len / 2);
     // A solid floor the whole length, wall to wall: the end doorways stand over the bogies, and without it the wheels
@@ -2717,6 +2726,8 @@ const COACH_INSIDE = new THREE.MeshStandardMaterial({ color: "#cfc6b0", roughnes
 const COACH_INSIDE_FACE = new THREE.MeshStandardMaterial({ color: "#cfc6b0", roughness: 0.9, emissive: "#5c5546" });
 /** The seats and passengers, merged into one vertex-coloured mesh per coach, lit softly by the cabin lights. */
 const PAX_MAT = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, emissive: "#3a3a3a" });
+// Brighter in the coach lights after dark (scene3d.ts lightWindows).
+PAX_MAT.userData.pax = true;
 const PAX_SHIRTS = ["#9cc3e6", "#f1f1f1", "#f7c9d0", "#cfe8d0", "#e9d8a6", "#b8c6db", "#ff9f43", "#5c6b7a", "#c1272d", "#2a9d8f", "#e63946", "#9b5de5", "#f4a261", "#00bbf9"];
 const PAX_SKINS = ["#f1c27d", "#e0ac69", "#c68642", "#a5694f", "#8d5524"];
 
@@ -2769,9 +2780,10 @@ function dropModelInterior(m: THREE.Object3D) {
  * aisle too). Plain colours throughout, so a whole train's interiors merge into a few draws; nothing casts shadows.
  * seed: the coach's label, so each coach keeps its own passengers. gaps: stretches (z from, z to) left open from side to
  * side, with no walls, seats or people (the Mumbai local's doorways, which face each other: looking in at one door,
- * you see out of the one opposite).
+ * you see out of the one opposite). wins: the window openings (z from, z to) cut through the side walls between
+ * WIN_LO and WIN_HI, so from inside you see out through the body's open windows.
  */
-export function coachInside(g: THREE.Object3D, len: number, id: CoachId | "emu", seed: string, gaps: [number, number][] = []) {
+export function coachInside(g: THREE.Object3D, len: number, id: CoachId | "emu", seed: string, gaps: [number, number][] = [], wins: [number, number][] = []) {
   let h = 2166136261;
   for (let i = 0; i < seed.length; i++) h = Math.imul(h ^ seed.charCodeAt(i), 16777619);
   const rnd = () => {
@@ -2783,6 +2795,7 @@ export function coachInside(g: THREE.Object3D, len: number, id: CoachId | "emu",
     const shell = new THREE.Mesh(new THREE.BoxGeometry(2.72, 1.8, len - 1.4), COACH_INSIDE);
     shell.position.set(0, 2.05, len / 2);
     shell.userData.keep = true;
+    shell.userData.insideShell = true;
     g.add(shell);
   } else {
     // The same room from panels facing inwards: floor, ceiling and the end walls whole, the side walls stopping at
@@ -2802,10 +2815,42 @@ export function coachInside(g: THREE.Object3D, len: number, id: CoachId | "emu",
     panel(2.72, 1.8, 0, 2.05, z0, 0, 0);
     panel(2.72, 1.8, 0, 2.05, z1, 0, Math.PI);
     const cuts = [...gaps].sort((a, b) => a[0] - b[0]);
+    const holes = [...wins].sort((a, b) => a[0] - b[0]);
+    // A stretch of side wall: whole below and above the window band, and in the band only between the windows. Each
+    // window has its sill, head and jambs carried out to the body's skin, so it reads as a hole in a thick wall.
+    const FL = 1.15;
+    const TOP = 2.95;
+    const lo = Math.max(FL, EMU_WIN_LO);
+    const hi = Math.min(TOP, EMU_WIN_HI);
+    const reveal = 1.83 - 1.36;
+    const wall = (from: number, to: number) => {
+      for (const sx of [-1, 1]) {
+        const ry = -sx * (Math.PI / 2);
+        const x = sx * 1.36;
+        if (!holes.length) {
+          panel(to - from, TOP - FL, x, (FL + TOP) / 2, (from + to) / 2, 0, ry);
+          continue;
+        }
+        panel(to - from, lo - FL, x, (FL + lo) / 2, (from + to) / 2, 0, ry);
+        panel(to - from, TOP - hi, x, (hi + TOP) / 2, (from + to) / 2, 0, ry);
+        let at = from;
+        for (const [a, b] of holes) {
+          if (b <= from || a >= to) continue;
+          const wa = Math.max(a, from);
+          const wb = Math.min(b, to);
+          if (wa - at > 0.02) panel(wa - at, hi - lo, x, (lo + hi) / 2, (at + wa) / 2, 0, ry);
+          const xr = sx * (1.36 + reveal / 2);
+          for (const y of [lo, hi]) mesh(new THREE.BoxGeometry(reveal, 0.02, wb - wa), COACH_INSIDE_FACE, room, xr, y, (wa + wb) / 2);
+          for (const z of [wa, wb]) mesh(new THREE.BoxGeometry(reveal, hi - lo, 0.02), COACH_INSIDE_FACE, room, xr, (lo + hi) / 2, z);
+          at = wb;
+        }
+        if (to - at > 0.02) panel(to - at, hi - lo, x, (lo + hi) / 2, (at + to) / 2, 0, ry);
+      }
+    };
     let from = z0;
     for (const [a, b] of [...cuts, [z1, z1] as [number, number]]) {
       const to = Math.min(a, z1);
-      if (to - from > 0.05) for (const sx of [-1, 1]) panel(to - from, 1.8, sx * 1.36, 2.05, (from + to) / 2, 0, -sx * (Math.PI / 2));
+      if (to - from > 0.05) wall(from, to);
       from = Math.max(from, b);
     }
     // In the coach's own light, out of its shadow (the merge would have the floor catch the roof's shadow: black).
@@ -2854,6 +2899,76 @@ export function coachInside(g: THREE.Object3D, len: number, id: CoachId | "emu",
 }
 
 /**
+ * The room you stand in for the Inside view, in the coach's own length (z from its front end) and floor height:
+ * light panelled walls with a row of windows each side (the world goes by outside), the ceiling with its light
+ * strips, and by the class: upper berths over the seats in the sleepers and the AC sleepers, luggage racks in the
+ * rest. The coach's code and class on the far end wall. The seats and passengers are the coach's own (coachInside).
+ */
+export function insideRoom(len: number, id: string, label: string, floor: number) {
+  const g = new THREE.Group();
+  const ac = id === "3a" || id === "2a" || id === "1a" || id === "cc";
+  const wall = new THREE.MeshStandardMaterial({ color: ac ? "#dcdcd6" : "#d6ccb4", roughness: 0.85, emissive: ac ? "#47474a" : "#4a4434" });
+  const dark = mat("#2b2d31", 0.6, 0.3);
+  const F = floor;
+  const H = 2.3;
+  const W = 1.45;
+  const z0 = 0.3;
+  const z1 = len - 0.3;
+  const panel = (w: number, h: number, x: number, y: number, z: number, rx: number, ry: number, m: THREE.Material = wall) => {
+    const p = new THREE.Mesh(new THREE.PlaneGeometry(w, h), m);
+    p.position.set(x, y, z);
+    p.rotation.set(rx, ry, 0, "YXZ");
+    p.castShadow = false;
+    g.add(p);
+    return p;
+  };
+  panel(W * 2, z1 - z0, 0, F, (z0 + z1) / 2, -Math.PI / 2, 0, mat(ac ? "#8a8f96" : "#7d6f5c", 0.9));
+  // The ceiling faces away from the daylight: lit by its own lamps instead.
+  panel(W * 2, z1 - z0, 0, F + H, (z0 + z1) / 2, Math.PI / 2, 0, new THREE.MeshStandardMaterial({ color: "#e9e7e0", roughness: 0.8, emissive: "#9a978e" }));
+  panel(W * 2, H, 0, F + H / 2, z0, 0, 0);
+  // The far end, with the coach's code and class.
+  panel(W * 2, H, 0, F + H / 2, z1, 0, Math.PI);
+  const sign = cachedTexture(`inside-sign|${label}|${id}`, 256, 96, (c) => {
+    c.fillStyle = "#1f2a44";
+    c.fillRect(0, 0, 256, 96);
+    centreText(c, label || "LOCAL", 128, 40, 44, "#ffffff", 236);
+    centreText(c, CLASS_NAME[id as CoachId] ?? "SUBURBAN", 128, 78, 17, "#e9c46a", 236);
+  });
+  panel(0.9, 0.34, 0, F + 1.95, z1 - 0.02, 0, Math.PI, new THREE.MeshBasicMaterial({ map: sign }));
+  // Side walls: solid below and above the window band, pillars between the windows.
+  const winLo = F + 0.85;
+  const winHi = F + 1.6;
+  const pitch = 2.0;
+  const winW = 1.25;
+  for (const s of [-1, 1]) {
+    const ry = -s * (Math.PI / 2);
+    panel(z1 - z0, winLo - F, s * W, (F + winLo) / 2, (z0 + z1) / 2, 0, ry);
+    panel(z1 - z0, F + H - winHi, s * W, (winHi + F + H) / 2, (z0 + z1) / 2, 0, ry);
+    let from = z0;
+    for (let z = 1.4; z + winW < z1 - 0.8; z += pitch) {
+      if (z - from > 0.02) panel(z - from, winHi - winLo, s * W, (winLo + winHi) / 2, (from + z) / 2, 0, ry);
+      // The dark rubber frame round each window.
+      mesh(new THREE.BoxGeometry(0.04, 0.05, winW), dark, g, s * (W - 0.01), winLo, z + winW / 2).castShadow = false;
+      mesh(new THREE.BoxGeometry(0.04, 0.05, winW), dark, g, s * (W - 0.01), winHi, z + winW / 2).castShadow = false;
+      from = z + winW;
+    }
+    if (z1 - from > 0.02) panel(z1 - from, winHi - winLo, s * W, (winLo + winHi) / 2, (from + z1) / 2, 0, ry);
+    // Berths over the seats (sleeper classes), or a luggage rack along the wall.
+    if (id === "sl" || id === "3a" || id === "2a") {
+      const berth = mat(id === "sl" ? "#7a2e2e" : "#2f4a7a", 0.8);
+      for (let z = 2.2; z < len - 2; z += 1.35) mesh(new THREE.BoxGeometry(0.85, 0.07, 1.0), berth, g, s * 0.9, F + 1.5, z + 0.75).castShadow = false;
+    } else mesh(new THREE.BoxGeometry(0.4, 0.04, z1 - z0 - 1), mat("#9aa0a6", 0.4, 0.6), g, s * (W - 0.22), F + 1.78, (z0 + z1) / 2).castShadow = false;
+  }
+  // Light strips along the ceiling.
+  for (const x of [-0.55, 0.55]) mesh(new THREE.BoxGeometry(0.12, 0.03, z1 - z0 - 1), new THREE.MeshBasicMaterial({ color: "#fff4dc" }), g, x, F + H - 0.02, (z0 + z1) / 2).castShadow = false;
+  g.traverse((o) => {
+    o.receiveShadow = false;
+    o.userData.keep = true;
+  });
+  return g;
+}
+
+/**
  * The coaches' insides (walls, and the seats with their passengers) are kept out of the merge so they skip shadows;
  * every coach uses the same two materials, so a whole train's insides merge here into two meshes, not two a coach.
  */
@@ -2889,6 +3004,7 @@ function mergeInteriors(root: THREE.Object3D) {
     mm.castShadow = false;
     mm.receiveShadow = false;
     mm.userData.keep = true;
+    if (material === COACH_INSIDE) mm.userData.insideShell = true;
     root.add(mm);
   }
 }
@@ -2922,13 +3038,8 @@ function modelCoach(id: CoachId, livery: CoachLivery, label: string, dest: strin
     dropModelInterior(m);
     coachInside(g, slot, id, label + dest);
   }
-  const code = codeTex(label, CLASS_NAME[id], livery);
   const board = destTex(dest);
-  const len = slot;
-  for (const s of [-1, 1]) {
-    for (const z of [2.8, len - 2.8]) sidePlate(g, code, 1.05, 0.35, s * (size.x / 2 + 0.02), 1.75, z, s);
-    sidePlate(g, board, 1.6, 0.25, s * (size.x / 2 + 0.02), size.y - 0.75, len / 2, s);
-  }
+  for (const s of [-1, 1]) sidePlate(g, board, 1.6, 0.25, s * (size.x / 2 + 0.02), size.y - 0.75, slot / 2, s);
   return g;
 }
 
@@ -2969,7 +3080,91 @@ export function tailLamp(g: THREE.Object3D, z: number, y = 1.45) {
   g.add(glowS);
 }
 
-export function buildRake(r: Rake, dest: string, pantoUp = true) {
+/** A train's name for its boards: e.g. 12123 Deccan Queen, and in Hindi. */
+export interface TrainName {
+  en: string;
+  hi: string;
+}
+
+/**
+ * The engine's class and fleet number with its home shed (WAP-7 30285 GZB), on both sides near each cab, painted
+ * in white on a dark ground as on Indian Railways engines. The engine from your WAG-9 model has a number painted on
+ * its sides (32008, whatever the class): that is painted over with this engine's own (renumber), and the plates
+ * carry the class and shed.
+ */
+const LOCO_NUMBERS: Partial<Record<string, [number, string]>> = {
+  wap7: [30285, "GZB"],
+  wag9: [31123, "GMO"],
+  wap5: [30012, "GZB"],
+  wap4: [22541, "ED"],
+  wag7: [27843, "BIA"],
+  wag12: [60034, "SBI"],
+  wdm3a: [18742, "KJM"],
+  wdp4d: [40139, "SGUJ"],
+  wdg4: [12514, "HBL"],
+};
+/**
+ * Paints over the number on the WAG-9 model's sides with another: found in its lettering (the lower line, under
+ * भारतीय रेल, on each side face), covered by a patch in the body's colour with the new number in the lettering's.
+ */
+function renumber(loco: THREE.Object3D, number: string) {
+  const letters = loco.getObjectByName("lettering") as THREE.Mesh | undefined;
+  if (!letters?.isMesh) return;
+  let body: THREE.MeshStandardMaterial | null = null;
+  loco.traverse((o) => {
+    const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
+    if (!body && m && !Array.isArray(m) && m.name === "body") body = m;
+  });
+  const bodyMat = body as THREE.MeshStandardMaterial | null;
+  if (!bodyMat) return;
+  loco.updateMatrixWorld(true);
+  const toLoco = new THREE.Matrix4().copy(loco.matrixWorld).invert().multiply(letters.matrixWorld);
+  const pos = letters.geometry.getAttribute("position");
+  const v = new THREE.Vector3();
+  const textCol = `#${(letters.material as THREE.MeshStandardMaterial).color.getHexString()}`;
+  for (const s of [-1, 1]) {
+    // This side's face (well out from the middle), split by height into the two lines: the number is the lower.
+    const pts: THREE.Vector3[] = [];
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i).applyMatrix4(toLoco);
+      if (v.x * s > 1.25) pts.push(v.clone());
+    }
+    if (pts.length < 20) continue;
+    pts.sort((a, b) => a.y - b.y);
+    let gap = 0;
+    let split = 0;
+    for (let i = 1; i < pts.length; i++) {
+      if (pts[i].y - pts[i - 1].y > gap) {
+        gap = pts[i].y - pts[i - 1].y;
+        split = (pts[i].y + pts[i - 1].y) / 2;
+      }
+    }
+    const low = pts.filter((p) => p.y < split);
+    if (gap < 0.2 || low.length < 10) continue;
+    const box = new THREE.Box3().setFromPoints(low);
+    const w = box.max.z - box.min.z + 0.2;
+    const h = box.max.y - box.min.y + 0.12;
+    const tex = cachedTexture(`renumber|${number}|${bodyMat.color.getHexString()}|${textCol}`, 320, Math.round((320 * h) / w), (c) => {
+      const H = Math.round((320 * h) / w);
+      c.fillStyle = `#${bodyMat.color.getHexString()}`;
+      c.fillRect(0, 0, 320, H);
+      centreText(c, number, 160, H / 2 + 2, Math.round(H * 0.78), textCol, 300);
+    });
+    const patch = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: tex, roughness: bodyMat.roughness, metalness: bodyMat.metalness }));
+    patch.position.set(s * (Math.abs(s > 0 ? box.max.x : box.min.x) + 0.008), (box.min.y + box.max.y) / 2, (box.min.z + box.max.z) / 2);
+    patch.rotation.y = s > 0 ? Math.PI / 2 : -Math.PI / 2;
+    patch.castShadow = false;
+    loco.add(patch);
+  }
+}
+
+/** The engine from the WAG-9 model: the number painted on its sides made this engine's own (renumber). */
+function locoNumber(loco: THREE.Object3D, id: string) {
+  const num = LOCO_NUMBERS[id];
+  if (num && loco.getObjectByName("lettering")) renumber(loco, String(num[0]));
+}
+
+export function buildRake(r: Rake, dest: string, pantoUp = true, name?: TrainName) {
   const g = new THREE.Group();
   if (r.loco === "t18") return buildTrainset(r.locoLivery);
   const loco =
@@ -2988,6 +3183,7 @@ export function buildRake(r: Rake, dest: string, pantoUp = true) {
               : buildWap7(r.locoLivery, pantoUp, r.loco as Electric);
   // The engine and the coaches merge apart, so the coaches can stand back from it while it couples up.
   const front = new THREE.Group();
+  locoNumber(loco, r.loco);
   front.add(loco);
   const rest = new THREE.Group();
   rest.userData.isRake = true;
@@ -2998,7 +3194,7 @@ export function buildRake(r: Rake, dest: string, pantoUp = true) {
     // rubber gangway bellows that join them.
     const prev = i === 0 ? "loco" : r.coaches[i - 1];
     coupling(rest, z, prev !== "loco" && prev !== "bcn" && id !== "bcn");
-    const c = id === "bcn" ? buildWagon() : id === "eog" ? buildPowerCar(r.livery, labels[i], coachLen(id, r.family)) : (modelCoach(id, r.livery, labels[i], dest) ?? buildCoach(id, r.livery, labels[i], dest));
+    const c = id === "bcn" ? buildWagon() : id === "eog" ? buildPowerCar(r.livery, labels[i], coachLen(id, r.family), name) : (modelCoach(id, r.livery, labels[i], dest) ?? buildCoach(id, r.livery, labels[i], dest));
     c.position.z = z;
     rest.add(c);
     z += coachLen(id, r.family);

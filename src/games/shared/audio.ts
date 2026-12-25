@@ -482,6 +482,20 @@ export class Sfx {
       this.noise(0.3, 0.18, 2400);
       this.hiss(0.8, 0.05, 3200, 1600, 0.05);
     },
+    radio: () => {
+      this.noise(0.22, 0.08, 2200);
+      this.tone("square", 1250, 1250, 0.07, 0.05, 0.24);
+    },
+    firework: () => {
+      this.noise(0.12, 0.14, 700);
+      this.noise(0.9, 0.05, 4200);
+    },
+    pointmachine: () => {
+      this.tone("sawtooth", 70, 96, 0.9, 0.03);
+      this.hiss(0.85, 0.016, 900, 1500, 0.02);
+      this.tone("square", 130, 90, 0.07, 0.11, 0.95);
+      this.tone("square", 96, 70, 0.06, 0.07, 1.01);
+    },
     clank: () => {
       this.tone("square", 180, 160, 0.08, 0.18);
       this.tone("square", 140, 120, 0.08, 0.14, 0.07);

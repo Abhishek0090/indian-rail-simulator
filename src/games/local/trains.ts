@@ -240,7 +240,7 @@ export interface CoachSpec {
 /** Coach types, in the order they are coupled behind the engine. */
 export const COACHES: CoachSpec[] = [
   { id: "eog", code: "EOG", name: "Power car (generator + brake van)", ac: false, seats: 0 },
-  { id: "gs", code: "GS", name: "General second class", ac: false, seats: 100 },
+  { id: "gs", code: "GN", name: "General second class", ac: false, seats: 100 },
   { id: "sl", code: "S", name: "Sleeper", ac: false, seats: 80 },
   { id: "3a", code: "B", name: "AC 3-tier", ac: true, seats: 72 },
   { id: "pc", code: "PC", name: "Pantry car", ac: true, seats: 0 },

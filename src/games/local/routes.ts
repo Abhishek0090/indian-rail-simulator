@@ -4,6 +4,35 @@
  * tunnels and scenery are given by chainage too.
  */
 
+/**
+ * Stations with their goods yard just past them (the line runs on beyond the platforms): where the stations before
+ * stand too close for a siding, a freight runs through the platform and into the yard beyond (Pune: its goods
+ * yard lies on towards Ghorpadi).
+ */
+export const YARD_PAST = new Set(["Pune", "Madgaon Jn", "Kalyan", "Chiplun"]);
+/**
+ * Passenger terminals a goods train never starts from or runs into: a freight's run begins or ends instead at the
+ * goods yard of the nearest junction with one (Kalyan, for CSMT and LTT).
+ */
+const PASSENGER_TERMINI = new Set(["CSMT", "Lokmanya Tilak Terminus"]);
+
+/** The stations of a freight's run, in its order: cut back at either end from a passenger terminal to the goods yard. */
+export function freightStations<T extends { en: string }>(list: T[]): T[] {
+  let a = 0;
+  let b = list.length - 1;
+  if (PASSENGER_TERMINI.has(list[a].en)) {
+    let k = a + 1;
+    while (k < b && !YARD_PAST.has(list[k].en)) k++;
+    if (k < b) a = k;
+  }
+  if (PASSENGER_TERMINI.has(list[b].en)) {
+    let k = b - 1;
+    while (k > a && !YARD_PAST.has(list[k].en)) k--;
+    if (k > a) b = k;
+  }
+  return a === 0 && b === list.length - 1 ? list : list.slice(a, b + 1);
+}
+
 export interface Station {
   en: string;
   /** Name in Devanagari, as on the station boards (Marathi or Hindi). */

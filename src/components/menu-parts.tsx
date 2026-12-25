@@ -20,6 +20,7 @@ const ICONS = {
   routes: <path d="M9 3 3 5v16l6-2 6 2 6-2V3l-6 2zm0 2.2 6 2v11.6l-6-2z" fill="currentColor" />,
   achievements: <path d="M8 3h8v5a4 4 0 0 1-8 0zM6 4H3v2a3 3 0 0 0 3 3M18 4h3v2a3 3 0 0 1-3 3M12 12v4M8 21h8M9 16h6l1 5H8z" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />,
   missions: <path d="M5 21V3M5 4h12l-2.5 4L17 12H5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" />,
+  career: <path d="M4 4h16v6l-8 4-8-4zM4 13l8 4 8-4M4 17l8 4 8-4M12 6.5l.9 1.8 2 .3-1.4 1.4.3 2-1.8-.9-1.8.9.3-2-1.4-1.4 2-.3z" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />,
   popular: <path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z" fill="currentColor" />,
   options: <path d="M4 6h10v2H4zm14 0h2v2h-2zm-3-2h2v6h-2zM4 16h4v2H4zm8 0h8v2h-8zm-3-2h2v6H9zM4 11h14v2H4zm16 0h0z" fill="currentColor" />,
   howto: <path d="M5 4h6a3 3 0 0 1 2 .8A3 3 0 0 1 15 4h4v15h-4a2 2 0 0 0-2 2h-2a2 2 0 0 0-2-2H5zm2 2v11h2.5c.6 0 1 .1 1.5.3V7a1 1 0 0 0-1-1zm10 0h-2a1 1 0 0 0-1 1v10.3c.5-.2.9-.3 1.5-.3H17z" fill="currentColor" />,

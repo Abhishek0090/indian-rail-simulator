@@ -1,8 +1,10 @@
 // Indian Rail Simulator service worker: caches the game so it installs and plays offline.
-const CACHE = "indian-train-yatra-v78";
+const CACHE = "indian-train-yatra-v113";
 const CORE = ["/", "/loader-train-side.webp", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png", "/previews/local.jpg"];
 /** The 3D models: cached at install so the trains look right offline. */
 const MODELS = ["wag9", "lhb", "dd", "building1", "building2", "building3", "building4", "person"].map((m) => `/models/${m}.glb`);
+/** The photographed surfaces (public/textures): cached at install too. */
+const TEXTURES = ["ballast", "ballast-normal", "ground-detail", "ground-normal", "concrete", "concrete-normal", "roof", "roof-normal"].map((t) => `/textures/${t}.webp`);
 
 /**
  * The lists of recordings. The recordings themselves are not fetched here: the game asks for them as it starts and
@@ -17,7 +19,7 @@ async function soundUrls() {
 async function precache() {
   const cache = await caches.open(CACHE);
   await cache.addAll(CORE);
-  const extra = [...MODELS, ...(await soundUrls())];
+  const extra = [...MODELS, ...TEXTURES, ...(await soundUrls())];
   await Promise.all(extra.map((u) => cache.add(u).catch(() => {})));
 }
 

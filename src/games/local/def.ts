@@ -15,6 +15,9 @@ export const localDef: GameDef<LocalGame> = {
   crashText: {
     spad: "You passed a red signal. The train is stopped and there will be an inquiry.",
     buffer: "You hit the buffer stops at the terminus. Brake earlier on the approach.",
+    collision: "You ran into the train ahead after passing a red signal. With Kavach off, only you can stop the train: obey every signal.",
+    crossing: "You passed the home signal at danger and hit a light engine crossing over in front of you. With Kavach off, only you can stop the train: obey every signal.",
+    obstruction: "You ran into an obstruction on the line. When a trackman shows a red flag, slow down and stop short of it.",
   },
   notes: [
     "Heavy trains are slow to start and slow to stop: brake early. On the ghat, gravity pulls you back up the climb and pushes you down it.",
@@ -55,16 +58,16 @@ export const localDef: GameDef<LocalGame> = {
   dash: [
     // One ENGINE START over the speedometer (pantograph and VCB, or the diesel, behind the scenes); sand, the
     // lights and the wipers beside the controller.
-    { id: "engine", label: "ENGINE START", labelOn: "ENGINE STOP", title: "Start or stop the loco (pantograph and VCB, or the diesel)", keys: ["KeyU"], group: "left" },
-    { id: "dynbrake", label: "DYN BRAKE", title: "Dynamic (regenerative) brake: off, 1, 2, 3", keys: ["KeyG"], group: "left" },
-    { id: "lbrake", label: "LOCO BRAKE", title: "Loco brake (SA9): off, half, full", keys: ["KeyJ"], group: "left" },
-    { id: "sand", label: "SAND", title: "Sand the rails", keys: ["KeyN"], group: "right" },
-    { id: "head", label: "HEAD", title: "Headlight on/off", keys: ["KeyL"], group: "right" },
-    { id: "flasher", label: "FLASHER", title: "Hazard flasher on/off", keys: ["KeyF"], blink: true, group: "right" },
-    { id: "wiper", label: "WIPER", title: "Windscreen wipers on/off", keys: ["KeyR"], group: "right" },
-    { id: "photo", label: "PHOTO", title: "Photo mode: hide the controls (K, Esc or ✕ to come back)", keys: ["KeyK"], group: "right" },
-    { id: "map", label: "MAP", title: "The route map on/off", keys: ["KeyM"], group: "right" },
-    { id: "reverse", label: "REVERSE", title: "Reverser: forward or reverse (at a stand, power off)", keys: ["KeyX"], group: "right" },
+    { id: "engine", label: "ENGINE START", labelOn: "ENGINE STOP", title: "Start or stop the loco (pantograph and VCB, or the diesel)", keys: ["KeyU"], group: "left", icon: "power" },
+    { id: "dynbrake", label: "DYN BRAKE", title: "Dynamic (regenerative) brake: off, 1, 2, 3", keys: ["KeyG"], group: "left", icon: "regen" },
+    { id: "lbrake", label: "LOCO BRAKE", title: "Loco brake (SA9): off, half, full", keys: ["KeyJ"], group: "left", icon: "brake" },
+    { id: "sand", label: "SAND", title: "Sand the rails", keys: ["KeyN"], group: "right", icon: "sand" },
+    { id: "head", label: "HEAD", title: "Headlight on/off", keys: ["KeyL"], group: "right", icon: "light" },
+    { id: "flasher", label: "FLASHER", title: "Hazard flasher on/off", keys: ["KeyF"], blink: true, group: "right", icon: "hazard" },
+    { id: "wiper", label: "WIPER", title: "Windscreen wipers on/off", keys: ["KeyR"], group: "right", icon: "wiper" },
+    { id: "photo", label: "PHOTO", title: "Photo mode: hide the controls (K, Esc or ✕ to come back)", keys: ["KeyK"], group: "right", icon: "camera" },
+    { id: "map", label: "MAP", title: "The route map on/off", keys: ["KeyM"], group: "right", icon: "map" },
+    { id: "reverse", label: "REVERSER", title: "Reverser: forward or reverse (at a stand, power off)", keys: ["KeyX"], group: "lever", icon: "reverse" },
   ],
   // The master controller: traction notches above the neutral gate, brake steps and emergency below it.
   lever: {
@@ -100,7 +103,7 @@ export const localDef: GameDef<LocalGame> = {
   camSlide: {
     from: "Engine",
     to: "Last coach",
-    get: (g) => (g.view === "free" ? g.camAlong : null),
+    get: (g) => (g.view === "free" || g.view === "inside" ? g.camAlong : null),
     set: (g, v) => g.slideCam(v),
   },
   buttons: [

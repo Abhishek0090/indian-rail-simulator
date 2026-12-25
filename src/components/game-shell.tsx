@@ -1,11 +1,11 @@
 "use client";
 
-import { type PointerEvent, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type PointerEvent, useCallback, useEffect, useRef, useState } from "react";
 
 import { Sfx } from "@/games/shared/audio";
 import { MAX_LIFELINES } from "@/games/shared/constants";
 import type { View } from "@/games/shared/scene";
-import type { Action, ArcadeGame, ButtonIcon, GameDef, GameMenu, HomeUiProps, Meter, Scene3D, SetupGroup, Speech } from "@/games/shared/types";
+import type { Action, ArcadeGame, ButtonIcon, DashIcon, GameDef, GameMenu, HomeUiProps, Meter, Scene3D, SetupGroup, Speech } from "@/games/shared/types";
 import { speakLines } from "@/lib/speech";
 import { fpsPref, mutedPref } from "@/lib/stored";
 import { startGamepad } from "@/lib/gamepad";
@@ -139,7 +139,6 @@ export function GameShell({ def }: { def: GameDef }) {
   const glRef = useRef<HTMLCanvasElement>(null);
   /** Touch points for pinch zoom, and the last pinch distance. */
   const touchesRef = useRef(new Map<number, { x: number; y: number }>());
-  const dashOpen = useDashOpen();
   /** The 3D scene is still getting ready in play (models loading): a small loading sign shows. */
   const [sceneBusy, setSceneBusy] = useState(false);
   const busyRef = useRef(false);
@@ -1006,7 +1005,32 @@ export function GameShell({ def }: { def: GameDef }) {
                 setHud(readHud(g));
                 setHint(false);
               }}
-            />
+            >
+              {def.dash?.map((d, i) =>
+                d.group === "lever" ? (
+                  <button
+                    key={d.id}
+                    type="button"
+                    title={`${d.title} (${d.keys.map(shownCode).join(" / ")})`}
+                    aria-label={d.title}
+                    aria-pressed={!!hud.dash[i]}
+                    className={`lever-rev${hud.dash[i] ? " rev" : ""}`}
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      e.preventDefault();
+                      pressDash(d.id);
+                    }}
+                  >
+                    <span className="lever-rev-f">F</span>
+                    <span className="lever-rev-slot">
+                      <span className="lever-rev-knob" />
+                    </span>
+                    <span className="lever-rev-r">R</span>
+                    <span className="lever-rev-label">{d.label}</span>
+                  </button>
+                ) : null,
+              )}
+            </Lever>
           )}
           {def.buttons && (
             <div className={`${def.pad ? `action-pad pad-${def.pad}` : "action-pad"}${def.lever ? " with-lever" : ""}`} role="group" aria-label="Moves">
@@ -1069,7 +1093,7 @@ export function GameShell({ def }: { def: GameDef }) {
           )}
           {def.dash?.some((d) => d.group) &&
             (["left", "right"] as const).map((grp) => (
-              <DashPanel key={grp} grp={grp} dash={def.dash!} on={hud.dash} labels={hud.dashLabels} open={dashOpen[grp === "left" ? 0 : 1] === "1"} onPress={pressDash} />
+              <DashPanel key={grp} grp={grp} dash={def.dash!} on={hud.dash} labels={hud.dashLabels} onPress={pressDash} />
             ))}
           {hud.meter && <MeterBar meter={hud.meter} />}
           {def.pointerLock && !locked && !hud.menu && <div className="aim-hint">Click to aim</div>}
@@ -1221,38 +1245,6 @@ function MeterBar({ meter }: { meter: Meter }) {
   );
 }
 
-const DASH_KEY = "indian-train-yatra:dash-open";
-const dashListeners = new Set<() => void>();
-/** Which switch groups are open ("1") or collapsed ("0"): left, right. Phones (short screens) start collapsed. */
-function dashOpenNow() {
-  try {
-    return localStorage.getItem(DASH_KEY) ?? (window.matchMedia("(max-height: 520px)").matches ? "00" : "11");
-  } catch {
-    return "11";
-  }
-}
-function setDashOpen(grp: "left" | "right", open: boolean) {
-  const now = dashOpenNow();
-  const next = grp === "left" ? `${open ? 1 : 0}${now[1]}` : `${now[0]}${open ? 1 : 0}`;
-  try {
-    localStorage.setItem(DASH_KEY, next);
-  } catch {
-    // Not saved: still changes for now.
-  }
-  dashListeners.forEach((l) => l());
-}
-function useDashOpen() {
-  return useSyncExternalStore(
-    (l) => {
-      dashListeners.add(l);
-      return () => dashListeners.delete(l);
-    },
-    dashOpenNow,
-    () => "11",
-  );
-}
-
-/** One group of cab switches (DashSwitch.group), with its collapse button. */
 /** The time-of-day button under the pause button: a sun by day, a moon by night; its list moves the clock. */
 function TimeOfDay({ def, hour, onPick }: { def: NonNullable<GameDef["timeOfDay"]>; hour: number; onPick: (hour: number, label: string) => void }) {
   const [open, setOpen] = useState(false);
@@ -1304,26 +1296,13 @@ function TimeOfDay({ def, hour, onPick }: { def: NonNullable<GameDef["timeOfDay"
   );
 }
 
-function DashPanel({ grp, dash, on, labels, open, onPress }: { grp: "left" | "right"; dash: NonNullable<GameDef["dash"]>; on: boolean[]; labels: (string | null)[]; open: boolean; onPress: (id: string) => void }) {
+/** One group of cab switches (DashSwitch.group), always out: each a picture with its name under it. */
+function DashPanel({ grp, dash, on, labels, onPress }: { grp: "left" | "right"; dash: NonNullable<GameDef["dash"]>; on: boolean[]; labels: (string | null)[]; onPress: (id: string) => void }) {
   const items = dash.map((d, i) => ({ d, i })).filter((x) => (x.d.group ?? "left") === grp);
   if (!items.length) return null;
   return (
-    <div className={`dash-panel dash-${grp}${open ? " open" : ""}`} role="group" aria-label={grp === "left" ? "Traction switches" : "Lights and wipers"}>
-      <button
-        type="button"
-        className="dash-toggle"
-        aria-expanded={open}
-        title={open ? "Hide these switches" : "Show the switches"}
-        onPointerDown={(e) => {
-          e.stopPropagation();
-          e.preventDefault();
-          setDashOpen(grp, !open);
-        }}
-      >
-        <DashGlyph kind={grp} open={open} />
-      </button>
-      {open &&
-        items.map(({ d, i }) => (
+    <div className={`dash-panel dash-${grp}`} role="group" aria-label={grp === "left" ? "Traction switches" : "Lights, wipers and views"}>
+      {items.map(({ d, i }) => (
           <button
             key={d.id}
             type="button"
@@ -1337,27 +1316,80 @@ function DashPanel({ grp, dash, on, labels, open, onPress }: { grp: "left" | "ri
               onPress(d.id);
             }}
           >
-            {labels[i] ?? (on[i] && d.labelOn ? d.labelOn : d.label)}
+            {d.icon && <DashIconSvg icon={d.icon} />}
+            <span className="dash-label">{labels[i] ?? (on[i] && d.labelOn ? d.labelOn : d.label)}</span>
           </button>
         ))}
     </div>
   );
 }
 
-/** The collapse icons: a pantograph for the traction switches, a lamp for lights and wipers; a chevron when open. */
-function DashGlyph({ kind, open }: { kind: "left" | "right"; open: boolean }) {
+/** The pictures on the cab switches. */
+function DashIconSvg({ icon }: { icon: DashIcon }) {
+  const line = { fill: "none", stroke: "currentColor", strokeWidth: 1.9, strokeLinecap: "round" as const, strokeLinejoin: "round" as const };
   return (
-    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-      {open ? (
-        <path d={kind === "left" ? "M15 6l-6 6 6 6" : "M9 6l6 6-6 6"} fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-      ) : kind === "left" ? (
+    <svg className="dash-icon" viewBox="0 0 24 24" aria-hidden="true">
+      {icon === "power" && (
         <>
-          <path d="M4 20h16M7 20l5-7-4-5h8" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
-          <path d="M13 3l-3 5h4l-3 5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M12 3v8" {...line} />
+          <path d="M7.5 6.2a7 7 0 1 0 9 0" {...line} />
         </>
-      ) : (
+      )}
+      {icon === "regen" && (
         <>
-          <path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+          <path d="M4 12a8 8 0 0 1 13.7-5.6M20 12a8 8 0 0 1-13.7 5.6" {...line} />
+          <path d="M18 3v4h-4M6 21v-4h4" {...line} />
+        </>
+      )}
+      {icon === "brake" && (
+        <>
+          <circle cx="12" cy="12" r="5.5" {...line} />
+          <path d="M5 7.5a8.5 8.5 0 0 0 0 9M19 7.5a8.5 8.5 0 0 1 0 9" {...line} />
+        </>
+      )}
+      {icon === "sand" && (
+        <>
+          <path d="M8 4h8l-1.5 5h-5z" {...line} />
+          <circle cx="9" cy="14" r="1.2" fill="currentColor" />
+          <circle cx="13" cy="16" r="1.2" fill="currentColor" />
+          <circle cx="11" cy="19.5" r="1.2" fill="currentColor" />
+          <circle cx="15" cy="20" r="1.2" fill="currentColor" />
+        </>
+      )}
+      {icon === "light" && (
+        <>
+          <path d="M4 7.5c4 0 6 1.8 6 4.5s-2 4.5-6 4.5z" {...line} />
+          <path d="M13 8l7-2M13 12h8M13 16l7 2" {...line} />
+        </>
+      )}
+      {icon === "hazard" && (
+        <>
+          <path d="M12 4l9 16H3z" {...line} />
+          <path d="M12 9.5l4.2 7.5H7.8z" {...line} />
+        </>
+      )}
+      {icon === "wiper" && (
+        <>
+          <path d="M3 18a9 9 0 0 1 18 0" {...line} />
+          <path d="M12 18l5.5-7.5" {...line} />
+          <circle cx="12" cy="18" r="1.4" fill="currentColor" />
+        </>
+      )}
+      {icon === "camera" && (
+        <>
+          <path d="M4 8h3l1.6-2.4h6.8L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z" {...line} />
+          <circle cx="12" cy="13.2" r="3.4" {...line} />
+        </>
+      )}
+      {icon === "map" && (
+        <>
+          <path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2z" {...line} />
+          <path d="M9 4v14M15 6v14" {...line} />
+        </>
+      )}
+      {icon === "reverse" && (
+        <>
+          <path d="M5 8h13l-3-3M19 16H6l3 3" {...line} />
         </>
       )}
     </svg>

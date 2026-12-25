@@ -369,7 +369,6 @@ export function Depot({ onDrive, busy }: { onDrive: () => void; busy: boolean })
 
         {tab === "ready" && (
           <>
-            <p className="dp-note">A train as Indian Railways runs it. Change anything in Engine or Coaches and it becomes your own build.</p>
             <PresetCards onPick={pickPreset} />
           </>
         )}
@@ -380,27 +379,10 @@ export function Depot({ onDrive, busy }: { onDrive: () => void; busy: boolean })
               <LocoArt id={rake.loco} livery={rake.locoLivery} className="dp-art big" />
               <div>
                 <b>{spec.name}</b>
-                <p>{spec.desc}</p>
-                <dl className="dp-specs">
-                  <dt>Power</dt>
-                  <dd>
-                    {hp(spec.power)} ({spec.power.toLocaleString()} kW)
-                  </dd>
-                  <dt>Tractive effort</dt>
-                  <dd>{spec.te} kN at start</dd>
-                  <dt>Top speed</dt>
-                  <dd>{spec.maxKmh} km/h</dd>
-                  {spec.mass > 0 && (
-                    <>
-                      <dt>Weight</dt>
-                      <dd>{spec.mass} t</dd>
-                    </>
-                  )}
-                  <dt>Length</dt>
-                  <dd>{spec.len} m</dd>
-                  <dt>Wheels</dt>
-                  <dd>{SHAPE[rake.loco].wheels}</dd>
-                </dl>
+                {/* Only what matters for driving it: power, top speed and weight. */}
+                <p className="dp-keys">
+                  {hp(spec.power)} · {spec.maxKmh} km/h{spec.mass > 0 ? ` · ${spec.mass} t` : ""}
+                </p>
                 <div className="dp-swatches" role="radiogroup" aria-label="Engine livery">
                   {spec.liveries.map((l, i) => {
                     const p = locoPaint(rake.loco, l.id);
@@ -439,7 +421,7 @@ export function Depot({ onDrive, busy }: { onDrive: () => void; busy: boolean })
                       <em>{l.kind === "diesel" ? "Diesel" : l.kind === "trainset" ? "Trainset" : "Electric"}</em>
                     </span>
                     <span className="dp-line">
-                      {hp(l.power)} · {l.maxKmh} km/h{l.mass > 0 ? ` · ${l.mass} t` : ""} · {SHAPE[id].wheels}
+                      {hp(l.power)} · {l.maxKmh} km/h
                     </span>
                   </button>
                 );
@@ -450,11 +432,11 @@ export function Depot({ onDrive, busy }: { onDrive: () => void; busy: boolean })
 
         {tab === "coaches" &&
           (fixed ? (
-            <p className="dp-note">The Vande Bharat is a fixed 16-car set: there are no coaches to attach. Pick another engine in Engine to build a rake.</p>
+            <p className="dp-note">Vande Bharat is a fixed 16-car set.</p>
           ) : (
             <>
               <h3 className="dp-h">
-                Your consist <small>{isFreight(rake) ? `${wagons} of ${MAX_WAGONS} wagons` : `${total} of ${MAX_COACHES} coaches`} • tap a coach to detach it</small>
+                Your train <small>{isFreight(rake) ? `${wagons}/${MAX_WAGONS} wagons` : `${total}/${MAX_COACHES} coaches`}</small>
               </h3>
               <div className="dp-consist" aria-label="The train as coupled">
                 <span className="dp-veh loco">
@@ -494,9 +476,8 @@ export function Depot({ onDrive, busy }: { onDrive: () => void; busy: boolean })
                 })}
               </div>
               <h3 className="dp-h">
-                Attach coaches <small>Coupled in Indian Railways order: power car, general, sleeper, AC, pantry</small>
+                Add coaches
               </h3>
-              {wagons > 0 && <p className="dp-note">With wagons attached this is a freight train: the passenger coaches stay in the yard.</p>}
               <div className="dp-coaches">
                 {COACHES.map((c) => {
                   const n = counts[c.id] ?? 0;
@@ -547,7 +528,7 @@ export function Depot({ onDrive, busy }: { onDrive: () => void; busy: boolean })
               ))}
             </div>
             <h3 className="dp-h">
-              Service <small>{route.emu ? "The Mumbai Local runs the 12-car EMU" : "A real train, or the all-stops passenger"}</small>
+              Service
             </h3>
             <div className="dp-routes" role="radiogroup" aria-label="Service">
               {route.emu
@@ -581,9 +562,7 @@ export function Depot({ onDrive, busy }: { onDrive: () => void; busy: boolean })
       <aside className="dp-aside" aria-label="Your train">
         <span className="ym-train-tag">Your train</span>
         <b>{service}</b>
-        <small>
-          {route.name} • {ends}
-        </small>
+        <small>{ends}</small>
         <RakeStrip rake={rake} />
         <Facts rake={rake} />
         <button type="button" className="ym-btn primary big" onClick={onDrive} disabled={busy}>
